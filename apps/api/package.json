@@ -1,0 +1,13 @@
+{
+  "name": "@arus/api",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "echo \"Phase 2: compile TypeScript\"",
+    "dev": "echo \"Phase 2: run Fastify\""
+  },
+  "dependencies": {
+    "fastify": "^5.2.1"
+  }
+}

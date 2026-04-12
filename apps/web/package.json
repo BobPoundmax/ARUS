@@ -1,0 +1,10 @@
+{
+  "name": "@arus/web",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "echo \"Phase 1: add Vite build\"",
+    "dev": "echo \"Phase 1: add Vite dev server\""
+  }
+}

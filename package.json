@@ -1,0 +1,17 @@
+{
+  "name": "arus",
+  "private": true,
+  "version": "0.0.0",
+  "description": "ARUS — Telegram Mini App for Uniswap v3 (TMA)",
+  "workspaces": [
+    "apps/*",
+    "packages/*"
+  ],
+  "scripts": {
+    "build": "npm run -ws --if-present build",
+    "lint": "npm run -ws --if-present lint"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
