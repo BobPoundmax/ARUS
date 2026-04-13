@@ -1,2 +1,2 @@
-/** Shared DTOs / types for web and API — populate in Phase 2. */
-export {};
+/** Shared API response shapes — extend as endpoints grow. */
+export type HealthResponse = { ok: boolean; service: string };

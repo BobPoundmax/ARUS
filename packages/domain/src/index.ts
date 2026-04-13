@@ -1,2 +1,8 @@
-/** Pure domain logic (ticks, swap plans) — populate in Phase 2. */
-export {};
+import { type Address, getAddress } from "viem";
+
+/** Uniswap v3: token0 < token1 by address (lexicographic hex). */
+export function sortTokens(a: Address, b: Address): [Address, Address] {
+  const A = getAddress(a);
+  const B = getAddress(b);
+  return A.toLowerCase() < B.toLowerCase() ? [A, B] : [B, A];
+}

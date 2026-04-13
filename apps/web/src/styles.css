@@ -1,0 +1,156 @@
+:root {
+  font-family:
+    system-ui,
+    -apple-system,
+    "Segoe UI",
+    Roboto,
+    sans-serif;
+  line-height: 1.45;
+  color: var(--tg-theme-text-color, #111);
+  background: var(--tg-theme-bg-color, #f4f4f5);
+}
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  min-height: 100vh;
+  padding: 0;
+  padding-top: var(--tg-safe-area-inset-top, env(safe-area-inset-top, 0));
+  padding-bottom: var(--tg-safe-area-inset-bottom, env(safe-area-inset-bottom, 0));
+}
+
+#root {
+  min-height: 100vh;
+}
+
+a {
+  color: var(--tg-theme-link-color, #2563eb);
+}
+
+button {
+  font: inherit;
+  cursor: pointer;
+}
+
+.app-shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+  max-width: 720px;
+  margin: 0 auto;
+}
+
+.app-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  padding: 0.75rem 1rem;
+  border-bottom: 1px solid var(--tg-theme-hint-color, #d4d4d8);
+  background: var(--tg-theme-secondary-bg-color, #fff);
+}
+
+.app-header a.logo {
+  font-weight: 700;
+  text-decoration: none;
+  color: inherit;
+}
+
+.app-nav {
+  display: flex;
+  gap: 0.5rem;
+}
+
+.app-nav a {
+  padding: 0.35rem 0.65rem;
+  border-radius: 0.375rem;
+  text-decoration: none;
+  color: var(--tg-theme-text-color, #111);
+}
+
+.app-nav a.active {
+  background: var(--tg-theme-button-color, #2563eb22);
+  color: var(--tg-theme-button-text-color, #111);
+}
+
+.app-main {
+  flex: 1;
+  padding: 1rem;
+}
+
+.card {
+  background: var(--tg-theme-secondary-bg-color, #fff);
+  border-radius: 0.5rem;
+  padding: 1rem;
+  margin-bottom: 0.75rem;
+  border: 1px solid var(--tg-theme-hint-color, #e4e4e7);
+}
+
+.muted {
+  color: var(--tg-theme-hint-color, #71717a);
+  font-size: 0.875rem;
+}
+
+.row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.stack {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.pill {
+  display: inline-block;
+  padding: 0.15rem 0.45rem;
+  border-radius: 999px;
+  font-size: 0.75rem;
+  background: #e4e4e7;
+}
+
+.warning-box {
+  border: 1px solid #f59e0b;
+  background: #fffbeb;
+  color: #92400e;
+  padding: 0.75rem;
+  border-radius: 0.5rem;
+  margin-bottom: 0.75rem;
+}
+
+.warning-box label {
+  display: flex;
+  gap: 0.5rem;
+  align-items: flex-start;
+  cursor: pointer;
+}
+
+input[type="text"],
+select {
+  width: 100%;
+  padding: 0.5rem 0.65rem;
+  border-radius: 0.375rem;
+  border: 1px solid #d4d4d8;
+  font: inherit;
+}
+
+button.primary {
+  background: var(--tg-theme-button-color, #2563eb);
+  color: var(--tg-theme-button-text-color, #fff);
+  border: none;
+  padding: 0.5rem 1rem;
+  border-radius: 0.375rem;
+}
+
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}

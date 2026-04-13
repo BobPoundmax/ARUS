@@ -1,0 +1,45 @@
+{
+  "header": {
+    "brand": "ARUS",
+    "balance": "Native balance",
+    "chain": "UI chain"
+  },
+  "nav": {
+    "positions": "Positions",
+    "settings": "Settings"
+  },
+  "positions": {
+    "list": {
+      "title": "Positions",
+      "empty": "No positions yet (mock). Connect wallet in Settings.",
+      "new": "New position",
+      "refresh": "Refresh"
+    },
+    "new": {
+      "title": "Create position",
+      "placeholder": "Form placeholder — Phase 2 will add mint flow."
+    },
+    "detail": {
+      "title": "Position",
+      "sync": "Sync",
+      "rebalance": "Rebalance",
+      "collect": "Collect",
+      "close": "Close"
+    }
+  },
+  "settings": {
+    "title": "Settings",
+    "language": "Language",
+    "wallet": "Wallet",
+    "wc": "WalletConnect",
+    "pk": "Import private key",
+    "pkWarningTitle": "Private key import",
+    "pkWarningBody": "Importing a private key allows this server to sign transactions on your behalf if you use PK mode. Funds are not insured. Only import if you understand custodial risk. Never share your key.",
+    "pkConfirm": "I have read and accept the risks",
+    "pkSubmit": "Save encrypted key (Phase 2 API)",
+    "telegram": "Telegram user"
+  },
+  "errors": {
+    "generic": "Something went wrong"
+  }
+}

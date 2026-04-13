@@ -1,0 +1,25 @@
+import crypto from "node:crypto";
+
+/** Validates Telegram Web App initData per https://core.telegram.org/bots/webapp#validating-data-received-via-the-mini-app */
+export function validateTelegramInitData(initData: string, botToken: string): boolean {
+  const params = new URLSearchParams(initData);
+  const hash = params.get("hash");
+  if (!hash) return false;
+  const entries = [...params.entries()].filter(([k]) => k !== "hash");
+  entries.sort(([a], [b]) => a.localeCompare(b));
+  const dataCheckString = entries.map(([k, v]) => `${k}=${v}`).join("\n");
+  const secretKey = crypto.createHmac("sha256", "WebAppData").update(botToken).digest();
+  const computed = crypto.createHmac("sha256", secretKey).update(dataCheckString).digest("hex");
+  return computed === hash;
+}
+
+export function parseInitDataUser(initData: string): { id: number; first_name?: string; username?: string } | null {
+  const params = new URLSearchParams(initData);
+  const user = params.get("user");
+  if (!user) return null;
+  try {
+    return JSON.parse(user) as { id: number; first_name?: string; username?: string };
+  } catch {
+    return null;
+  }
+}

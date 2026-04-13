@@ -9,9 +9,14 @@
   ],
   "scripts": {
     "build": "npm run -ws --if-present build",
-    "lint": "npm run -ws --if-present lint"
+    "lint": "npm run -ws --if-present lint",
+    "dev:web": "npm run dev -w @arus/web",
+    "dev:api": "npm run dev -w @arus/api"
   },
   "engines": {
     "node": ">=20"
+  },
+  "overrides": {
+    "drizzle-orm": "0.39.0"
   }
 }

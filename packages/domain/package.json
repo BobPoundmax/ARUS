@@ -4,7 +4,10 @@
   "version": "0.0.0",
   "type": "module",
   "main": "./src/index.ts",
-  "scripts": {
-    "build": "echo \"Add build when sources exist\""
+  "exports": {
+    ".": "./src/index.ts"
+  },
+  "dependencies": {
+    "viem": "^2.21.54"
   }
 }

@@ -1,2 +1,2 @@
-/** Job queue helpers; tick route lives in @arus/api — populate in Phase 3. */
-export {};
+/** Shared worker constants; execution lives in `@arus/api` (`runWorkerTick`). */
+export const DEFAULT_POLL_INTERVAL_MS = 60_000;
