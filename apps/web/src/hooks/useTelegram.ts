@@ -36,6 +36,7 @@ export function useTelegram() {
   return { webApp, ready, user, initData };
 }
 
+/** Maps Telegram themeParams to --tg-theme-*; overrides ARUS fallbacks while the Mini App is open. */
 function applyTheme(
   p: Partial<{
     bg_color: string;

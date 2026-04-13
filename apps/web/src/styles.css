@@ -1,4 +1,15 @@
 :root {
+  /* Uniswap-like dark defaults; TMA can override via --tg-theme-* (see useTelegram applyTheme) */
+  --arus-bg: #121212;
+  --arus-surface: #1a1a1c;
+  --arus-border: #27272a;
+  --arus-text: #fafafa;
+  --arus-muted: #a1a1aa;
+  --arus-accent: #ff007a;
+  --arus-accent-subtle: #ff007a26;
+  --arus-link: #ff007a;
+  --arus-on-accent: #ffffff;
+
   font-family:
     system-ui,
     -apple-system,
@@ -6,8 +17,8 @@
     Roboto,
     sans-serif;
   line-height: 1.45;
-  color: var(--tg-theme-text-color, #111);
-  background: var(--tg-theme-bg-color, #f4f4f5);
+  color: var(--tg-theme-text-color, var(--arus-text));
+  background: var(--tg-theme-bg-color, var(--arus-bg));
 }
 
 *,
@@ -29,12 +40,20 @@ body {
 }
 
 a {
-  color: var(--tg-theme-link-color, #2563eb);
+  color: var(--tg-theme-link-color, var(--arus-link));
 }
 
 button {
   font: inherit;
   cursor: pointer;
+}
+
+button:not(.primary) {
+  background: var(--tg-theme-secondary-bg-color, var(--arus-surface));
+  color: var(--tg-theme-text-color, var(--arus-text));
+  border: 1px solid var(--tg-theme-hint-color, var(--arus-border));
+  padding: 0.5rem 1rem;
+  border-radius: 0.375rem;
 }
 
 .app-shell {
@@ -51,8 +70,8 @@ button {
   justify-content: space-between;
   gap: 0.75rem;
   padding: 0.75rem 1rem;
-  border-bottom: 1px solid var(--tg-theme-hint-color, #d4d4d8);
-  background: var(--tg-theme-secondary-bg-color, #fff);
+  border-bottom: 1px solid var(--tg-theme-hint-color, var(--arus-border));
+  background: var(--tg-theme-secondary-bg-color, var(--arus-surface));
 }
 
 .app-header a.logo {
@@ -70,12 +89,12 @@ button {
   padding: 0.35rem 0.65rem;
   border-radius: 0.375rem;
   text-decoration: none;
-  color: var(--tg-theme-text-color, #111);
+  color: var(--tg-theme-text-color, var(--arus-text));
 }
 
 .app-nav a.active {
-  background: var(--tg-theme-button-color, #2563eb22);
-  color: var(--tg-theme-button-text-color, #111);
+  background: var(--tg-theme-button-color, var(--arus-accent-subtle));
+  color: var(--tg-theme-button-text-color, var(--arus-accent));
 }
 
 .app-main {
@@ -84,15 +103,15 @@ button {
 }
 
 .card {
-  background: var(--tg-theme-secondary-bg-color, #fff);
+  background: var(--tg-theme-secondary-bg-color, var(--arus-surface));
   border-radius: 0.5rem;
   padding: 1rem;
   margin-bottom: 0.75rem;
-  border: 1px solid var(--tg-theme-hint-color, #e4e4e7);
+  border: 1px solid var(--tg-theme-hint-color, var(--arus-border));
 }
 
 .muted {
-  color: var(--tg-theme-hint-color, #71717a);
+  color: var(--tg-theme-hint-color, var(--arus-muted));
   font-size: 0.875rem;
 }
 
@@ -114,13 +133,14 @@ button {
   padding: 0.15rem 0.45rem;
   border-radius: 999px;
   font-size: 0.75rem;
-  background: #e4e4e7;
+  background: var(--tg-theme-hint-color, var(--arus-border));
+  color: var(--tg-theme-text-color, var(--arus-text));
 }
 
 .warning-box {
-  border: 1px solid #f59e0b;
-  background: #fffbeb;
-  color: #92400e;
+  border: 1px solid #b45309;
+  background: #422006;
+  color: #fde68a;
   padding: 0.75rem;
   border-radius: 0.5rem;
   margin-bottom: 0.75rem;
@@ -138,13 +158,15 @@ select {
   width: 100%;
   padding: 0.5rem 0.65rem;
   border-radius: 0.375rem;
-  border: 1px solid #d4d4d8;
+  border: 1px solid var(--tg-theme-hint-color, var(--arus-border));
   font: inherit;
+  background: var(--tg-theme-secondary-bg-color, var(--arus-surface));
+  color: var(--tg-theme-text-color, var(--arus-text));
 }
 
 button.primary {
-  background: var(--tg-theme-button-color, #2563eb);
-  color: var(--tg-theme-button-text-color, #fff);
+  background: var(--tg-theme-button-color, var(--arus-accent));
+  color: var(--tg-theme-button-text-color, var(--arus-on-accent));
   border: none;
   padding: 0.5rem 1rem;
   border-radius: 0.375rem;
