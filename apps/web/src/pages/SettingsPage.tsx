@@ -1,7 +1,9 @@
-import { useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useTelegram } from "../hooks/useTelegram";
-import { apiFetch } from "../lib/api";
+import { apiFetch, readApiErrorBody } from "../lib/api";
+
+type MeWallet = { mode: string; executorAddress: string } | null;
 
 export function SettingsPage() {
   const { t } = useTranslation();
@@ -9,28 +11,92 @@ export function SettingsPage() {
   const [pk, setPk] = useState("");
   const [pkAccepted, setPkAccepted] = useState(false);
   const [pkStatus, setPkStatus] = useState<string | null>(null);
+  const [wallet, setWallet] = useState<MeWallet>(null);
+  const [meLoading, setMeLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+
+  const refreshMe = useCallback(async () => {
+    setMeLoading(true);
+    try {
+      const res = await apiFetch("/me");
+      if (!res.ok) {
+        setWallet(null);
+        return;
+      }
+      const data = (await res.json()) as { wallet: MeWallet };
+      setWallet(data.wallet);
+    } finally {
+      setMeLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshMe();
+  }, [refreshMe]);
 
   async function submitPk() {
     setPkStatus(null);
-    const res = await apiFetch("/wallet/pk", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ privateKey: pk }),
-    });
-    if (!res.ok) {
-      setPkStatus(await res.text());
-      return;
+    setBusy(true);
+    try {
+      const res = await apiFetch("/wallet/pk", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ privateKey: pk }),
+      });
+      if (!res.ok) {
+        setPkStatus(await readApiErrorBody(res));
+        return;
+      }
+      setPkStatus(t("settings.pkSaved"));
+      setPk("");
+      await refreshMe();
+    } finally {
+      setBusy(false);
     }
-    setPkStatus("ok");
-    setPk("");
+  }
+
+  async function disconnectPk() {
+    setPkStatus(null);
+    setBusy(true);
+    try {
+      const res = await apiFetch("/wallet/pk", { method: "DELETE" });
+      if (!res.ok) {
+        setPkStatus(await readApiErrorBody(res));
+        return;
+      }
+      await refreshMe();
+    } finally {
+      setBusy(false);
+    }
   }
 
   return (
     <div className="stack">
       <h2>{t("settings.title")}</h2>
 
-      <div className="card">
+      <div className="card stack">
         <div className="muted">{t("settings.wallet")}</div>
+        {meLoading ? (
+          <p className="muted">{t("settings.walletLoading")}</p>
+        ) : wallet ? (
+          <div className="stack">
+            <div>
+              <span className="muted">{t("settings.walletMode")}: </span>
+              <strong>{wallet.mode}</strong>
+            </div>
+            <div>
+              <span className="muted">{t("settings.walletAddress")}: </span>
+              <code style={{ wordBreak: "break-all" }}>{wallet.executorAddress}</code>
+            </div>
+            {wallet.mode === "pk" && (
+              <button type="button" disabled={busy} onClick={() => void disconnectPk()}>
+                {t("settings.pkDisconnect")}
+              </button>
+            )}
+          </div>
+        ) : (
+          <p className="muted">{t("settings.walletNone")}</p>
+        )}
         <p>
           <button type="button" disabled className="primary">
             {t("settings.wc")}
@@ -60,13 +126,13 @@ export function SettingsPage() {
             placeholder="0x…"
             value={pk}
             onChange={(e) => setPk(e.target.value)}
-            disabled={!pkAccepted}
+            disabled={!pkAccepted || busy}
           />
         </label>
         <button
           type="button"
           className="primary"
-          disabled={!pkAccepted || !pk}
+          disabled={!pkAccepted || !pk || busy}
           onClick={() => void submitPk()}
         >
           {t("settings.pkSubmit")}

@@ -16,10 +16,13 @@ import { jobs, positions, profiles, users, wallets } from "./db/schema.js";
 import { createDb } from "./db/client.js";
 import { loadEnv } from "./lib/env.js";
 import { signSession } from "./lib/jwt.js";
-import { encryptPrivateKey } from "./lib/pkCrypto.js";
-import { getPublicClient } from "./lib/rpc.js";
+import { decryptPrivateKey, encryptPrivateKey } from "./lib/pkCrypto.js";
+import { SUPPORTED_CHAIN_IDS } from "@arus/contracts";
+import { getChain, getPublicClient, getWalletClient } from "./lib/rpc.js";
 import { parseInitDataUser, validateTelegramInitData } from "./lib/telegram.js";
 import { makeAuthMiddleware } from "./middleware/auth.js";
+import { encodeCollectCalldata } from "./services/uniswap/calldata.js";
+import { discoverNpmTokenIds } from "./services/uniswap/discover.js";
 import { runWorkerTick } from "./worker/runTick.js";
 import { runMigrations } from "./migrate.js";
 
@@ -29,6 +32,21 @@ if (process.env.RUN_MIGRATIONS === "1") {
 }
 const db = createDb(env);
 const requireUser = makeAuthMiddleware(env);
+
+/** Strict 32-byte secp256k1 private key hex (with or without 0x). */
+function normalizePrivateKeyInput(raw: string): { ok: true; pk: `0x${string}` } | { ok: false } {
+  const s = raw.trim();
+  const hex = s.startsWith("0x") || s.startsWith("0X") ? s.slice(2) : s;
+  if (!/^[0-9a-fA-F]{64}$/.test(hex)) return { ok: false };
+  return { ok: true, pk: `0x${hex.toLowerCase()}` as `0x${string}` };
+}
+
+async function revokeAllActiveWalletsForUser(userId: string) {
+  await db
+    .update(wallets)
+    .set({ revokedAt: new Date() })
+    .where(and(eq(wallets.userId, userId), isNull(wallets.revokedAt)));
+}
 
 const app = Fastify({ logger: true });
 
@@ -129,10 +147,7 @@ app.post("/wallet/wc", { preHandler: requireUser }, async (req, reply) => {
     .safeParse(req.body);
   if (!body.success) return reply.status(400).send({ error: "invalid_body" });
   if (!isAddress(body.data.executorAddress)) return reply.status(400).send({ error: "bad_address" });
-  await db
-    .update(wallets)
-    .set({ revokedAt: new Date() })
-    .where(and(eq(wallets.userId, req.userId!), eq(wallets.mode, "wc")));
+  await revokeAllActiveWalletsForUser(req.userId!);
   await db.insert(wallets).values({
     userId: req.userId!,
     mode: "wc",
@@ -152,16 +167,18 @@ app.delete("/wallet/wc", { preHandler: requireUser }, async (req) => {
 });
 
 app.post("/wallet/pk", { preHandler: requireUser }, async (req, reply) => {
-  const body = z.object({ privateKey: z.string().min(32) }).safeParse(req.body);
+  const body = z.object({ privateKey: z.string().min(1) }).safeParse(req.body);
   if (!body.success) return reply.status(400).send({ error: "invalid_body" });
-  let pk = body.data.privateKey.trim();
-  if (!pk.startsWith("0x")) pk = `0x${pk}`;
-  const account = privateKeyToAccount(pk as `0x${string}`);
-  const enc = encryptPrivateKey(pk, env.PK_ENCRYPTION_KEY);
-  await db
-    .update(wallets)
-    .set({ revokedAt: new Date() })
-    .where(and(eq(wallets.userId, req.userId!), eq(wallets.mode, "pk")));
+  const normalized = normalizePrivateKeyInput(body.data.privateKey);
+  if (!normalized.ok) return reply.status(400).send({ error: "invalid_private_key" });
+  let account;
+  try {
+    account = privateKeyToAccount(normalized.pk);
+  } catch {
+    return reply.status(400).send({ error: "invalid_private_key" });
+  }
+  const enc = encryptPrivateKey(normalized.pk, env.PK_ENCRYPTION_KEY);
+  await revokeAllActiveWalletsForUser(req.userId!);
   await db.insert(wallets).values({
     userId: req.userId!,
     mode: "pk",
@@ -169,6 +186,14 @@ app.post("/wallet/pk", { preHandler: requireUser }, async (req, reply) => {
     encPayload: enc,
   });
   return { ok: true, executorAddress: account.address };
+});
+
+app.delete("/wallet/pk", { preHandler: requireUser }, async (req) => {
+  await db
+    .update(wallets)
+    .set({ revokedAt: new Date() })
+    .where(and(eq(wallets.userId, req.userId!), eq(wallets.mode, "pk")));
+  return { ok: true };
 });
 
 app.get("/positions", { preHandler: requireUser }, async (req) => {
@@ -184,9 +209,58 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
   const body = z.object({ chainId: z.number(), address: z.string() }).safeParse(req.body);
   if (!body.success) return reply.status(400).send({ error: "invalid_body" });
   if (!isAddress(body.data.address)) return reply.status(400).send({ error: "bad_address" });
+  if (!(SUPPORTED_CHAIN_IDS as readonly number[]).includes(body.data.chainId)) {
+    return reply.status(400).send({ error: "unsupported_chain" });
+  }
+  const [w] = await db
+    .select()
+    .from(wallets)
+    .where(and(eq(wallets.userId, req.userId!), isNull(wallets.revokedAt)))
+    .orderBy(desc(wallets.createdAt))
+    .limit(1);
+  if (!w || w.executorAddress.toLowerCase() !== body.data.address.toLowerCase()) {
+    return reply.status(400).send({ error: "address_not_executor" });
+  }
   const client = getPublicClient(body.data.chainId, env);
-  const balance = await client.getBalance({ address: body.data.address as `0x${string}` });
-  return { address: body.data.address, nativeWei: balance.toString(), positionsFound: 0 };
+  const addr = body.data.address as `0x${string}`;
+  const balance = await client.getBalance({ address: addr });
+  let tokenIds: bigint[];
+  try {
+    tokenIds = await discoverNpmTokenIds(client, body.data.chainId, addr);
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return reply.status(502).send({ error: "rpc_discover_failed", detail: msg });
+  }
+  let inserted = 0;
+  for (const tid of tokenIds) {
+    const nftTokenId = tid.toString();
+    const existing = await db
+      .select({ id: positions.id })
+      .from(positions)
+      .where(
+        and(
+          eq(positions.userId, req.userId!),
+          eq(positions.chainId, body.data.chainId),
+          eq(positions.nftTokenId, nftTokenId),
+        ),
+      )
+      .limit(1);
+    if (existing[0]) continue;
+    await db.insert(positions).values({
+      userId: req.userId!,
+      chainId: body.data.chainId,
+      nftTokenId,
+      label: "",
+    });
+    inserted += 1;
+  }
+  return {
+    address: body.data.address,
+    nativeWei: balance.toString(),
+    positionsFound: tokenIds.length,
+    positionsInserted: inserted,
+    nftTokenIds: tokenIds.map((t) => t.toString()),
+  };
 });
 
 app.post("/positions", { preHandler: requireUser }, async (req, reply) => {
@@ -257,6 +331,113 @@ app.post("/positions/:id/sync", { preHandler: requireUser }, async (req, reply) 
   return enqueuePositionJob(req.userId!, id, "sync");
 });
 
+/** Build calldata; response shape depends on active wallet mode (WC vs PK). */
+app.post("/positions/:id/prepare", { preHandler: requireUser }, async (req, reply) => {
+  const id = (req.params as { id: string }).id;
+  const body = z.object({ operation: z.enum(["collect"]) }).safeParse(req.body);
+  if (!body.success) return reply.status(400).send({ error: "invalid_body" });
+  const [p] = await db
+    .select()
+    .from(positions)
+    .where(and(eq(positions.id, id), eq(positions.userId, req.userId!)))
+    .limit(1);
+  if (!p) return reply.status(404).send({ error: "not_found" });
+  const [w] = await db
+    .select()
+    .from(wallets)
+    .where(and(eq(wallets.userId, req.userId!), isNull(wallets.revokedAt)))
+    .orderBy(desc(wallets.createdAt))
+    .limit(1);
+  if (!w) return reply.status(400).send({ error: "no_wallet" });
+  if (!(SUPPORTED_CHAIN_IDS as readonly number[]).includes(p.chainId)) {
+    return reply.status(400).send({ error: "unsupported_chain" });
+  }
+  if (body.data.operation === "collect") {
+    if (w.mode === "pk") {
+      return { mode: "pk" as const, operation: "collect" as const, chainId: p.chainId };
+    }
+    const recipient = w.executorAddress as `0x${string}`;
+    const tokenId = BigInt(p.nftTokenId);
+    const call = encodeCollectCalldata(p.chainId, tokenId, recipient);
+    return {
+      mode: "wc" as const,
+      calls: [
+        {
+          chainId: call.chainId,
+          to: call.to,
+          data: call.data,
+          value: call.value.toString(),
+        },
+      ],
+    };
+  }
+  return reply.status(400).send({ error: "unsupported_operation" });
+});
+
+/** PK mode: decrypt, sign, and broadcast (user-initiated only). */
+app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, reply) => {
+  const id = (req.params as { id: string }).id;
+  const body = z.object({ operation: z.enum(["collect"]) }).safeParse(req.body);
+  if (!body.success) return reply.status(400).send({ error: "invalid_body" });
+  const [p] = await db
+    .select()
+    .from(positions)
+    .where(and(eq(positions.id, id), eq(positions.userId, req.userId!)))
+    .limit(1);
+  if (!p) return reply.status(404).send({ error: "not_found" });
+  const [w] = await db
+    .select()
+    .from(wallets)
+    .where(and(eq(wallets.userId, req.userId!), isNull(wallets.revokedAt)))
+    .orderBy(desc(wallets.createdAt))
+    .limit(1);
+  if (!w || w.mode !== "pk" || !w.encPayload) {
+    return reply.status(400).send({ error: "pk_wallet_required" });
+  }
+  if (!(SUPPORTED_CHAIN_IDS as readonly number[]).includes(p.chainId)) {
+    return reply.status(400).send({ error: "unsupported_chain" });
+  }
+  let pkHex: `0x${string}`;
+  try {
+    pkHex = decryptPrivateKey(w.encPayload, env.PK_ENCRYPTION_KEY) as `0x${string}`;
+  } catch {
+    return reply.status(500).send({ error: "decrypt_failed" });
+  }
+  let derived;
+  try {
+    derived = privateKeyToAccount(pkHex);
+  } catch {
+    return reply.status(500).send({ error: "invalid_stored_key" });
+  }
+  if (derived.address.toLowerCase() !== w.executorAddress.toLowerCase()) {
+    return reply.status(500).send({ error: "wallet_mismatch" });
+  }
+  if (body.data.operation !== "collect") {
+    return reply.status(400).send({ error: "unsupported_operation" });
+  }
+  const recipient = w.executorAddress as `0x${string}`;
+  const tokenId = BigInt(p.nftTokenId);
+  const call = encodeCollectCalldata(p.chainId, tokenId, recipient);
+  const chain = getChain(p.chainId);
+  if (!chain) {
+    return reply.status(400).send({ error: "unsupported_chain" });
+  }
+  try {
+    const walletClient = getWalletClient(p.chainId, env, pkHex);
+    const hash = await walletClient.sendTransaction({
+      account: derived,
+      chain,
+      to: call.to,
+      data: call.data,
+      value: call.value,
+    });
+    return { txHash: hash, chainId: p.chainId, operation: body.data.operation };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return reply.status(502).send({ error: "tx_send_failed", detail: msg });
+  }
+});
+
 app.post("/tx/notify", { preHandler: requireUser }, async (req, reply) => {
   const body = z.object({ txHash: z.string(), chainId: z.number() }).safeParse(req.body);
   if (!body.success) return reply.status(400).send({ error: "invalid_body" });
@@ -268,14 +449,14 @@ app.post("/internal/worker/tick", async (req, reply) => {
   if (secret !== env.INTERNAL_WORKER_SECRET) {
     return reply.status(403).send({ error: "forbidden" });
   }
-  const result = await runWorkerTick(db);
+  const result = await runWorkerTick(db, env);
   return result;
 });
 
 const pollMs = Number(process.env.WORKER_POLL_MS ?? "0");
 if (pollMs > 0) {
   setInterval(() => {
-    void runWorkerTick(db).catch((e) => app.log.error(e));
+    void runWorkerTick(db, env).catch((e) => app.log.error(e));
   }, pollMs);
 }
 

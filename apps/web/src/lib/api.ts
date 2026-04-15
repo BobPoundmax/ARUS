@@ -18,3 +18,16 @@ export async function apiFetch(
     credentials: "include",
   });
 }
+
+/** Readable message from API JSON `{ error, detail? }` or raw body text. */
+export async function readApiErrorBody(res: Response): Promise<string> {
+  const text = await res.text();
+  try {
+    const j = JSON.parse(text) as { error?: string; detail?: string };
+    if (j.error && j.detail) return `${j.error}: ${j.detail}`;
+    if (j.error) return j.error;
+  } catch {
+    /* not JSON */
+  }
+  return text || res.statusText;
+}

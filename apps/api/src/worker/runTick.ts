@@ -1,9 +1,11 @@
 import { and, eq, lte } from "drizzle-orm";
-import { jobs } from "../db/schema.js";
+import { jobs, positions } from "../db/schema.js";
 import type { Db } from "../db/client.js";
+import type { Env } from "../lib/env.js";
+import { syncPositionFromChain } from "../services/uniswap/syncPosition.js";
 
-/** One cron or poll pass: claim pending jobs and run sync stubs. */
-export async function runWorkerTick(db: Db): Promise<{ processed: number }> {
+/** One cron or poll pass: claim pending jobs and run sync (on-chain read). */
+export async function runWorkerTick(db: Db, env: Env): Promise<{ processed: number }> {
   const now = new Date();
   const pending = await db
     .select()
@@ -20,6 +22,18 @@ export async function runWorkerTick(db: Db): Promise<{ processed: number }> {
 
     try {
       if (job.type === "sync") {
+        if (!job.positionId) {
+          throw new Error("sync_job_missing_position_id");
+        }
+        const [p] = await db
+          .select()
+          .from(positions)
+          .where(eq(positions.id, job.positionId))
+          .limit(1);
+        if (!p) {
+          throw new Error("position_not_found");
+        }
+        await syncPositionFromChain(db, env, p);
         await db
           .update(jobs)
           .set({

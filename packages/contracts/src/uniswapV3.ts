@@ -1,0 +1,36 @@
+/**
+ * Uniswap v3 deployment addresses per chain.
+ * Sources: @uniswap/sdk-core CHAIN_TO_ADDRESSES_MAP (Ethereum/Optimism/Arbitrum/Polygon share defaults; Base has its own factory/NPM).
+ */
+export type UniswapV3ChainAddresses = {
+  factory: `0x${string}`;
+  nonfungiblePositionManager: `0x${string}`;
+};
+
+/** Same factory + NPM as Ethereum mainnet defaults (Optimism, Arbitrum One, Polygon). */
+const DEFAULT_MAINNET_STYLE: UniswapV3ChainAddresses = {
+  factory: "0x1F98431c8aD98523631AE4a59f267346ea31F984",
+  nonfungiblePositionManager: "0xC36442b4a4522E871399CD717aBDD847Ab11FE88",
+};
+
+/** Base (8453) — distinct factory / NPM (Uniswap sdk-core BASE_ADDRESSES). */
+const BASE: UniswapV3ChainAddresses = {
+  factory: "0x33128a8fC17869897dcE68Ed026d694621f6FDfD",
+  nonfungiblePositionManager: "0x03a520b32C04BF3bEEf7BEb72E919cf822Ed34f1",
+};
+
+export const UNISWAP_V3_ADDRESSES: Record<number, UniswapV3ChainAddresses> = {
+  1: DEFAULT_MAINNET_STYLE,
+  10: DEFAULT_MAINNET_STYLE,
+  42161: DEFAULT_MAINNET_STYLE,
+  137: DEFAULT_MAINNET_STYLE,
+  8453: BASE,
+};
+
+export function getUniswapV3Addresses(chainId: number): UniswapV3ChainAddresses {
+  const a = UNISWAP_V3_ADDRESSES[chainId];
+  if (!a) {
+    throw new Error(`unsupported_chain_for_uniswap:${chainId}`);
+  }
+  return a;
+}

@@ -1,0 +1,41 @@
+import { eq, type InferSelectModel } from "drizzle-orm";
+import type { Db } from "../../db/client.js";
+import type { Env } from "../../lib/env.js";
+import { getPublicClient } from "../../lib/rpc.js";
+import { positions } from "../../db/schema.js";
+import { readPositionSnapshot } from "./readPosition.js";
+
+export async function syncPositionFromChain(
+  db: Db,
+  env: Env,
+  row: InferSelectModel<typeof positions>,
+): Promise<void> {
+  const client = getPublicClient(row.chainId, env);
+  const tokenId = BigInt(row.nftTokenId);
+  const snap = await readPositionSnapshot(client, row.chainId, tokenId);
+  const prev =
+    row.automation && typeof row.automation === "object"
+      ? (row.automation as Record<string, unknown>)
+      : {};
+  const syncSnapshot = {
+    syncedAt: new Date().toISOString(),
+    token0: snap.token0,
+    token1: snap.token1,
+    fee: snap.fee,
+    tickLower: snap.tickLower,
+    tickUpper: snap.tickUpper,
+    liquidity: snap.liquidity,
+    tokensOwed0: snap.tokensOwed0,
+    tokensOwed1: snap.tokensOwed1,
+    sqrtPriceX96: snap.sqrtPriceX96,
+    poolTick: snap.poolTick,
+    poolLiquidity: snap.poolLiquidity,
+  };
+  await db
+    .update(positions)
+    .set({
+      poolAddress: snap.poolAddress ?? null,
+      automation: { ...prev, syncSnapshot },
+    })
+    .where(eq(positions.id, row.id));
+}
