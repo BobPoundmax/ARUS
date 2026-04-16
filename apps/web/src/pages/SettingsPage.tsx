@@ -11,6 +11,7 @@ import { getWcFirstAccount, initWcProvider, requestWcSessionJson } from "../lib/
 
 type MeWallet = { mode: string; executorAddress: string } | null;
 type MeProfile = { uiDefaultChainId?: number } | null;
+type SavePkResponse = { executorAddress?: string; nativeBalanceRefreshed?: boolean; ok?: boolean };
 
 export function SettingsPage() {
   const { t } = useTranslation();
@@ -97,11 +98,39 @@ export function SettingsPage() {
         setPkStatus(await readApiErrorBody(res));
         return;
       }
+      const saveData = ((await res.json()) as SavePkResponse | null) ?? null;
+      const optimisticWallet =
+        typeof saveData?.executorAddress === "string" && saveData.executorAddress.length > 0
+          ? { mode: "pk", executorAddress: saveData.executorAddress }
+          : null;
+      if (optimisticWallet) {
+        setWallet(optimisticWallet);
+      }
+      // #region agent log
+      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
+        body: JSON.stringify({
+          sessionId: "81007e",
+          runId: "post-fix",
+          hypothesisId: "H7",
+          location: "apps/web/src/pages/SettingsPage.tsx:submitPk:optimisticWallet",
+          message: "Applied optimistic PK wallet state from save response",
+          data: {
+            hasExecutorAddressInResponse: Boolean(optimisticWallet?.executorAddress),
+          },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+      // #endregion
       shouldNotifyBalanceRefresh = true;
       setPkStatus(t("settings.pkSaved"));
       setPk("");
       try {
         const me = await refreshMe();
+        if (!me?.wallet && optimisticWallet) {
+          setWallet(optimisticWallet);
+        }
         if (me?.wallet) {
           try {
             await refreshNativeBalance(me.chainId);
@@ -146,6 +175,7 @@ export function SettingsPage() {
         setPkStatus(await readApiErrorBody(res));
         return;
       }
+      setWallet(null);
       await refreshMe();
       notifyNativeBalanceRefresh();
     } finally {
@@ -263,41 +293,47 @@ export function SettingsPage() {
         {wcStatus ? <p className="muted">{wcStatus}</p> : null}
       </div>
 
-      <div className="warning-box">
-        <strong>{t("settings.pkWarningTitle")}</strong>
-        <p style={{ margin: "0.5rem 0" }}>{t("settings.pkWarningBody")}</p>
-        <label>
-          <input
-            type="checkbox"
-            checked={pkAccepted}
-            onChange={(e) => setPkAccepted(e.target.checked)}
-          />
-          <span>{t("settings.pkConfirm")}</span>
-        </label>
-      </div>
+      {wallet?.mode !== "pk" ? (
+        <>
+          <div className="warning-box">
+            <strong>{t("settings.pkWarningTitle")}</strong>
+            <p style={{ margin: "0.5rem 0" }}>{t("settings.pkWarningBody")}</p>
+            <label>
+              <input
+                type="checkbox"
+                checked={pkAccepted}
+                onChange={(e) => setPkAccepted(e.target.checked)}
+              />
+              <span>{t("settings.pkConfirm")}</span>
+            </label>
+          </div>
 
-      <div className="card stack">
-        <label className="stack">
-          <span className="muted">{t("settings.pk")}</span>
-          <input
-            type="password"
-            autoComplete="off"
-            placeholder="0x…"
-            value={pk}
-            onChange={(e) => setPk(e.target.value)}
-            disabled={!pkAccepted || busy}
-          />
-        </label>
-        <button
-          type="button"
-          className="primary"
-          disabled={!pkAccepted || !pk || busy}
-          onClick={() => void submitPk()}
-        >
-          {t("settings.pkSubmit")}
-        </button>
-        {pkStatus && <p className="muted">{pkStatus}</p>}
-      </div>
+          <div className="card stack">
+            <label className="stack">
+              <span className="muted">{t("settings.pk")}</span>
+              <input
+                type="password"
+                autoComplete="off"
+                placeholder="0x…"
+                value={pk}
+                onChange={(e) => setPk(e.target.value)}
+                disabled={!pkAccepted || busy}
+              />
+            </label>
+            <button
+              type="button"
+              className="primary"
+              disabled={!pkAccepted || !pk || busy}
+              onClick={() => void submitPk()}
+            >
+              {t("settings.pkSubmit")}
+            </button>
+            {pkStatus && <p className="muted">{pkStatus}</p>}
+          </div>
+        </>
+      ) : pkStatus ? (
+        <p className="muted">{pkStatus}</p>
+      ) : null}
 
       {user && (
         <p className="muted">
