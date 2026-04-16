@@ -3,6 +3,7 @@ import {
   integer,
   jsonb,
   pgTable,
+  uniqueIndex,
   text,
   timestamp,
   uuid,
@@ -37,6 +38,29 @@ export const wallets = pgTable("wallets", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   revokedAt: timestamp("revoked_at", { withTimezone: true }),
 });
+
+export const walletNativeBalances = pgTable(
+  "wallet_native_balances",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    userId: uuid("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    walletId: uuid("wallet_id")
+      .notNull()
+      .references(() => wallets.id, { onDelete: "cascade" }),
+    chainId: integer("chain_id").notNull(),
+    nativeWei: text("native_wei").notNull().default("0"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    walletChainUnique: uniqueIndex("wallet_native_balances_wallet_chain_uidx").on(
+      table.walletId,
+      table.chainId,
+    ),
+  }),
+);
 
 export const positions = pgTable("positions", {
   id: uuid("id").primaryKey().defaultRandom(),

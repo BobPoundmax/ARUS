@@ -31,3 +31,34 @@ export async function readApiErrorBody(res: Response): Promise<string> {
   }
   return text || res.statusText;
 }
+
+export type NativeBalanceDto = {
+  chainId: number;
+  executorAddress: string;
+  nativeWei: string | null;
+  updatedAt: string | null;
+};
+
+export const NATIVE_BALANCE_REFRESH_EVENT = "arus:native-balance-refresh";
+
+export function notifyNativeBalanceRefresh() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(NATIVE_BALANCE_REFRESH_EVENT));
+  }
+}
+
+export async function getNativeBalance(chainId: number): Promise<NativeBalanceDto> {
+  const res = await apiFetch(`/wallet/native-balance?chainId=${encodeURIComponent(String(chainId))}`);
+  if (!res.ok) throw new Error(await readApiErrorBody(res));
+  return (await res.json()) as NativeBalanceDto;
+}
+
+export async function refreshNativeBalance(chainId: number): Promise<NativeBalanceDto> {
+  const res = await apiFetch("/wallet/native-balance/refresh", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ chainId }),
+  });
+  if (!res.ok) throw new Error(await readApiErrorBody(res));
+  return (await res.json()) as NativeBalanceDto;
+}

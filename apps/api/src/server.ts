@@ -12,7 +12,7 @@ import { and, desc, eq, isNull } from "drizzle-orm";
 import { privateKeyToAccount } from "viem/accounts";
 import { isAddress } from "viem";
 import { z } from "zod";
-import { jobs, positions, profiles, users, wallets } from "./db/schema.js";
+import { jobs, positions, profiles, users, walletNativeBalances, wallets } from "./db/schema.js";
 import { createDb } from "./db/client.js";
 import { loadEnv } from "./lib/env.js";
 import { signSession } from "./lib/jwt.js";
@@ -46,6 +46,44 @@ async function revokeAllActiveWalletsForUser(userId: string) {
     .update(wallets)
     .set({ revokedAt: new Date() })
     .where(and(eq(wallets.userId, userId), isNull(wallets.revokedAt)));
+}
+
+async function getActiveWalletForUser(userId: string) {
+  const [wallet] = await db
+    .select()
+    .from(wallets)
+    .where(and(eq(wallets.userId, userId), isNull(wallets.revokedAt)))
+    .orderBy(desc(wallets.createdAt))
+    .limit(1);
+  return wallet ?? null;
+}
+
+async function refreshAndStoreNativeBalance(userId: string, walletId: string, address: string, chainId: number) {
+  const client = getPublicClient(chainId, env);
+  const balance = await client.getBalance({ address: address as `0x${string}` });
+  const now = new Date();
+  const [saved] = await db
+    .insert(walletNativeBalances)
+    .values({
+      userId,
+      walletId,
+      chainId,
+      nativeWei: balance.toString(),
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: [walletNativeBalances.walletId, walletNativeBalances.chainId],
+      set: {
+        userId,
+        nativeWei: balance.toString(),
+        updatedAt: now,
+      },
+    })
+    .returning({
+      nativeWei: walletNativeBalances.nativeWei,
+      updatedAt: walletNativeBalances.updatedAt,
+    });
+  return { nativeWei: balance.toString(), updatedAt: saved?.updatedAt ?? now };
 }
 
 const app = Fastify({ logger: true });
@@ -179,13 +217,42 @@ app.post("/wallet/pk", { preHandler: requireUser }, async (req, reply) => {
   }
   const enc = encryptPrivateKey(normalized.pk, env.PK_ENCRYPTION_KEY);
   await revokeAllActiveWalletsForUser(req.userId!);
-  await db.insert(wallets).values({
-    userId: req.userId!,
-    mode: "pk",
-    executorAddress: account.address,
-    encPayload: enc,
-  });
-  return { ok: true, executorAddress: account.address };
+  const [wallet] = await db
+    .insert(wallets)
+    .values({
+      userId: req.userId!,
+      mode: "pk",
+      executorAddress: account.address,
+      encPayload: enc,
+    })
+    .returning({
+      id: wallets.id,
+      executorAddress: wallets.executorAddress,
+    });
+
+  const [profile] = await db
+    .select({ uiDefaultChainId: profiles.uiDefaultChainId })
+    .from(profiles)
+    .where(eq(profiles.userId, req.userId!))
+    .limit(1);
+  const chainId = profile?.uiDefaultChainId ?? 8453;
+  let nativeBalanceRefreshed = false;
+  if (
+    wallet &&
+    (SUPPORTED_CHAIN_IDS as readonly number[]).includes(chainId) &&
+    isAddress(wallet.executorAddress)
+  ) {
+    try {
+      await refreshAndStoreNativeBalance(req.userId!, wallet.id, wallet.executorAddress, chainId);
+      nativeBalanceRefreshed = true;
+    } catch (e) {
+      app.log.warn(
+        { err: e, userId: req.userId, chainId },
+        "native balance refresh failed after wallet import",
+      );
+    }
+  }
+  return { ok: true, executorAddress: account.address, nativeBalanceRefreshed };
 });
 
 app.delete("/wallet/pk", { preHandler: requireUser }, async (req) => {
@@ -194,6 +261,63 @@ app.delete("/wallet/pk", { preHandler: requireUser }, async (req) => {
     .set({ revokedAt: new Date() })
     .where(and(eq(wallets.userId, req.userId!), eq(wallets.mode, "pk")));
   return { ok: true };
+});
+
+app.get("/wallet/native-balance", { preHandler: requireUser }, async (req, reply) => {
+  const query = z.object({ chainId: z.coerce.number().int() }).safeParse(req.query);
+  if (!query.success) return reply.status(400).send({ error: "invalid_query" });
+  if (!(SUPPORTED_CHAIN_IDS as readonly number[]).includes(query.data.chainId)) {
+    return reply.status(400).send({ error: "unsupported_chain" });
+  }
+  const wallet = await getActiveWalletForUser(req.userId!);
+  if (!wallet) return reply.status(400).send({ error: "no_wallet" });
+  const [saved] = await db
+    .select({
+      nativeWei: walletNativeBalances.nativeWei,
+      updatedAt: walletNativeBalances.updatedAt,
+    })
+    .from(walletNativeBalances)
+    .where(
+      and(
+        eq(walletNativeBalances.walletId, wallet.id),
+        eq(walletNativeBalances.chainId, query.data.chainId),
+      ),
+    )
+    .limit(1);
+  return {
+    chainId: query.data.chainId,
+    executorAddress: wallet.executorAddress,
+    nativeWei: saved?.nativeWei ?? null,
+    updatedAt: saved?.updatedAt ?? null,
+  };
+});
+
+app.post("/wallet/native-balance/refresh", { preHandler: requireUser }, async (req, reply) => {
+  const body = z.object({ chainId: z.number().int() }).safeParse(req.body);
+  if (!body.success) return reply.status(400).send({ error: "invalid_body" });
+  if (!(SUPPORTED_CHAIN_IDS as readonly number[]).includes(body.data.chainId)) {
+    return reply.status(400).send({ error: "unsupported_chain" });
+  }
+  const wallet = await getActiveWalletForUser(req.userId!);
+  if (!wallet) return reply.status(400).send({ error: "no_wallet" });
+  let refreshed;
+  try {
+    refreshed = await refreshAndStoreNativeBalance(
+      req.userId!,
+      wallet.id,
+      wallet.executorAddress,
+      body.data.chainId,
+    );
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return reply.status(502).send({ error: "rpc_balance_failed", detail: msg });
+  }
+  return {
+    chainId: body.data.chainId,
+    executorAddress: wallet.executorAddress,
+    nativeWei: refreshed.nativeWei,
+    updatedAt: refreshed.updatedAt,
+  };
 });
 
 app.get("/positions", { preHandler: requireUser }, async (req) => {

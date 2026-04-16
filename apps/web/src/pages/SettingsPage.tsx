@@ -1,9 +1,15 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useTelegram } from "../hooks/useTelegram";
-import { apiFetch, readApiErrorBody } from "../lib/api";
+import {
+  apiFetch,
+  notifyNativeBalanceRefresh,
+  readApiErrorBody,
+  refreshNativeBalance,
+} from "../lib/api";
 
 type MeWallet = { mode: string; executorAddress: string } | null;
+type MeProfile = { uiDefaultChainId?: number } | null;
 
 export function SettingsPage() {
   const { t } = useTranslation();
@@ -21,10 +27,11 @@ export function SettingsPage() {
       const res = await apiFetch("/me");
       if (!res.ok) {
         setWallet(null);
-        return;
+        return { wallet: null as MeWallet, chainId: 8453 };
       }
-      const data = (await res.json()) as { wallet: MeWallet };
+      const data = (await res.json()) as { wallet: MeWallet; profile: MeProfile };
       setWallet(data.wallet);
+      return { wallet: data.wallet, chainId: data.profile?.uiDefaultChainId ?? 8453 };
     } finally {
       setMeLoading(false);
     }
@@ -49,7 +56,15 @@ export function SettingsPage() {
       }
       setPkStatus(t("settings.pkSaved"));
       setPk("");
-      await refreshMe();
+      const me = await refreshMe();
+      if (me?.wallet) {
+        try {
+          await refreshNativeBalance(me.chainId);
+        } catch {
+          // Keep wallet saved status even if balance refresh is temporarily unavailable.
+        }
+      }
+      notifyNativeBalanceRefresh();
     } finally {
       setBusy(false);
     }
@@ -65,6 +80,7 @@ export function SettingsPage() {
         return;
       }
       await refreshMe();
+      notifyNativeBalanceRefresh();
     } finally {
       setBusy(false);
     }
