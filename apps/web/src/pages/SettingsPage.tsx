@@ -98,7 +98,49 @@ export function SettingsPage() {
         setPkStatus(await readApiErrorBody(res));
         return;
       }
-      const saveData = ((await res.json()) as SavePkResponse | null) ?? null;
+      const responseBodyPreview = await res.clone().text();
+      // #region agent log
+      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
+        body: JSON.stringify({
+          sessionId: "81007e",
+          runId: "pk-connect-debug-pre-fix",
+          hypothesisId: "H8",
+          location: "apps/web/src/pages/SettingsPage.tsx:submitPk:responseBody",
+          message: "Captured /wallet/pk response metadata before JSON parse",
+          data: {
+            contentType: res.headers.get("content-type"),
+            bodyPreview: responseBodyPreview.slice(0, 160),
+          },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+      // #endregion
+      let saveData: SavePkResponse | null = null;
+      try {
+        saveData = ((await res.json()) as SavePkResponse | null) ?? null;
+      } catch (e) {
+        // #region agent log
+        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
+          body: JSON.stringify({
+            sessionId: "81007e",
+            runId: "pk-connect-debug-pre-fix",
+            hypothesisId: "H9",
+            location: "apps/web/src/pages/SettingsPage.tsx:submitPk:jsonParseError",
+            message: "Failed to parse /wallet/pk response JSON",
+            data: {
+              parseError: e instanceof Error ? e.message : String(e),
+              contentType: res.headers.get("content-type"),
+            },
+            timestamp: Date.now(),
+          }),
+        }).catch(() => {});
+        // #endregion
+        throw e;
+      }
       const optimisticWallet =
         typeof saveData?.executorAddress === "string" && saveData.executorAddress.length > 0
           ? { mode: "pk", executorAddress: saveData.executorAddress }
