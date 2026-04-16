@@ -57,6 +57,8 @@
     "walletNone": "Кошелёк не подключён",
     "walletMode": "Режим",
     "walletAddress": "Адрес исполнителя",
+    "wcDisconnect": "Отключить WalletConnect",
+    "walletConnected": "Кошелёк подключён",
     "telegram": "Пользователь Telegram"
   },
   "errors": {

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { apiFetch, readApiErrorBody } from "../lib/api";
+import { sendWcTransaction } from "../lib/walletconnect";
 
 type ApiPosition = {
   id: string;
@@ -18,7 +19,7 @@ type PrepareWc = {
   mode: "wc";
   calls: Array<{ chainId: number; to: string; data: string; value: string }>;
 };
-type PreparePk = { mode: "pk"; operation: "collect"; chainId: number };
+type PreparePk = { mode: "pk"; operation: "collect" | "close" | "rebalance"; chainId: number };
 type PrepareRes = PrepareWc | PreparePk;
 
 export function PositionDetailPage() {
@@ -83,7 +84,25 @@ export function PositionDetailPage() {
       }
       const plan = (await prep.json()) as PrepareRes;
       if (plan.mode === "wc") {
-        setActionMsg(t("positions.detail.wcCollectHint"));
+        if (plan.calls.length === 0) {
+          setActionMsg(t("positions.detail.actionError"));
+          return;
+        }
+        const call = plan.calls[0];
+        const txHash = await sendWcTransaction(call);
+
+        const notify = await apiFetch("/tx/notify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ txHash, chainId: call.chainId }),
+        });
+        if (!notify.ok) {
+          // Even if notification fails, the user transaction was already submitted.
+          setActionMsg(`${t("positions.detail.txSent")}: ${txHash}`);
+          return;
+        }
+
+        setActionMsg(`${t("positions.detail.txSent")}: ${txHash}`);
         return;
       }
       const exec = await apiFetch(`/positions/${id}/execute`, {
@@ -97,6 +116,100 @@ export function PositionDetailPage() {
       }
       const out = (await exec.json()) as { txHash: string };
       setActionMsg(`${t("positions.detail.txSent")}: ${out.txHash}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function closePosition() {
+    if (!id) return;
+    setBusy(true);
+    setActionMsg(null);
+    try {
+      const prep = await apiFetch(`/positions/${id}/prepare`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ operation: "close" }),
+      });
+      if (!prep.ok) {
+        setActionMsg(await readApiErrorBody(prep));
+        return;
+      }
+      const plan = (await prep.json()) as PrepareRes;
+      if (plan.mode === "wc") {
+        const txHashes: string[] = [];
+        for (const call of plan.calls) {
+          const txHash = await sendWcTransaction(call);
+          txHashes.push(txHash);
+          const notify = await apiFetch("/tx/notify", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ txHash, chainId: call.chainId }),
+          });
+          if (!notify.ok) break;
+        }
+        setActionMsg(`${t("positions.detail.txSent")}: ${txHashes[txHashes.length - 1] ?? "unknown"}`);
+        return;
+      }
+
+      const exec = await apiFetch(`/positions/${id}/execute`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ operation: "close" }),
+      });
+      if (!exec.ok) {
+        setActionMsg(await readApiErrorBody(exec));
+        return;
+      }
+      const out = (await exec.json()) as { txHashes: string[] };
+      setActionMsg(`${t("positions.detail.txSent")}: ${out.txHashes[out.txHashes.length - 1] ?? "unknown"}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function rebalancePosition() {
+    if (!id) return;
+    setBusy(true);
+    setActionMsg(null);
+    try {
+      const prep = await apiFetch(`/positions/${id}/prepare`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ operation: "rebalance" }),
+      });
+      if (!prep.ok) {
+        setActionMsg(await readApiErrorBody(prep));
+        return;
+      }
+      const plan = (await prep.json()) as PrepareRes;
+      if (plan.mode === "wc") {
+        const txHashes: string[] = [];
+        for (const call of plan.calls) {
+          const txHash = await sendWcTransaction(call);
+          txHashes.push(txHash);
+          const notify = await apiFetch("/tx/notify", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ txHash, chainId: call.chainId }),
+          });
+          if (!notify.ok) break;
+        }
+        setActionMsg(`${t("positions.detail.txSent")}: ${txHashes[txHashes.length - 1] ?? "unknown"}`);
+        return;
+      }
+
+      const exec = await apiFetch(`/positions/${id}/execute`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ operation: "rebalance" }),
+      });
+      if (!exec.ok) {
+        setActionMsg(await readApiErrorBody(exec));
+        return;
+      }
+      const out = (await exec.json()) as { txHashes: string[] };
+      setActionMsg(`${t("positions.detail.txSent")}: ${out.txHashes[out.txHashes.length - 1] ?? "unknown"}`);
     } finally {
       setBusy(false);
     }
@@ -132,7 +245,7 @@ export function PositionDetailPage() {
         <button type="button" className="primary" disabled={busy} onClick={() => void enqueueSync()}>
           {t("positions.detail.sync")}
         </button>
-        <button type="button" disabled>
+        <button type="button" disabled={busy} onClick={() => void rebalancePosition()}>
           {t("positions.detail.rebalance")}
         </button>
       </div>
@@ -140,7 +253,7 @@ export function PositionDetailPage() {
         <button type="button" disabled={busy} onClick={() => void collect()}>
           {t("positions.detail.collect")}
         </button>
-        <button type="button" disabled>
+        <button type="button" disabled={busy} onClick={() => void closePosition()}>
           {t("positions.detail.close")}
         </button>
       </div>

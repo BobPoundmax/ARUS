@@ -18,6 +18,13 @@ function isSupportedChainId(value: number): boolean {
   return SUPPORTED_UI_CHAIN_IDS.includes(value);
 }
 
+function shortenAddress(address: string): string {
+  // 0x1234...abcd (keep `0x` prefix if present)
+  const a = address.startsWith("0x") || address.startsWith("0X") ? address.slice(2) : address;
+  if (a.length < 10) return address;
+  return `${address.slice(0, 2)}${a.slice(0, 4)}...${a.slice(-4)}`;
+}
+
 function formatNativeWei(wei: string): string {
   const value = BigInt(wei);
   const decimals = 10n ** 18n;
@@ -32,6 +39,8 @@ export function AppLayout() {
   const { user } = useTelegram();
   const [chainId, setChainId] = useState(DEFAULT_CHAIN_ID);
   const [nativeWei, setNativeWei] = useState<string | null>(null);
+  const [walletMode, setWalletMode] = useState<string | null>(null);
+  const [executorAddress, setExecutorAddress] = useState<string | null>(null);
   const [balanceState, setBalanceState] = useState<"loading" | "ready" | "no_wallet" | "error">(
     "loading",
   );
@@ -47,6 +56,8 @@ export function AppLayout() {
       const meRes = await apiFetch("/me");
       if (!meRes.ok) {
         setNativeWei(null);
+        setWalletMode(null);
+        setExecutorAddress(null);
         setBalanceState("error");
         return;
       }
@@ -61,9 +72,13 @@ export function AppLayout() {
       setChainId(selectedChainId);
       if (!me.wallet) {
         setNativeWei(null);
+        setWalletMode(null);
+        setExecutorAddress(null);
         setBalanceState("no_wallet");
         return;
       }
+      setWalletMode(me.wallet.mode);
+      setExecutorAddress(me.wallet.executorAddress);
       const balance = opts?.forceRefresh
         ? await refreshNativeBalance(selectedChainId)
         : await getNativeBalance(selectedChainId);
@@ -76,6 +91,8 @@ export function AppLayout() {
       setBalanceState("ready");
     } catch {
       setNativeWei(null);
+      setWalletMode(null);
+      setExecutorAddress(null);
       setBalanceState("error");
     }
   }, []);
@@ -150,6 +167,13 @@ export function AppLayout() {
           {chainUpdateError && <div className="muted">{chainUpdateError}</div>}
         </div>
         <div style={{ textAlign: "right" }}>
+          {walletMode && executorAddress ? (
+            <div className="muted" style={{ marginBottom: "0.25rem" }}>
+              {walletMode}
+              {" · "}
+              <code style={{ wordBreak: "break-all" }}>{shortenAddress(executorAddress)}</code>
+            </div>
+          ) : null}
           <div className="muted">{t("header.balance")}</div>
           {balanceState === "loading" && <strong>{t("header.balanceLoading")}</strong>}
           {balanceState === "no_wallet" && <strong>{t("header.balanceNoWallet")}</strong>}

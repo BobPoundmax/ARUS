@@ -7,6 +7,7 @@ import {
   readApiErrorBody,
   refreshNativeBalance,
 } from "../lib/api";
+import { getWcFirstAccount, initWcProvider, requestWcSessionJson } from "../lib/walletconnect";
 
 type MeWallet = { mode: string; executorAddress: string } | null;
 type MeProfile = { uiDefaultChainId?: number } | null;
@@ -20,6 +21,8 @@ export function SettingsPage() {
   const [wallet, setWallet] = useState<MeWallet>(null);
   const [meLoading, setMeLoading] = useState(true);
   const [busy, setBusy] = useState(false);
+  const [wcStatus, setWcStatus] = useState<string | null>(null);
+  const [uiChainId, setUiChainId] = useState(8453);
 
   const refreshMe = useCallback(async () => {
     setMeLoading(true);
@@ -27,11 +30,14 @@ export function SettingsPage() {
       const res = await apiFetch("/me");
       if (!res.ok) {
         setWallet(null);
+        setUiChainId(8453);
         return { wallet: null as MeWallet, chainId: 8453 };
       }
       const data = (await res.json()) as { wallet: MeWallet; profile: MeProfile };
       setWallet(data.wallet);
-      return { wallet: data.wallet, chainId: data.profile?.uiDefaultChainId ?? 8453 };
+      const chainId = data.profile?.uiDefaultChainId ?? 8453;
+      setUiChainId(chainId);
+      return { wallet: data.wallet, chainId };
     } finally {
       setMeLoading(false);
     }
@@ -86,6 +92,58 @@ export function SettingsPage() {
     }
   }
 
+  async function connectWc(chainId: number) {
+    setWcStatus(null);
+    setBusy(true);
+    try {
+      const provider = await initWcProvider(chainId);
+      const executorAddress = await getWcFirstAccount(provider);
+      const sessionJson = await requestWcSessionJson(provider);
+
+      const res = await apiFetch("/wallet/wc", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sessionJson, executorAddress }),
+      });
+      if (!res.ok) {
+        setWcStatus(await readApiErrorBody(res));
+        return;
+      }
+
+      setWcStatus(t("settings.walletConnected"));
+      const me = await refreshMe();
+      if (me?.wallet) {
+        try {
+          await refreshNativeBalance(me.chainId);
+        } catch {
+          // Keep wallet saved status even if balance refresh is temporarily unavailable.
+        }
+      }
+      notifyNativeBalanceRefresh();
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setWcStatus(msg);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function disconnectWc() {
+    setWcStatus(null);
+    setBusy(true);
+    try {
+      const res = await apiFetch("/wallet/wc", { method: "DELETE" });
+      if (!res.ok) {
+        setWcStatus(await readApiErrorBody(res));
+        return;
+      }
+      await refreshMe();
+      notifyNativeBalanceRefresh();
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="stack">
       <h2>{t("settings.title")}</h2>
@@ -104,6 +162,11 @@ export function SettingsPage() {
               <span className="muted">{t("settings.walletAddress")}: </span>
               <code style={{ wordBreak: "break-all" }}>{wallet.executorAddress}</code>
             </div>
+            {wallet.mode === "wc" ? (
+              <button type="button" disabled={busy} onClick={() => void disconnectWc()}>
+                {t("settings.wcDisconnect")}
+              </button>
+            ) : null}
             {wallet.mode === "pk" && (
               <button type="button" disabled={busy} onClick={() => void disconnectPk()}>
                 {t("settings.pkDisconnect")}
@@ -113,11 +176,30 @@ export function SettingsPage() {
         ) : (
           <p className="muted">{t("settings.walletNone")}</p>
         )}
-        <p>
-          <button type="button" disabled className="primary">
-            {t("settings.wc")}
-          </button>
-        </p>
+        {!wallet ? (
+          <p>
+            <button
+              type="button"
+              className="primary"
+              disabled={busy}
+              onClick={() => void connectWc(uiChainId)}
+            >
+              {t("settings.wc")}
+            </button>
+          </p>
+        ) : wallet.mode !== "wc" ? (
+          <p>
+            <button
+              type="button"
+              className="primary"
+              disabled={busy}
+              onClick={() => void connectWc(uiChainId)}
+            >
+              {t("settings.wc")}
+            </button>
+          </p>
+        ) : null}
+        {wcStatus ? <p className="muted">{wcStatus}</p> : null}
       </div>
 
       <div className="warning-box">

@@ -57,6 +57,8 @@
     "walletNone": "No wallet connected",
     "walletMode": "Mode",
     "walletAddress": "Executor address",
+    "wcDisconnect": "Disconnect WalletConnect",
+    "walletConnected": "Wallet connected",
     "telegram": "Telegram user"
   },
   "errors": {

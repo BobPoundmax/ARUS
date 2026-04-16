@@ -17,11 +17,18 @@ import { createDb } from "./db/client.js";
 import { loadEnv } from "./lib/env.js";
 import { signSession } from "./lib/jwt.js";
 import { decryptPrivateKey, encryptPrivateKey } from "./lib/pkCrypto.js";
-import { SUPPORTED_CHAIN_IDS } from "@arus/contracts";
+import { SUPPORTED_CHAIN_IDS, getUniswapV3Addresses } from "@arus/contracts";
 import { getChain, getPublicClient, getWalletClient } from "./lib/rpc.js";
 import { parseInitDataUser, validateTelegramInitData } from "./lib/telegram.js";
 import { makeAuthMiddleware } from "./middleware/auth.js";
-import { encodeCollectCalldata } from "./services/uniswap/calldata.js";
+import {
+  encodeApproveCalldata,
+  encodeBurnCalldata,
+  encodeCollectCalldata,
+  encodeDecreaseLiquidityCalldata,
+  encodeExactInputSingleCalldata,
+  encodeMintCalldata,
+} from "./services/uniswap/calldata.js";
 import { discoverNpmTokenIds } from "./services/uniswap/discover.js";
 import { runWorkerTick } from "./worker/runTick.js";
 import { runMigrations } from "./migrate.js";
@@ -464,7 +471,7 @@ app.post("/positions/:id/sync", { preHandler: requireUser }, async (req, reply) 
 /** Build calldata; response shape depends on active wallet mode (WC vs PK). */
 app.post("/positions/:id/prepare", { preHandler: requireUser }, async (req, reply) => {
   const id = (req.params as { id: string }).id;
-  const body = z.object({ operation: z.enum(["collect"]) }).safeParse(req.body);
+  const body = z.object({ operation: z.enum(["collect", "close", "rebalance"]) }).safeParse(req.body);
   if (!body.success) return reply.status(400).send({ error: "invalid_body" });
   const [p] = await db
     .select()
@@ -482,32 +489,99 @@ app.post("/positions/:id/prepare", { preHandler: requireUser }, async (req, repl
   if (!(SUPPORTED_CHAIN_IDS as readonly number[]).includes(p.chainId)) {
     return reply.status(400).send({ error: "unsupported_chain" });
   }
+
+  const recipient = w.executorAddress as `0x${string}`;
+  const tokenId = BigInt(p.nftTokenId);
+
   if (body.data.operation === "collect") {
     if (w.mode === "pk") {
       return { mode: "pk" as const, operation: "collect" as const, chainId: p.chainId };
     }
-    const recipient = w.executorAddress as `0x${string}`;
-    const tokenId = BigInt(p.nftTokenId);
     const call = encodeCollectCalldata(p.chainId, tokenId, recipient);
     return {
       mode: "wc" as const,
+      calls: [{ chainId: call.chainId, to: call.to, data: call.data, value: call.value.toString() }],
+    };
+  }
+
+  const automation = p.automation && typeof p.automation === "object" ? (p.automation as Record<string, unknown>) : null;
+  const syncSnapshot = automation?.syncSnapshot && typeof automation.syncSnapshot === "object" ? (automation.syncSnapshot as Record<string, unknown>) : null;
+  if (!syncSnapshot) return reply.status(400).send({ error: "missing_sync_snapshot" });
+
+  if (body.data.operation === "close") {
+    if (w.mode === "pk") {
+      return { mode: "pk" as const, operation: "close" as const, chainId: p.chainId };
+    }
+
+    const liquidity = BigInt(String(syncSnapshot.liquidity ?? "0"));
+    const decrease = encodeDecreaseLiquidityCalldata(p.chainId, tokenId, liquidity, 0n, 0n);
+    const collect = encodeCollectCalldata(p.chainId, tokenId, recipient);
+    const burn = encodeBurnCalldata(p.chainId, tokenId);
+
+    return {
+      mode: "wc" as const,
       calls: [
-        {
-          chainId: call.chainId,
-          to: call.to,
-          data: call.data,
-          value: call.value.toString(),
-        },
+        { chainId: decrease.chainId, to: decrease.to, data: decrease.data, value: decrease.value.toString() },
+        { chainId: collect.chainId, to: collect.to, data: collect.data, value: collect.value.toString() },
+        { chainId: burn.chainId, to: burn.to, data: burn.data, value: burn.value.toString() },
       ],
     };
   }
+
+  if (body.data.operation === "rebalance") {
+    if (w.mode === "pk") {
+      return { mode: "pk" as const, operation: "rebalance" as const, chainId: p.chainId };
+    }
+
+    const liquidity = BigInt(String(syncSnapshot.liquidity ?? "0"));
+    const token0 = syncSnapshot.token0 as `0x${string}`;
+    const token1 = syncSnapshot.token1 as `0x${string}`;
+    const fee = Number(syncSnapshot.fee ?? 0);
+    const tickLower = Number(syncSnapshot.tickLower ?? 0);
+    const tickUpper = Number(syncSnapshot.tickUpper ?? 0);
+    const amount0Desired = BigInt(String(syncSnapshot.tokensOwed0 ?? "0"));
+    const amount1Desired = BigInt(String(syncSnapshot.tokensOwed1 ?? "0"));
+
+    const { nonfungiblePositionManager } = getUniswapV3Addresses(p.chainId);
+    const decrease = encodeDecreaseLiquidityCalldata(p.chainId, tokenId, liquidity, 0n, 0n);
+    const collect = encodeCollectCalldata(p.chainId, tokenId, recipient);
+    const burn = encodeBurnCalldata(p.chainId, tokenId);
+    const approve0 = encodeApproveCalldata(token0, nonfungiblePositionManager, amount0Desired);
+    const approve1 = encodeApproveCalldata(token1, nonfungiblePositionManager, amount1Desired);
+    const mint = encodeMintCalldata(
+      p.chainId,
+      token0,
+      token1,
+      fee,
+      tickLower,
+      tickUpper,
+      amount0Desired,
+      amount1Desired,
+      0n,
+      0n,
+      recipient,
+    );
+
+    return {
+      mode: "wc" as const,
+      calls: [
+        { chainId: decrease.chainId, to: decrease.to, data: decrease.data, value: decrease.value.toString() },
+        { chainId: collect.chainId, to: collect.to, data: collect.data, value: collect.value.toString() },
+        { chainId: burn.chainId, to: burn.to, data: burn.data, value: burn.value.toString() },
+        { chainId: p.chainId, to: approve0.to, data: approve0.data, value: approve0.value.toString() },
+        { chainId: p.chainId, to: approve1.to, data: approve1.data, value: approve1.value.toString() },
+        { chainId: mint.chainId, to: mint.to, data: mint.data, value: mint.value.toString() },
+      ],
+    };
+  }
+
   return reply.status(400).send({ error: "unsupported_operation" });
 });
 
 /** PK mode: decrypt, sign, and broadcast (user-initiated only). */
 app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, reply) => {
   const id = (req.params as { id: string }).id;
-  const body = z.object({ operation: z.enum(["collect"]) }).safeParse(req.body);
+  const body = z.object({ operation: z.enum(["collect", "close", "rebalance"]) }).safeParse(req.body);
   if (!body.success) return reply.status(400).send({ error: "invalid_body" });
   const [p] = await db
     .select()
@@ -542,26 +616,271 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
   if (derived.address.toLowerCase() !== w.executorAddress.toLowerCase()) {
     return reply.status(500).send({ error: "wallet_mismatch" });
   }
-  if (body.data.operation !== "collect") {
-    return reply.status(400).send({ error: "unsupported_operation" });
-  }
+
   const recipient = w.executorAddress as `0x${string}`;
   const tokenId = BigInt(p.nftTokenId);
-  const call = encodeCollectCalldata(p.chainId, tokenId, recipient);
   const chain = getChain(p.chainId);
   if (!chain) {
     return reply.status(400).send({ error: "unsupported_chain" });
   }
+
   try {
     const walletClient = getWalletClient(p.chainId, env, pkHex);
-    const hash = await walletClient.sendTransaction({
-      account: derived,
-      chain,
-      to: call.to,
-      data: call.data,
-      value: call.value,
+
+    if (body.data.operation === "collect") {
+      const call = encodeCollectCalldata(p.chainId, tokenId, recipient);
+      const hash = await walletClient.sendTransaction({
+        account: derived,
+        chain,
+        to: call.to,
+        data: call.data,
+        value: call.value,
+      });
+      return { txHash: hash, chainId: p.chainId, operation: body.data.operation };
+    }
+
+    const automation = p.automation && typeof p.automation === "object" ? (p.automation as Record<string, unknown>) : null;
+    const syncSnapshot =
+      automation?.syncSnapshot && typeof automation.syncSnapshot === "object" ? (automation.syncSnapshot as Record<string, unknown>) : null;
+    if (!syncSnapshot) return reply.status(400).send({ error: "missing_sync_snapshot" });
+
+    const txCalls =
+      body.data.operation === "close"
+        ? [
+            encodeDecreaseLiquidityCalldata(p.chainId, tokenId, BigInt(String(syncSnapshot.liquidity ?? "0")), 0n, 0n),
+            encodeCollectCalldata(p.chainId, tokenId, recipient),
+            encodeBurnCalldata(p.chainId, tokenId),
+          ]
+        : [
+            (() => {
+              const { nonfungiblePositionManager } = getUniswapV3Addresses(p.chainId);
+              const liquidity = BigInt(String(syncSnapshot.liquidity ?? "0"));
+              const token0 = syncSnapshot.token0 as `0x${string}`;
+              const token1 = syncSnapshot.token1 as `0x${string}`;
+              const fee = Number(syncSnapshot.fee ?? 0);
+              const tickLower = Number(syncSnapshot.tickLower ?? 0);
+              const tickUpper = Number(syncSnapshot.tickUpper ?? 0);
+              const amount0Desired = BigInt(String(syncSnapshot.tokensOwed0 ?? "0"));
+              const amount1Desired = BigInt(String(syncSnapshot.tokensOwed1 ?? "0"));
+
+              return [
+                encodeDecreaseLiquidityCalldata(p.chainId, tokenId, liquidity, 0n, 0n),
+                encodeCollectCalldata(p.chainId, tokenId, recipient),
+                encodeBurnCalldata(p.chainId, tokenId),
+                encodeApproveCalldata(token0, nonfungiblePositionManager, amount0Desired),
+                encodeApproveCalldata(token1, nonfungiblePositionManager, amount1Desired),
+                encodeMintCalldata(
+                  p.chainId,
+                  token0,
+                  token1,
+                  fee,
+                  tickLower,
+                  tickUpper,
+                  amount0Desired,
+                  amount1Desired,
+                  0n,
+                  0n,
+                  recipient,
+                ),
+              ];
+            })(),
+          ].flat();
+
+    const txHashes: string[] = [];
+    for (const call of txCalls) {
+      const hash = await walletClient.sendTransaction({
+        account: derived,
+        chain,
+        to: call.to,
+        data: call.data,
+        value: call.value,
+      });
+      txHashes.push(hash);
+    }
+
+    return { txHashes, chainId: p.chainId, operation: body.data.operation };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return reply.status(502).send({ error: "tx_send_failed", detail: msg });
+  }
+});
+
+/** Build calldata for create+mint (optionally with a pre-swap). */
+app.post("/positions/mint/prepare", { preHandler: requireUser }, async (req, reply) => {
+  const body = z
+    .object({
+      chainId: z.number().int(),
+      token0: z.string(),
+      token1: z.string(),
+      fee: z.number().int(),
+      tickLower: z.number().int(),
+      tickUpper: z.number().int(),
+      amount0Desired: z.coerce.bigint(),
+      amount1Desired: z.coerce.bigint(),
+      amount0Min: z.coerce.bigint().optional(),
+      amount1Min: z.coerce.bigint().optional(),
+      swap: z
+        .object({
+          tokenIn: z.string(),
+          tokenOut: z.string(),
+          router: z.string(),
+          fee: z.number().int(),
+          amountIn: z.coerce.bigint(),
+          amountOutMin: z.coerce.bigint(),
+        })
+        .optional(),
+    })
+    .safeParse(req.body);
+
+  if (!body.success) return reply.status(400).send({ error: "invalid_body" });
+  const b = body.data;
+
+  if (!(SUPPORTED_CHAIN_IDS as readonly number[]).includes(b.chainId)) {
+    return reply.status(400).send({ error: "unsupported_chain" });
+  }
+  if (!isAddress(b.token0) || !isAddress(b.token1)) return reply.status(400).send({ error: "bad_token" });
+
+  const [w] = await db
+    .select()
+    .from(wallets)
+    .where(and(eq(wallets.userId, req.userId!), isNull(wallets.revokedAt)))
+    .orderBy(desc(wallets.createdAt))
+    .limit(1);
+  if (!w) return reply.status(400).send({ error: "no_wallet" });
+
+  const recipient = w.executorAddress as `0x${string}`;
+  const token0 = b.token0 as `0x${string}`;
+  const token1 = b.token1 as `0x${string}`;
+  const { nonfungiblePositionManager } = getUniswapV3Addresses(b.chainId);
+
+  const amount0Min = b.amount0Min ?? 0n;
+  const amount1Min = b.amount1Min ?? 0n;
+
+  const calls: Array<{ chainId: number; to: `0x${string}`; data: `0x${string}`; value: string }> = [];
+
+  if (b.swap) {
+    const { tokenIn, tokenOut, router, fee, amountIn, amountOutMin } = b.swap;
+    if (!isAddress(tokenIn) || !isAddress(tokenOut) || !isAddress(router)) {
+      return reply.status(400).send({ error: "bad_swap_addresses" });
+    }
+    const approveIn = encodeApproveCalldata(tokenIn as `0x${string}`, router as `0x${string}`, amountIn);
+    calls.push({
+      chainId: b.chainId,
+      to: approveIn.to,
+      data: approveIn.data,
+      value: approveIn.value.toString(),
     });
-    return { txHash: hash, chainId: p.chainId, operation: body.data.operation };
+    const swapCall = encodeExactInputSingleCalldata(
+      b.chainId,
+      router as `0x${string}`,
+      tokenIn as `0x${string}`,
+      tokenOut as `0x${string}`,
+      fee,
+      recipient,
+      amountIn,
+      amountOutMin,
+    );
+    calls.push({
+      chainId: swapCall.chainId,
+      to: swapCall.to,
+      data: swapCall.data,
+      value: swapCall.value.toString(),
+    });
+  }
+
+  const approve0 = encodeApproveCalldata(token0, nonfungiblePositionManager, b.amount0Desired);
+  const approve1 = encodeApproveCalldata(token1, nonfungiblePositionManager, b.amount1Desired);
+  calls.push({ chainId: b.chainId, to: approve0.to, data: approve0.data, value: approve0.value.toString() });
+  calls.push({ chainId: b.chainId, to: approve1.to, data: approve1.data, value: approve1.value.toString() });
+
+  const mintCall = encodeMintCalldata(
+    b.chainId,
+    token0,
+    token1,
+    b.fee,
+    b.tickLower,
+    b.tickUpper,
+    b.amount0Desired,
+    b.amount1Desired,
+    amount0Min,
+    amount1Min,
+    recipient,
+  );
+  calls.push({
+    chainId: mintCall.chainId,
+    to: mintCall.to,
+    data: mintCall.data,
+    value: mintCall.value.toString(),
+  });
+
+  return { mode: w.mode, calls, chainId: b.chainId };
+});
+
+/** PK-mode executor for create+mint (client passes prepared calls). */
+app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, reply) => {
+  const body = z
+    .object({
+      calls: z.array(
+        z.object({
+          chainId: z.number().int(),
+          to: z.string(),
+          data: z.string(),
+          value: z.string(),
+        }),
+      ),
+    })
+    .safeParse(req.body);
+  if (!body.success) return reply.status(400).send({ error: "invalid_body" });
+
+  const [w] = await db
+    .select()
+    .from(wallets)
+    .where(and(eq(wallets.userId, req.userId!), isNull(wallets.revokedAt)))
+    .orderBy(desc(wallets.createdAt))
+    .limit(1);
+  if (!w || w.mode !== "pk" || !w.encPayload) {
+    return reply.status(400).send({ error: "pk_wallet_required" });
+  }
+
+  const firstCall = body.data.calls[0];
+  if (!firstCall) return reply.status(400).send({ error: "empty_calls" });
+
+  if (!isAddress(w.executorAddress)) return reply.status(400).send({ error: "wallet_mismatch" });
+
+  let pkHex: `0x${string}`;
+  try {
+    pkHex = decryptPrivateKey(w.encPayload, env.PK_ENCRYPTION_KEY) as `0x${string}`;
+  } catch {
+    return reply.status(500).send({ error: "decrypt_failed" });
+  }
+  let derived;
+  try {
+    derived = privateKeyToAccount(pkHex);
+  } catch {
+    return reply.status(500).send({ error: "invalid_stored_key" });
+  }
+  if (derived.address.toLowerCase() !== w.executorAddress.toLowerCase()) {
+    return reply.status(500).send({ error: "wallet_mismatch" });
+  }
+
+  const chain = getChain(firstCall.chainId);
+  if (!chain) return reply.status(400).send({ error: "unsupported_chain" });
+
+  try {
+    const walletClient = getWalletClient(firstCall.chainId, env, pkHex);
+    const txHashes: string[] = [];
+    for (const call of body.data.calls) {
+      const value = BigInt(call.value);
+      const hash = await walletClient.sendTransaction({
+        account: derived,
+        chain,
+        to: call.to as `0x${string}`,
+        data: call.data as `0x${string}`,
+        value,
+      });
+      txHashes.push(hash);
+    }
+    return { txHashes, chainId: firstCall.chainId };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     return reply.status(502).send({ error: "tx_send_failed", detail: msg });
