@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { privateKeyToAccount } from "viem/accounts";
 import { useTelegram } from "../hooks/useTelegram";
 import {
   apiFetch,
@@ -12,6 +13,13 @@ import { getWcFirstAccount, initWcProvider, requestWcSessionJson } from "../lib/
 type MeWallet = { mode: string; executorAddress: string } | null;
 type MeProfile = { uiDefaultChainId?: number } | null;
 type SavePkResponse = { executorAddress?: string; nativeBalanceRefreshed?: boolean; ok?: boolean };
+
+function normalizePrivateKeyInput(raw: string): `0x${string}` | null {
+  const s = raw.trim();
+  const hex = s.startsWith("0x") || s.startsWith("0X") ? s.slice(2) : s;
+  if (!/^[0-9a-fA-F]{64}$/.test(hex)) return null;
+  return `0x${hex.toLowerCase()}` as `0x${string}`;
+}
 
 export function SettingsPage() {
   const { t } = useTranslation();
@@ -161,10 +169,54 @@ export function SettingsPage() {
         }).catch(() => {});
         // #endregion
       }
-      const optimisticWallet =
+      let optimisticWallet =
         typeof saveData?.executorAddress === "string" && saveData.executorAddress.length > 0
           ? { mode: "pk", executorAddress: saveData.executorAddress }
           : null;
+      if (!optimisticWallet) {
+        const normalizedPk = normalizePrivateKeyInput(pk);
+        if (normalizedPk) {
+          try {
+            const localDerived = privateKeyToAccount(normalizedPk).address;
+            optimisticWallet = { mode: "pk", executorAddress: localDerived };
+            // #region agent log
+            fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
+              body: JSON.stringify({
+                sessionId: "81007e",
+                runId: "post-fix",
+                hypothesisId: "H10",
+                location: "apps/web/src/pages/SettingsPage.tsx:submitPk:localDerive",
+                message: "Derived executor address locally from PK as fallback",
+                data: {
+                  derivedAddressPrefix: localDerived.slice(0, 8),
+                },
+                timestamp: Date.now(),
+              }),
+            }).catch(() => {});
+            // #endregion
+          } catch {
+            // #region agent log
+            fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
+              body: JSON.stringify({
+                sessionId: "81007e",
+                runId: "post-fix",
+                hypothesisId: "H10",
+                location: "apps/web/src/pages/SettingsPage.tsx:submitPk:localDeriveError",
+                message: "Failed to derive executor address locally from PK",
+                data: {
+                  normalizedPkLength: normalizedPk.length,
+                },
+                timestamp: Date.now(),
+              }),
+            }).catch(() => {});
+            // #endregion
+          }
+        }
+      }
       if (optimisticWallet) {
         setWallet(optimisticWallet);
       }
