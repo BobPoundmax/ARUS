@@ -40,24 +40,6 @@ export function SettingsPage() {
       const res = await apiFetch("/me");
       if (!res.ok) {
         const cachedWallet = readCachedPkWallet();
-        // #region agent log
-        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
-          body: JSON.stringify({
-            sessionId: "81007e",
-            runId: "post-fix",
-            hypothesisId: "H11",
-            location: "apps/web/src/pages/SettingsPage.tsx:refreshMe:fallback",
-            message: "Used cached PK wallet fallback after /me failure",
-            data: {
-              status: res.status,
-              hasCachedWallet: Boolean(cachedWallet),
-            },
-            timestamp: Date.now(),
-          }),
-        }).catch(() => {});
-        // #endregion
         setWallet(cachedWallet);
         setUiChainId(8453);
         return { wallet: (cachedWallet ?? null) as MeWallet, chainId: 8453 };
@@ -85,114 +67,24 @@ export function SettingsPage() {
     setPkStatus(null);
     setBusy(true);
     let shouldNotifyBalanceRefresh = false;
-    // #region agent log
-    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
-      body: JSON.stringify({
-        sessionId: "81007e",
-        runId: "pk-connect-debug-pre-fix",
-        hypothesisId: "H4",
-        location: "apps/web/src/pages/SettingsPage.tsx:submitPk:start",
-        message: "Started private key save flow",
-        data: {
-          pkLength: pk.trim().length,
-          pkAccepted,
-        },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-    // #endregion
     try {
       const res = await apiFetch("/wallet/pk", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ privateKey: pk }),
       });
-      // #region agent log
-      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
-        body: JSON.stringify({
-          sessionId: "81007e",
-          runId: "pk-connect-debug-pre-fix",
-          hypothesisId: "H4",
-          location: "apps/web/src/pages/SettingsPage.tsx:submitPk:response",
-          message: "Received /wallet/pk response",
-          data: {
-            ok: res.ok,
-            status: res.status,
-          },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
       if (!res.ok) {
         setPkStatus(await readApiErrorBody(res));
         return;
       }
       const responseBodyPreview = await res.text();
-      // #region agent log
-      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
-        body: JSON.stringify({
-          sessionId: "81007e",
-          runId: "pk-connect-debug-pre-fix",
-          hypothesisId: "H8",
-          location: "apps/web/src/pages/SettingsPage.tsx:submitPk:responseBody",
-          message: "Captured /wallet/pk response metadata before JSON parse",
-          data: {
-            contentType: res.headers.get("content-type"),
-            bodyPreview: responseBodyPreview.slice(0, 160),
-          },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
       let saveData: SavePkResponse | null = null;
       if (responseBodyPreview.trim().length > 0) {
         try {
           saveData = (JSON.parse(responseBodyPreview) as SavePkResponse | null) ?? null;
-        } catch (e) {
-          // #region agent log
-          fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
-            body: JSON.stringify({
-              sessionId: "81007e",
-              runId: "pk-connect-debug-pre-fix",
-              hypothesisId: "H9",
-              location: "apps/web/src/pages/SettingsPage.tsx:submitPk:jsonParseError",
-              message: "Failed to parse /wallet/pk response JSON",
-              data: {
-                parseError: e instanceof Error ? e.message : String(e),
-                contentType: res.headers.get("content-type"),
-              },
-              timestamp: Date.now(),
-            }),
-          }).catch(() => {});
-          // #endregion
+        } catch {
+          saveData = null;
         }
-      } else {
-        // #region agent log
-        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
-          body: JSON.stringify({
-            sessionId: "81007e",
-            runId: "pk-connect-debug-pre-fix",
-            hypothesisId: "H8",
-            location: "apps/web/src/pages/SettingsPage.tsx:submitPk:emptyBody",
-            message: "Received empty /wallet/pk response body",
-            data: {
-              contentType: res.headers.get("content-type"),
-              bodyLength: responseBodyPreview.length,
-            },
-            timestamp: Date.now(),
-          }),
-        }).catch(() => {});
-        // #endregion
       }
       let optimisticWallet =
         typeof saveData?.executorAddress === "string" && saveData.executorAddress.length > 0
@@ -204,84 +96,15 @@ export function SettingsPage() {
           try {
             const localDerived = privateKeyToAccount(normalizedPk).address;
             optimisticWallet = { mode: "pk", executorAddress: localDerived };
-            // #region agent log
-            fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-              method: "POST",
-              headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
-              body: JSON.stringify({
-                sessionId: "81007e",
-                runId: "post-fix",
-                hypothesisId: "H10",
-                location: "apps/web/src/pages/SettingsPage.tsx:submitPk:localDerive",
-                message: "Derived executor address locally from PK as fallback",
-                data: {
-                  derivedAddressPrefix: localDerived.slice(0, 8),
-                },
-                timestamp: Date.now(),
-              }),
-            }).catch(() => {});
-            // #endregion
-          } catch {
-            // #region agent log
-            fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-              method: "POST",
-              headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
-              body: JSON.stringify({
-                sessionId: "81007e",
-                runId: "post-fix",
-                hypothesisId: "H10",
-                location: "apps/web/src/pages/SettingsPage.tsx:submitPk:localDeriveError",
-                message: "Failed to derive executor address locally from PK",
-                data: {
-                  normalizedPkLength: normalizedPk.length,
-                },
-                timestamp: Date.now(),
-              }),
-            }).catch(() => {});
-            // #endregion
-          }
+          } catch {}
         }
       }
       if (optimisticWallet) {
         setWallet(optimisticWallet);
         if (optimisticWallet.mode === "pk") {
           writeCachedPkWallet({ mode: "pk", executorAddress: optimisticWallet.executorAddress });
-          // #region agent log
-          fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
-            body: JSON.stringify({
-              sessionId: "81007e",
-              runId: "post-fix",
-              hypothesisId: "H11",
-              location: "apps/web/src/pages/SettingsPage.tsx:submitPk:cacheWrite",
-              message: "Persisted PK wallet cache after save",
-              data: {
-                addressPrefix: optimisticWallet.executorAddress.slice(0, 8),
-              },
-              timestamp: Date.now(),
-            }),
-          }).catch(() => {});
-          // #endregion
         }
       }
-      // #region agent log
-      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
-        body: JSON.stringify({
-          sessionId: "81007e",
-          runId: "post-fix",
-          hypothesisId: "H7",
-          location: "apps/web/src/pages/SettingsPage.tsx:submitPk:optimisticWallet",
-          message: "Applied optimistic PK wallet state from save response",
-          data: {
-            hasExecutorAddressInResponse: Boolean(optimisticWallet?.executorAddress),
-          },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
       shouldNotifyBalanceRefresh = true;
       setPkStatus(t("settings.pkSaved"));
       setPk("");
@@ -303,23 +126,6 @@ export function SettingsPage() {
     } finally {
       if (shouldNotifyBalanceRefresh) {
         notifyNativeBalanceRefresh();
-        // #region agent log
-        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
-          body: JSON.stringify({
-            sessionId: "81007e",
-            runId: "pk-connect-debug-pre-fix",
-            hypothesisId: "H5",
-            location: "apps/web/src/pages/SettingsPage.tsx:submitPk:notify",
-            message: "Dispatched native balance refresh event after PK save",
-            data: {
-              notified: true,
-            },
-            timestamp: Date.now(),
-          }),
-        }).catch(() => {});
-        // #endregion
       }
       setBusy(false);
     }
@@ -429,19 +235,8 @@ export function SettingsPage() {
         ) : (
           <p className="muted">{t("settings.walletNone")}</p>
         )}
-        {!wallet ? (
-          <p>
-            <button
-              type="button"
-              className="primary"
-              disabled={busy}
-              onClick={() => void connectWc(uiChainId)}
-            >
-              {t("settings.wc")}
-            </button>
-          </p>
-        ) : wallet.mode !== "wc" ? (
-          <p>
+        {!meLoading ? (
+          <p style={wallet ? { marginTop: "1rem", paddingTop: "1rem", borderTop: "1px solid var(--arus-border)" } : undefined}>
             <button
               type="button"
               className="primary"
@@ -455,47 +250,43 @@ export function SettingsPage() {
         {wcStatus ? <p className="muted">{wcStatus}</p> : null}
       </div>
 
-      {wallet?.mode !== "pk" ? (
-        <>
-          <div className="warning-box">
-            <strong>{t("settings.pkWarningTitle")}</strong>
-            <p style={{ margin: "0.5rem 0" }}>{t("settings.pkWarningBody")}</p>
-            <label>
-              <input
-                type="checkbox"
-                checked={pkAccepted}
-                onChange={(e) => setPkAccepted(e.target.checked)}
-              />
-              <span>{t("settings.pkConfirm")}</span>
-            </label>
-          </div>
+      <>
+        <div className="warning-box">
+          <strong>{t("settings.pkWarningTitle")}</strong>
+          <p style={{ margin: "0.5rem 0" }}>{t("settings.pkWarningBody")}</p>
+          <label>
+            <input
+              type="checkbox"
+              checked={pkAccepted}
+              onChange={(e) => setPkAccepted(e.target.checked)}
+            />
+            <span>{t("settings.pkConfirm")}</span>
+          </label>
+        </div>
 
-          <div className="card stack">
-            <label className="stack">
-              <span className="muted">{t("settings.pk")}</span>
-              <input
-                type="password"
-                autoComplete="off"
-                placeholder="0x…"
-                value={pk}
-                onChange={(e) => setPk(e.target.value)}
-                disabled={!pkAccepted || busy}
-              />
-            </label>
-            <button
-              type="button"
-              className="primary"
-              disabled={!pkAccepted || !pk || busy}
-              onClick={() => void submitPk()}
-            >
-              {t("settings.pkSubmit")}
-            </button>
-            {pkStatus && <p className="muted">{pkStatus}</p>}
-          </div>
-        </>
-      ) : pkStatus ? (
-        <p className="muted">{pkStatus}</p>
-      ) : null}
+        <div className="card stack">
+          <label className="stack">
+            <span className="muted">{t("settings.pk")}</span>
+            <input
+              type="password"
+              autoComplete="off"
+              placeholder="0x…"
+              value={pk}
+              onChange={(e) => setPk(e.target.value)}
+              disabled={!pkAccepted || busy}
+            />
+          </label>
+          <button
+            type="button"
+            className="primary"
+            disabled={!pkAccepted || !pk || busy}
+            onClick={() => void submitPk()}
+          >
+            {t("settings.pkSubmit")}
+          </button>
+          {pkStatus && <p className="muted">{pkStatus}</p>}
+        </div>
+      </>
 
       {user && (
         <p className="muted">

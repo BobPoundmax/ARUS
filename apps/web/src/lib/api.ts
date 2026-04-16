@@ -12,40 +12,11 @@ export async function apiFetch(
   const headers = new Headers(init?.headers);
   if (init?.idempotencyKey) headers.set("Idempotency-Key", init.idempotencyKey);
   const { idempotencyKey: _, ...rest } = init ?? {};
-  const method = rest.method ?? "GET";
-  const requestUrl = `${apiBase()}${path.startsWith("/") ? path : `/${path}`}`;
-  const response = await fetch(requestUrl, {
+  return fetch(`${apiBase()}${path.startsWith("/") ? path : `/${path}`}`, {
     ...rest,
     headers,
     credentials: "include",
   });
-  if (path === "/me" || path === "/wallet/pk") {
-    // #region agent log
-    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
-      body: JSON.stringify({
-        sessionId: "81007e",
-        runId: "pk-connect-debug-pre-fix",
-        hypothesisId: "H6",
-        location: "apps/web/src/lib/api.ts:apiFetch",
-        message: "API fetch completed",
-        data: {
-          path,
-          method,
-          requestUrl,
-          responseUrl: response.url,
-          ok: response.ok,
-          status: response.status,
-          debugSourceHeader: response.headers.get("x-arus-debug-source"),
-          hasViteApiUrl: Boolean(import.meta.env.VITE_API_URL),
-        },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-    // #endregion
-  }
-  return response;
 }
 
 /** Readable message from API JSON `{ error, detail? }` or raw body text. */

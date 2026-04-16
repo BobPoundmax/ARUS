@@ -56,25 +56,6 @@ export function AppLayout() {
     setBalanceState("loading");
     try {
       const meRes = await apiFetch("/me");
-      // #region agent log
-      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
-        body: JSON.stringify({
-          sessionId: "81007e",
-          runId: "pk-connect-debug-pre-fix",
-          hypothesisId: "H3",
-          location: "apps/web/src/layout/AppLayout.tsx:loadBalance:me",
-          message: "Fetched /me in header balance loader",
-          data: {
-            ok: meRes.ok,
-            status: meRes.status,
-            forceRefresh: Boolean(opts?.forceRefresh),
-          },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
       if (!meRes.ok) {
         const cachedWallet = readCachedPkWallet();
         if (cachedWallet) {
@@ -83,24 +64,6 @@ export function AppLayout() {
         }
         setNativeWei(null);
         setBalanceState("error");
-        // #region agent log
-        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
-          body: JSON.stringify({
-            sessionId: "81007e",
-            runId: "post-fix",
-            hypothesisId: "H12",
-            location: "apps/web/src/layout/AppLayout.tsx:loadBalance:meFallback",
-            message: "Applied cached wallet in header after /me failure",
-            data: {
-              status: meRes.status,
-              hasCachedWallet: Boolean(cachedWallet),
-            },
-            timestamp: Date.now(),
-          }),
-        }).catch(() => {});
-        // #endregion
         return;
       }
       const me = (await meRes.json()) as {
@@ -118,23 +81,6 @@ export function AppLayout() {
         setWalletMode(null);
         setExecutorAddress(null);
         setBalanceState("no_wallet");
-        // #region agent log
-        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
-          body: JSON.stringify({
-            sessionId: "81007e",
-            runId: "pk-connect-debug-pre-fix",
-            hypothesisId: "H3",
-            location: "apps/web/src/layout/AppLayout.tsx:loadBalance:noWallet",
-            message: "Header switched to no_wallet state from /me response",
-            data: {
-              selectedChainId,
-            },
-            timestamp: Date.now(),
-          }),
-        }).catch(() => {});
-        // #endregion
         return;
       }
       if (me.wallet.mode === "pk") {
@@ -160,25 +106,6 @@ export function AppLayout() {
         // Keep wallet identity visible even if balance RPC/storage fetch fails.
         setNativeWei(null);
         setBalanceState("error");
-        // #region agent log
-        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
-          body: JSON.stringify({
-            sessionId: "81007e",
-            runId: "pk-connect-debug-pre-fix",
-            hypothesisId: "H5",
-            location: "apps/web/src/layout/AppLayout.tsx:loadBalance:balanceError",
-            message: "Balance fetch failed while wallet exists",
-            data: {
-              selectedChainId,
-              walletMode: me.wallet.mode,
-              hasExecutorAddress: Boolean(me.wallet.executorAddress),
-            },
-            timestamp: Date.now(),
-          }),
-        }).catch(() => {});
-        // #endregion
       }
     } catch {
       setNativeWei(null);
