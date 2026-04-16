@@ -63,6 +63,14 @@ export function SettingsPage() {
     void refreshMe();
   }, [refreshMe]);
 
+  const isPkConnected =
+    wallet?.mode === "pk" || readCachedPkWallet()?.mode === "pk";
+  const showWalletSetup = !meLoading && !wallet && !isPkConnected;
+
+  useEffect(() => {
+    if (wallet?.mode === "pk") setWcStatus(null);
+  }, [wallet]);
+
   async function submitPk() {
     setPkStatus(null);
     setBusy(true);
@@ -235,7 +243,7 @@ export function SettingsPage() {
         ) : (
           <p className="muted">{t("settings.walletNone")}</p>
         )}
-        {!meLoading && !wallet ? (
+        {showWalletSetup ? (
           <p>
             <button
               type="button"
@@ -250,7 +258,7 @@ export function SettingsPage() {
         {wcStatus ? <p className="muted">{wcStatus}</p> : null}
       </div>
 
-      {!meLoading && !wallet ? (
+      {showWalletSetup ? (
         <>
           <div className="warning-box">
             <strong>{t("settings.pkWarningTitle")}</strong>
