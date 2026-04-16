@@ -1,23 +1,22 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useState, type ChangeEvent } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { CHAIN_REGISTRY, SUPPORTED_CHAIN_IDS } from "@arus/contracts";
 import { useTelegram } from "../hooks/useTelegram";
 import {
   apiFetch,
   getNativeBalance,
   NATIVE_BALANCE_REFRESH_EVENT,
+  patchMe,
   refreshNativeBalance,
 } from "../lib/api";
 
-const CHAINS: { id: number; symbol: string }[] = [
-  { id: 1, symbol: "ETH" },
-  { id: 8453, symbol: "ETH" },
-  { id: 10, symbol: "ETH" },
-  { id: 42161, symbol: "ETH" },
-  { id: 137, symbol: "MATIC" },
-];
-
 const DEFAULT_CHAIN_ID = 8453;
+const SUPPORTED_UI_CHAIN_IDS = SUPPORTED_CHAIN_IDS as readonly number[];
+
+function isSupportedChainId(value: number): boolean {
+  return SUPPORTED_UI_CHAIN_IDS.includes(value);
+}
 
 function formatNativeWei(wei: string): string {
   const value = BigInt(wei);
@@ -36,7 +35,10 @@ export function AppLayout() {
   const [balanceState, setBalanceState] = useState<"loading" | "ready" | "no_wallet" | "error">(
     "loading",
   );
-  const native = CHAINS.find((c) => c.id === chainId)?.symbol ?? "?";
+  const [updatingChain, setUpdatingChain] = useState(false);
+  const [chainUpdateError, setChainUpdateError] = useState<string | null>(null);
+  const chainMeta = CHAIN_REGISTRY[String(chainId)];
+  const native = chainMeta?.nativeSymbol ?? "?";
   const nativeValue = nativeWei ? formatNativeWei(nativeWei) : null;
 
   const loadBalance = useCallback(async (opts?: { forceRefresh?: boolean }) => {
@@ -52,7 +54,10 @@ export function AppLayout() {
         profile?: { uiDefaultChainId?: number } | null;
         wallet?: { mode: string; executorAddress: string } | null;
       };
-      const selectedChainId = me.profile?.uiDefaultChainId ?? DEFAULT_CHAIN_ID;
+      const selectedChainIdRaw = me.profile?.uiDefaultChainId ?? DEFAULT_CHAIN_ID;
+      const selectedChainId = isSupportedChainId(selectedChainIdRaw)
+        ? selectedChainIdRaw
+        : DEFAULT_CHAIN_ID;
       setChainId(selectedChainId);
       if (!me.wallet) {
         setNativeWei(null);
@@ -74,6 +79,30 @@ export function AppLayout() {
       setBalanceState("error");
     }
   }, []);
+
+  const onChainChange = useCallback(
+    async (event: ChangeEvent<HTMLSelectElement>) => {
+      const nextChainId = Number(event.target.value);
+      if (!Number.isInteger(nextChainId) || !isSupportedChainId(nextChainId) || nextChainId === chainId) {
+        return;
+      }
+      const previousChainId = chainId;
+      setChainId(nextChainId);
+      setUpdatingChain(true);
+      setChainUpdateError(null);
+      try {
+        await patchMe({ uiDefaultChainId: nextChainId });
+        await loadBalance({ forceRefresh: true });
+      } catch (error) {
+        setChainId(previousChainId);
+        const message = error instanceof Error && error.message ? error.message : t("header.chainUpdateError");
+        setChainUpdateError(message);
+      } finally {
+        setUpdatingChain(false);
+      }
+    },
+    [chainId, loadBalance, t],
+  );
 
   useEffect(() => {
     void loadBalance();
@@ -110,8 +139,15 @@ export function AppLayout() {
       </header>
       <div className="card row" style={{ margin: "0.5rem 1rem 0", border: "none" }}>
         <div>
-          <div className="muted">{t("header.chain")}</div>
-          <strong>{chainId}</strong> ({native})
+          <div className="muted">{t("header.selectNetwork")}</div>
+          <select value={String(chainId)} onChange={(event) => void onChainChange(event)} disabled={updatingChain}>
+            {SUPPORTED_UI_CHAIN_IDS.map((id) => (
+              <option key={id} value={id}>
+                {(CHAIN_REGISTRY[String(id)]?.name ?? `Chain ${id}`) + ` (${id})`}
+              </option>
+            ))}
+          </select>
+          {chainUpdateError && <div className="muted">{chainUpdateError}</div>}
         </div>
         <div style={{ textAlign: "right" }}>
           <div className="muted">{t("header.balance")}</div>

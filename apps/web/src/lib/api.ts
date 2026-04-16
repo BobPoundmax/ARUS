@@ -32,6 +32,21 @@ export async function readApiErrorBody(res: Response): Promise<string> {
   return text || res.statusText;
 }
 
+export type MePatchPayload = {
+  uiDefaultChainId?: number;
+  locale?: string;
+  utilizationPercent?: number;
+};
+
+export async function patchMe(payload: MePatchPayload): Promise<void> {
+  const res = await apiFetch("/me", {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(payload),
+  });
+  if (!res.ok) throw new Error(await readApiErrorBody(res));
+}
+
 export type NativeBalanceDto = {
   chainId: number;
   executorAddress: string;

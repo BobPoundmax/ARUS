@@ -145,7 +145,7 @@ app.get("/me", { preHandler: requireUser }, async (req) => {
 });
 
 const patchMe = z.object({
-  uiDefaultChainId: z.number().optional(),
+  uiDefaultChainId: z.number().int().optional(),
   locale: z.string().optional(),
   utilizationPercent: z.number().min(0).max(100).optional(),
 });
@@ -159,6 +159,12 @@ app.patch("/me", { preHandler: requireUser }, async (req, reply) => {
     body.data.utilizationPercent === undefined
   ) {
     return { ok: true };
+  }
+  if (
+    body.data.uiDefaultChainId !== undefined &&
+    !(SUPPORTED_CHAIN_IDS as readonly number[]).includes(body.data.uiDefaultChainId)
+  ) {
+    return reply.status(400).send({ error: "unsupported_chain" });
   }
   const set: Record<string, unknown> = {};
   if (body.data.uiDefaultChainId !== undefined) set.uiDefaultChainId = body.data.uiDefaultChainId;

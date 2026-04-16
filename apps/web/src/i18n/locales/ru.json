@@ -3,9 +3,11 @@
     "brand": "ARUS",
     "balance": "Нативный баланс",
     "chain": "Сеть UI",
+    "selectNetwork": "Сеть",
     "balanceLoading": "Загрузка…",
     "balanceNoWallet": "Нет кошелька",
-    "balanceError": "Недоступно"
+    "balanceError": "Недоступно",
+    "chainUpdateError": "Не удалось сменить сеть"
   },
   "nav": {
     "positions": "Позиции",

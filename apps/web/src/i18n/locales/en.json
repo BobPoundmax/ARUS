@@ -3,9 +3,11 @@
     "brand": "ARUS",
     "balance": "Native balance",
     "chain": "UI chain",
+    "selectNetwork": "Network",
     "balanceLoading": "Loading…",
     "balanceNoWallet": "No wallet",
-    "balanceError": "Unavailable"
+    "balanceError": "Unavailable",
+    "chainUpdateError": "Failed to update network"
   },
   "nav": {
     "positions": "Positions",
