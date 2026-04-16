@@ -139,6 +139,26 @@ app.post("/auth/telegram", async (req, reply) => {
 app.get("/me", { preHandler: requireUser }, async (req) => {
   const [p] = await db.select().from(profiles).where(eq(profiles.userId, req.userId!)).limit(1);
   const w = await getActiveWalletForUser(req.userId!);
+  // #region agent log
+  fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
+    body: JSON.stringify({
+      sessionId: "81007e",
+      runId: "pk-connect-debug-pre-fix",
+      hypothesisId: "H3",
+      location: "apps/api/src/server.ts:/me",
+      message: "Resolved /me wallet/profile snapshot",
+      data: {
+        hasProfile: Boolean(p),
+        hasWallet: Boolean(w),
+        walletMode: w?.mode ?? null,
+        hasExecutorAddress: Boolean(w?.executorAddress),
+      },
+      timestamp: Date.now(),
+    }),
+  }).catch(() => {});
+  // #endregion
   return {
     profile: p ?? null,
     wallet: w
@@ -217,6 +237,25 @@ app.post("/wallet/pk", { preHandler: requireUser }, async (req, reply) => {
   const body = z.object({ privateKey: z.string().min(1) }).safeParse(req.body);
   if (!body.success) return reply.status(400).send({ error: "invalid_body" });
   const normalized = normalizePrivateKeyInput(body.data.privateKey);
+  // #region agent log
+  fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
+    body: JSON.stringify({
+      sessionId: "81007e",
+      runId: "pk-connect-debug-pre-fix",
+      hypothesisId: "H1",
+      location: "apps/api/src/server.ts:/wallet/pk:normalize",
+      message: "Private key payload parsed and normalized",
+      data: {
+        bodyOk: body.success,
+        normalizedOk: normalized.ok,
+        rawLength: body.success ? body.data.privateKey.trim().length : null,
+      },
+      timestamp: Date.now(),
+    }),
+  }).catch(() => {});
+  // #endregion
   if (!normalized.ok) return reply.status(400).send({ error: "invalid_private_key" });
   let account;
   try {
@@ -237,7 +276,30 @@ app.post("/wallet/pk", { preHandler: requireUser }, async (req, reply) => {
     .returning({
       id: wallets.id,
       executorAddress: wallets.executorAddress,
+      mode: wallets.mode,
+      encPayload: wallets.encPayload,
     });
+  // #region agent log
+  fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
+    body: JSON.stringify({
+      sessionId: "81007e",
+      runId: "pk-connect-debug-pre-fix",
+      hypothesisId: "H2",
+      location: "apps/api/src/server.ts:/wallet/pk:insert",
+      message: "Wallet row inserted for PK mode",
+      data: {
+        inserted: Boolean(wallet),
+        walletMode: wallet?.mode ?? null,
+        hasExecutorAddress: Boolean(wallet?.executorAddress),
+        encPayloadLength: wallet?.encPayload?.length ?? 0,
+        encPayloadHasDelimiters: wallet?.encPayload?.includes(":") ?? false,
+      },
+      timestamp: Date.now(),
+    }),
+  }).catch(() => {});
+  // #endregion
 
   const [profile] = await db
     .select({ uiDefaultChainId: profiles.uiDefaultChainId })

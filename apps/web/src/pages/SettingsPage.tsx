@@ -51,12 +51,48 @@ export function SettingsPage() {
     setPkStatus(null);
     setBusy(true);
     let shouldNotifyBalanceRefresh = false;
+    // #region agent log
+    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
+      body: JSON.stringify({
+        sessionId: "81007e",
+        runId: "pk-connect-debug-pre-fix",
+        hypothesisId: "H4",
+        location: "apps/web/src/pages/SettingsPage.tsx:submitPk:start",
+        message: "Started private key save flow",
+        data: {
+          pkLength: pk.trim().length,
+          pkAccepted,
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
     try {
       const res = await apiFetch("/wallet/pk", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ privateKey: pk }),
       });
+      // #region agent log
+      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
+        body: JSON.stringify({
+          sessionId: "81007e",
+          runId: "pk-connect-debug-pre-fix",
+          hypothesisId: "H4",
+          location: "apps/web/src/pages/SettingsPage.tsx:submitPk:response",
+          message: "Received /wallet/pk response",
+          data: {
+            ok: res.ok,
+            status: res.status,
+          },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+      // #endregion
       if (!res.ok) {
         setPkStatus(await readApiErrorBody(res));
         return;
@@ -79,6 +115,23 @@ export function SettingsPage() {
     } finally {
       if (shouldNotifyBalanceRefresh) {
         notifyNativeBalanceRefresh();
+        // #region agent log
+        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
+          body: JSON.stringify({
+            sessionId: "81007e",
+            runId: "pk-connect-debug-pre-fix",
+            hypothesisId: "H5",
+            location: "apps/web/src/pages/SettingsPage.tsx:submitPk:notify",
+            message: "Dispatched native balance refresh event after PK save",
+            data: {
+              notified: true,
+            },
+            timestamp: Date.now(),
+          }),
+        }).catch(() => {});
+        // #endregion
       }
       setBusy(false);
     }
