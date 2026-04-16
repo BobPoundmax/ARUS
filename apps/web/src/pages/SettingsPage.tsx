@@ -8,6 +8,7 @@ import {
   readApiErrorBody,
   refreshNativeBalance,
 } from "../lib/api";
+import { readCachedPkWallet, writeCachedPkWallet } from "../lib/walletCache";
 import { getWcFirstAccount, initWcProvider, requestWcSessionJson } from "../lib/walletconnect";
 
 type MeWallet = { mode: string; executorAddress: string } | null;
@@ -38,12 +39,36 @@ export function SettingsPage() {
     try {
       const res = await apiFetch("/me");
       if (!res.ok) {
-        setWallet(null);
+        const cachedWallet = readCachedPkWallet();
+        // #region agent log
+        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
+          body: JSON.stringify({
+            sessionId: "81007e",
+            runId: "post-fix",
+            hypothesisId: "H11",
+            location: "apps/web/src/pages/SettingsPage.tsx:refreshMe:fallback",
+            message: "Used cached PK wallet fallback after /me failure",
+            data: {
+              status: res.status,
+              hasCachedWallet: Boolean(cachedWallet),
+            },
+            timestamp: Date.now(),
+          }),
+        }).catch(() => {});
+        // #endregion
+        setWallet(cachedWallet);
         setUiChainId(8453);
-        return { wallet: null as MeWallet, chainId: 8453 };
+        return { wallet: (cachedWallet ?? null) as MeWallet, chainId: 8453 };
       }
       const data = (await res.json()) as { wallet: MeWallet; profile: MeProfile };
       setWallet(data.wallet);
+      if (data.wallet?.mode === "pk") {
+        writeCachedPkWallet({ mode: "pk", executorAddress: data.wallet.executorAddress });
+      } else {
+        writeCachedPkWallet(null);
+      }
       const chainId = data.profile?.uiDefaultChainId ?? 8453;
       setUiChainId(chainId);
       return { wallet: data.wallet, chainId };
@@ -219,6 +244,26 @@ export function SettingsPage() {
       }
       if (optimisticWallet) {
         setWallet(optimisticWallet);
+        if (optimisticWallet.mode === "pk") {
+          writeCachedPkWallet({ mode: "pk", executorAddress: optimisticWallet.executorAddress });
+          // #region agent log
+          fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
+            body: JSON.stringify({
+              sessionId: "81007e",
+              runId: "post-fix",
+              hypothesisId: "H11",
+              location: "apps/web/src/pages/SettingsPage.tsx:submitPk:cacheWrite",
+              message: "Persisted PK wallet cache after save",
+              data: {
+                addressPrefix: optimisticWallet.executorAddress.slice(0, 8),
+              },
+              timestamp: Date.now(),
+            }),
+          }).catch(() => {});
+          // #endregion
+        }
       }
       // #region agent log
       fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
@@ -289,6 +334,7 @@ export function SettingsPage() {
         setPkStatus(await readApiErrorBody(res));
         return;
       }
+      writeCachedPkWallet(null);
       setWallet(null);
       await refreshMe();
       notifyNativeBalanceRefresh();
@@ -316,6 +362,7 @@ export function SettingsPage() {
       }
 
       setWcStatus(t("settings.walletConnected"));
+      writeCachedPkWallet(null);
       const me = await refreshMe();
       if (me?.wallet) {
         try {
@@ -342,6 +389,7 @@ export function SettingsPage() {
         setWcStatus(await readApiErrorBody(res));
         return;
       }
+      writeCachedPkWallet(null);
       await refreshMe();
       notifyNativeBalanceRefresh();
     } finally {

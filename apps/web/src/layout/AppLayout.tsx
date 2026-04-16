@@ -11,6 +11,7 @@ import {
   refreshNativeBalance,
   SESSION_READY_EVENT,
 } from "../lib/api";
+import { readCachedPkWallet, writeCachedPkWallet } from "../lib/walletCache";
 
 const DEFAULT_CHAIN_ID = 8453;
 const SUPPORTED_UI_CHAIN_IDS = SUPPORTED_CHAIN_IDS as readonly number[];
@@ -75,8 +76,31 @@ export function AppLayout() {
       }).catch(() => {});
       // #endregion
       if (!meRes.ok) {
+        const cachedWallet = readCachedPkWallet();
+        if (cachedWallet) {
+          setWalletMode(cachedWallet.mode);
+          setExecutorAddress(cachedWallet.executorAddress);
+        }
         setNativeWei(null);
         setBalanceState("error");
+        // #region agent log
+        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "81007e" },
+          body: JSON.stringify({
+            sessionId: "81007e",
+            runId: "post-fix",
+            hypothesisId: "H12",
+            location: "apps/web/src/layout/AppLayout.tsx:loadBalance:meFallback",
+            message: "Applied cached wallet in header after /me failure",
+            data: {
+              status: meRes.status,
+              hasCachedWallet: Boolean(cachedWallet),
+            },
+            timestamp: Date.now(),
+          }),
+        }).catch(() => {});
+        // #endregion
         return;
       }
       const me = (await meRes.json()) as {
@@ -89,6 +113,7 @@ export function AppLayout() {
         : DEFAULT_CHAIN_ID;
       setChainId(selectedChainId);
       if (!me.wallet) {
+        writeCachedPkWallet(null);
         setNativeWei(null);
         setWalletMode(null);
         setExecutorAddress(null);
@@ -111,6 +136,11 @@ export function AppLayout() {
         }).catch(() => {});
         // #endregion
         return;
+      }
+      if (me.wallet.mode === "pk") {
+        writeCachedPkWallet({ mode: "pk", executorAddress: me.wallet.executorAddress });
+      } else {
+        writeCachedPkWallet(null);
       }
       setWalletMode(me.wallet.mode);
       setExecutorAddress(me.wallet.executorAddress);
