@@ -136,7 +136,8 @@ app.post("/auth/telegram", async (req, reply) => {
   return { ok: true, userId };
 });
 
-app.get("/me", { preHandler: requireUser }, async (req) => {
+app.get("/me", { preHandler: requireUser }, async (req, reply) => {
+  reply.header("x-arus-debug-source", "api:/me");
   const [p] = await db.select().from(profiles).where(eq(profiles.userId, req.userId!)).limit(1);
   const w = await getActiveWalletForUser(req.userId!);
   // #region agent log
@@ -234,6 +235,7 @@ app.delete("/wallet/wc", { preHandler: requireUser }, async (req) => {
 });
 
 app.post("/wallet/pk", { preHandler: requireUser }, async (req, reply) => {
+  reply.header("x-arus-debug-source", "api:/wallet/pk");
   const body = z.object({ privateKey: z.string().min(1) }).safeParse(req.body);
   if (!body.success) return reply.status(400).send({ error: "invalid_body" });
   const normalized = normalizePrivateKeyInput(body.data.privateKey);
