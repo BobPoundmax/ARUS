@@ -235,8 +235,8 @@ export function SettingsPage() {
         ) : (
           <p className="muted">{t("settings.walletNone")}</p>
         )}
-        {!meLoading ? (
-          <p style={wallet ? { marginTop: "1rem", paddingTop: "1rem", borderTop: "1px solid var(--arus-border)" } : undefined}>
+        {!meLoading && !wallet ? (
+          <p>
             <button
               type="button"
               className="primary"
@@ -250,43 +250,45 @@ export function SettingsPage() {
         {wcStatus ? <p className="muted">{wcStatus}</p> : null}
       </div>
 
-      <>
-        <div className="warning-box">
-          <strong>{t("settings.pkWarningTitle")}</strong>
-          <p style={{ margin: "0.5rem 0" }}>{t("settings.pkWarningBody")}</p>
-          <label>
-            <input
-              type="checkbox"
-              checked={pkAccepted}
-              onChange={(e) => setPkAccepted(e.target.checked)}
-            />
-            <span>{t("settings.pkConfirm")}</span>
-          </label>
-        </div>
+      {!meLoading && !wallet ? (
+        <>
+          <div className="warning-box">
+            <strong>{t("settings.pkWarningTitle")}</strong>
+            <p style={{ margin: "0.5rem 0" }}>{t("settings.pkWarningBody")}</p>
+            <label>
+              <input
+                type="checkbox"
+                checked={pkAccepted}
+                onChange={(e) => setPkAccepted(e.target.checked)}
+              />
+              <span>{t("settings.pkConfirm")}</span>
+            </label>
+          </div>
 
-        <div className="card stack">
-          <label className="stack">
-            <span className="muted">{t("settings.pk")}</span>
-            <input
-              type="password"
-              autoComplete="off"
-              placeholder="0x…"
-              value={pk}
-              onChange={(e) => setPk(e.target.value)}
-              disabled={!pkAccepted || busy}
-            />
-          </label>
-          <button
-            type="button"
-            className="primary"
-            disabled={!pkAccepted || !pk || busy}
-            onClick={() => void submitPk()}
-          >
-            {t("settings.pkSubmit")}
-          </button>
-          {pkStatus && <p className="muted">{pkStatus}</p>}
-        </div>
-      </>
+          <div className="card stack">
+            <label className="stack">
+              <span className="muted">{t("settings.pk")}</span>
+              <input
+                type="password"
+                autoComplete="off"
+                placeholder="0x…"
+                value={pk}
+                onChange={(e) => setPk(e.target.value)}
+                disabled={!pkAccepted || busy}
+              />
+            </label>
+            <button
+              type="button"
+              className="primary"
+              disabled={!pkAccepted || !pk || busy}
+              onClick={() => void submitPk()}
+            >
+              {t("settings.pkSubmit")}
+            </button>
+            {pkStatus ? <p className="muted">{pkStatus}</p> : null}
+          </div>
+        </>
+      ) : null}
 
       {user && (
         <p className="muted">
