@@ -9,6 +9,7 @@ import {
   NATIVE_BALANCE_REFRESH_EVENT,
   patchMe,
   refreshNativeBalance,
+  SESSION_READY_EVENT,
 } from "../lib/api";
 
 const DEFAULT_CHAIN_ID = 8453;
@@ -56,8 +57,6 @@ export function AppLayout() {
       const meRes = await apiFetch("/me");
       if (!meRes.ok) {
         setNativeWei(null);
-        setWalletMode(null);
-        setExecutorAddress(null);
         setBalanceState("error");
         return;
       }
@@ -79,20 +78,25 @@ export function AppLayout() {
       }
       setWalletMode(me.wallet.mode);
       setExecutorAddress(me.wallet.executorAddress);
-      const balance = opts?.forceRefresh
-        ? await refreshNativeBalance(selectedChainId)
-        : await getNativeBalance(selectedChainId);
-      if (balance.nativeWei === null) {
-        const refreshed = await refreshNativeBalance(selectedChainId);
-        setNativeWei(refreshed.nativeWei);
-      } else {
-        setNativeWei(balance.nativeWei);
+
+      try {
+        const balance = opts?.forceRefresh
+          ? await refreshNativeBalance(selectedChainId)
+          : await getNativeBalance(selectedChainId);
+        if (balance.nativeWei === null) {
+          const refreshed = await refreshNativeBalance(selectedChainId);
+          setNativeWei(refreshed.nativeWei);
+        } else {
+          setNativeWei(balance.nativeWei);
+        }
+        setBalanceState("ready");
+      } catch {
+        // Keep wallet identity visible even if balance RPC/storage fetch fails.
+        setNativeWei(null);
+        setBalanceState("error");
       }
-      setBalanceState("ready");
     } catch {
       setNativeWei(null);
-      setWalletMode(null);
-      setExecutorAddress(null);
       setBalanceState("error");
     }
   }, []);
@@ -131,6 +135,14 @@ export function AppLayout() {
     };
     window.addEventListener(NATIVE_BALANCE_REFRESH_EVENT, handler);
     return () => window.removeEventListener(NATIVE_BALANCE_REFRESH_EVENT, handler);
+  }, [loadBalance]);
+
+  useEffect(() => {
+    const handler = () => {
+      void loadBalance({ forceRefresh: true });
+    };
+    window.addEventListener(SESSION_READY_EVENT, handler);
+    return () => window.removeEventListener(SESSION_READY_EVENT, handler);
   }, [loadBalance]);
 
   return (

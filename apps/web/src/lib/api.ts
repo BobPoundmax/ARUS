@@ -55,10 +55,17 @@ export type NativeBalanceDto = {
 };
 
 export const NATIVE_BALANCE_REFRESH_EVENT = "arus:native-balance-refresh";
+export const SESSION_READY_EVENT = "arus:session-ready";
 
 export function notifyNativeBalanceRefresh() {
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event(NATIVE_BALANCE_REFRESH_EVENT));
+  }
+}
+
+export function notifySessionReady() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(SESSION_READY_EVENT));
   }
 }
 

@@ -138,15 +138,11 @@ app.post("/auth/telegram", async (req, reply) => {
 
 app.get("/me", { preHandler: requireUser }, async (req) => {
   const [p] = await db.select().from(profiles).where(eq(profiles.userId, req.userId!)).limit(1);
-  const w = await db
-    .select()
-    .from(wallets)
-    .where(and(eq(wallets.userId, req.userId!), isNull(wallets.revokedAt)))
-    .limit(1);
+  const w = await getActiveWalletForUser(req.userId!);
   return {
     profile: p ?? null,
-    wallet: w[0]
-      ? { mode: w[0].mode, executorAddress: w[0].executorAddress }
+    wallet: w
+      ? { mode: w.mode, executorAddress: w.executorAddress }
       : null,
   };
 });

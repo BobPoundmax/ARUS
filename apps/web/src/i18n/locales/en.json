@@ -16,7 +16,7 @@
   "positions": {
     "list": {
       "title": "Positions",
-      "empty": "No positions yet. Connect a wallet in Settings and discover positions.",
+      "empty": "No positions yet. If your wallet is already connected, run discover to import them.",
       "new": "New position",
       "refresh": "Refresh",
       "loading": "Loading…"

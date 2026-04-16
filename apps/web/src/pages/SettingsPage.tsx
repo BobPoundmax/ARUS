@@ -50,6 +50,7 @@ export function SettingsPage() {
   async function submitPk() {
     setPkStatus(null);
     setBusy(true);
+    let shouldNotifyBalanceRefresh = false;
     try {
       const res = await apiFetch("/wallet/pk", {
         method: "POST",
@@ -60,18 +61,25 @@ export function SettingsPage() {
         setPkStatus(await readApiErrorBody(res));
         return;
       }
+      shouldNotifyBalanceRefresh = true;
       setPkStatus(t("settings.pkSaved"));
       setPk("");
-      const me = await refreshMe();
-      if (me?.wallet) {
-        try {
-          await refreshNativeBalance(me.chainId);
-        } catch {
-          // Keep wallet saved status even if balance refresh is temporarily unavailable.
+      try {
+        const me = await refreshMe();
+        if (me?.wallet) {
+          try {
+            await refreshNativeBalance(me.chainId);
+          } catch {
+            // Keep wallet saved status even if balance refresh is temporarily unavailable.
+          }
         }
+      } catch {
+        // UI state sync can be retried via the global refresh event.
       }
-      notifyNativeBalanceRefresh();
     } finally {
+      if (shouldNotifyBalanceRefresh) {
+        notifyNativeBalanceRefresh();
+      }
       setBusy(false);
     }
   }
