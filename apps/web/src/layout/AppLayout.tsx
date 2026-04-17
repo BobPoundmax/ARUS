@@ -12,19 +12,13 @@ import {
   SESSION_READY_EVENT,
 } from "../lib/api";
 import { readCachedPkWallet, writeCachedPkWallet } from "../lib/walletCache";
+import { MiddleEllipsisCode } from "../components/MiddleEllipsisCode";
 
 const DEFAULT_CHAIN_ID = 8453;
 const SUPPORTED_UI_CHAIN_IDS = SUPPORTED_CHAIN_IDS as readonly number[];
 
 function isSupportedChainId(value: number): boolean {
   return SUPPORTED_UI_CHAIN_IDS.includes(value);
-}
-
-function shortenAddress(address: string): string {
-  // 0x1234...abcd (keep `0x` prefix if present)
-  const a = address.startsWith("0x") || address.startsWith("0X") ? address.slice(2) : address;
-  if (a.length < 10) return address;
-  return `${address.slice(0, 2)}${a.slice(0, 4)}...${a.slice(-4)}`;
 }
 
 function formatNativeWei(wei: string): string {
@@ -178,31 +172,53 @@ export function AppLayout() {
           </NavLink>
         </nav>
       </header>
-      <div className="card row" style={{ margin: "0.5rem 1rem 0", border: "none" }}>
-        <div>
-          <div className="muted">{t("header.selectNetwork")}</div>
-          <select value={String(chainId)} onChange={(event) => void onChainChange(event)} disabled={updatingChain}>
-            {SUPPORTED_UI_CHAIN_IDS.map((id) => (
-              <option key={id} value={id}>
-                {(CHAIN_REGISTRY[String(id)]?.name ?? `Chain ${id}`) + ` (${id})`}
-              </option>
-            ))}
-          </select>
-          {chainUpdateError && <div className="muted">{chainUpdateError}</div>}
-        </div>
-        <div style={{ textAlign: "right" }}>
-          {walletMode && executorAddress ? (
-            <div className="muted" style={{ marginBottom: "0.25rem" }}>
+      <div
+        className="card stack"
+        style={{ margin: "0.5rem 1rem 0", border: "none", gap: "0.75rem" }}
+      >
+        {walletMode && executorAddress ? (
+          <div
+            style={{
+              display: "flex",
+              alignItems: "baseline",
+              gap: "0.35rem",
+              width: "100%",
+              minWidth: 0,
+            }}
+          >
+            <span className="muted" style={{ flexShrink: 0 }}>
               {walletMode}
-              {" · "}
-              <code style={{ wordBreak: "break-all" }}>{shortenAddress(executorAddress)}</code>
-            </div>
-          ) : null}
-          <div className="muted">{t("header.balance")}</div>
-          {balanceState === "loading" && <strong>{t("header.balanceLoading")}</strong>}
-          {balanceState === "no_wallet" && <strong>{t("header.balanceNoWallet")}</strong>}
-          {balanceState === "error" && <strong>{t("header.balanceError")}</strong>}
-          {balanceState === "ready" && <strong>{nativeValue} {native}</strong>}
+            </span>
+            <MiddleEllipsisCode text={executorAddress} />
+          </div>
+        ) : null}
+        <div className="row" style={{ alignItems: "flex-start", width: "100%", minWidth: 0 }}>
+          <div style={{ minWidth: 0 }}>
+            <div className="muted">{t("header.selectNetwork")}</div>
+            <select
+              value={String(chainId)}
+              onChange={(event) => void onChainChange(event)}
+              disabled={updatingChain}
+            >
+              {SUPPORTED_UI_CHAIN_IDS.map((id) => (
+                <option key={id} value={id}>
+                  {(CHAIN_REGISTRY[String(id)]?.name ?? `Chain ${id}`) + ` (${id})`}
+                </option>
+              ))}
+            </select>
+            {chainUpdateError && <div className="muted">{chainUpdateError}</div>}
+          </div>
+          <div style={{ textAlign: "right", flexShrink: 0 }}>
+            <div className="muted">{t("header.balance")}</div>
+            {balanceState === "loading" && <strong>{t("header.balanceLoading")}</strong>}
+            {balanceState === "no_wallet" && <strong>{t("header.balanceNoWallet")}</strong>}
+            {balanceState === "error" && <strong>{t("header.balanceError")}</strong>}
+            {balanceState === "ready" && (
+              <strong>
+                {nativeValue} {native}
+              </strong>
+            )}
+          </div>
         </div>
       </div>
       {user && (

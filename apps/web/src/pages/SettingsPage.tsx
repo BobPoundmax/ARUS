@@ -9,6 +9,7 @@ import {
   refreshNativeBalance,
 } from "../lib/api";
 import { readCachedPkWallet, writeCachedPkWallet } from "../lib/walletCache";
+import { MiddleEllipsisCode } from "../components/MiddleEllipsisCode";
 import { getWcFirstAccount, initWcProvider, requestWcSessionJson } from "../lib/walletconnect";
 
 type MeWallet = { mode: string; executorAddress: string } | null;
@@ -221,26 +222,19 @@ export function SettingsPage() {
           <p className="muted">{t("settings.walletLoading")}</p>
         ) : wallet ? (
           <div className="stack">
-            <div>
-              <span className="muted">{t("settings.walletMode")}: </span>
-              <strong>{wallet.mode}</strong>
-            </div>
             <div
               style={{
                 display: "flex",
-                flexWrap: "nowrap",
                 alignItems: "baseline",
                 gap: "0.35rem",
-                minWidth: 0,
                 width: "100%",
+                minWidth: 0,
               }}
             >
               <span className="muted" style={{ flexShrink: 0 }}>
-                {t("settings.walletAddress")}:
+                {wallet.mode}
               </span>
-              <div style={{ overflowX: "auto", minWidth: 0, flex: 1, WebkitOverflowScrolling: "touch" }}>
-                <code style={{ whiteSpace: "nowrap" }}>{wallet.executorAddress}</code>
-              </div>
+              <MiddleEllipsisCode text={wallet.executorAddress} />
             </div>
             {wallet.mode === "wc" ? (
               <button type="button" disabled={busy} onClick={() => void disconnectWc()}>
