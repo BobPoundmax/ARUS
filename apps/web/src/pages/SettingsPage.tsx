@@ -225,9 +225,22 @@ export function SettingsPage() {
               <span className="muted">{t("settings.walletMode")}: </span>
               <strong>{wallet.mode}</strong>
             </div>
-            <div>
-              <span className="muted">{t("settings.walletAddress")}: </span>
-              <code style={{ wordBreak: "break-all" }}>{wallet.executorAddress}</code>
+            <div
+              style={{
+                display: "flex",
+                flexWrap: "nowrap",
+                alignItems: "baseline",
+                gap: "0.35rem",
+                minWidth: 0,
+                width: "100%",
+              }}
+            >
+              <span className="muted" style={{ flexShrink: 0 }}>
+                {t("settings.walletAddress")}:
+              </span>
+              <div style={{ overflowX: "auto", minWidth: 0, flex: 1, WebkitOverflowScrolling: "touch" }}>
+                <code style={{ whiteSpace: "nowrap" }}>{wallet.executorAddress}</code>
+              </div>
             </div>
             {wallet.mode === "wc" ? (
               <button type="button" disabled={busy} onClick={() => void disconnectWc()}>
