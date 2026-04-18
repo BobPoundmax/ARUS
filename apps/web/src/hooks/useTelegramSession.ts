@@ -24,39 +24,9 @@ export function useTelegramSession(initData: string | undefined) {
             });
             if (res.ok) {
               done.current = true;
-              // #region agent log
-              fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-                method: "POST",
-                headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2afcf7" },
-                body: JSON.stringify({
-                  sessionId: "2afcf7",
-                  runId: "repro-1",
-                  hypothesisId: "H2",
-                  location: "useTelegramSession.ts:auth",
-                  message: "telegram auth ok",
-                  data: { attempt },
-                  timestamp: Date.now(),
-                }),
-              }).catch(() => {});
-              // #endregion
               if (!cancelled) notifySessionReady();
               return;
             }
-            // #region agent log
-            fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-              method: "POST",
-              headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2afcf7" },
-              body: JSON.stringify({
-                sessionId: "2afcf7",
-                runId: "repro-1",
-                hypothesisId: "H2",
-                location: "useTelegramSession.ts:auth",
-                message: "telegram auth failed",
-                data: { attempt, status: res.status },
-                timestamp: Date.now(),
-              }),
-            }).catch(() => {});
-            // #endregion
             const body = await res.text();
             console.warn("auth/telegram failed", res.status, body);
             shouldRetry = res.status === 429 || res.status >= 500;

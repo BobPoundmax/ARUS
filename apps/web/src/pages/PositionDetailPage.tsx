@@ -33,25 +33,6 @@ export function PositionDetailPage() {
   const load = useCallback(async () => {
     if (!id) return;
     setLoadError(null);
-    // #region agent log
-    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2afcf7" },
-      body: JSON.stringify({
-        sessionId: "2afcf7",
-        runId: "repro-1",
-        hypothesisId: "H3",
-        location: "PositionDetailPage.tsx:load",
-        message: "load start",
-        data: {
-          idLen: id.length,
-          idPrefix: id.slice(0, 8),
-          path: typeof window !== "undefined" ? window.location.pathname : "",
-        },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-    // #endregion
     const res = await apiFetch(`/positions/${id}`);
     if (res.status === 404) {
       setPosition(null);
