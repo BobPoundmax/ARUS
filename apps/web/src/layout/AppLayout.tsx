@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import { NavLink, Outlet } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { CHAIN_REGISTRY, SUPPORTED_CHAIN_IDS } from "@arus/contracts";
@@ -44,68 +44,114 @@ export function AppLayout() {
   const [chainUpdateError, setChainUpdateError] = useState<string | null>(null);
   const chainMeta = CHAIN_REGISTRY[String(chainId)];
   const native = chainMeta?.nativeSymbol ?? "?";
-  const nativeValue = nativeWei ? formatNativeWei(nativeWei) : null;
+  const nativeValue = nativeWei !== null ? formatNativeWei(nativeWei) : null;
+  const lastKnownNativeWeiRef = useRef<string | null>(null);
 
-  const loadBalance = useCallback(async (opts?: { forceRefresh?: boolean }) => {
-    setBalanceState("loading");
-    try {
-      const meRes = await apiFetch("/me");
-      if (!meRes.ok) {
-        const cachedWallet = readCachedPkWallet();
-        if (cachedWallet) {
-          setWalletMode(cachedWallet.mode);
-          setExecutorAddress(cachedWallet.executorAddress);
-        }
-        setNativeWei(null);
-        setBalanceState("error");
-        return;
-      }
-      const me = (await meRes.json()) as {
-        profile?: { uiDefaultChainId?: number } | null;
-        wallet?: { mode: string; executorAddress: string } | null;
-      };
-      const selectedChainIdRaw = me.profile?.uiDefaultChainId ?? DEFAULT_CHAIN_ID;
-      const selectedChainId = isSupportedChainId(selectedChainIdRaw)
-        ? selectedChainIdRaw
-        : DEFAULT_CHAIN_ID;
-      setChainId(selectedChainId);
-      if (!me.wallet) {
-        writeCachedPkWallet(null);
-        setNativeWei(null);
-        setWalletMode(null);
-        setExecutorAddress(null);
-        setBalanceState("no_wallet");
-        return;
-      }
-      if (me.wallet.mode === "pk") {
-        writeCachedPkWallet({ mode: "pk", executorAddress: me.wallet.executorAddress });
-      } else {
-        writeCachedPkWallet(null);
-      }
-      setWalletMode(me.wallet.mode);
-      setExecutorAddress(me.wallet.executorAddress);
-
-      try {
-        const balance = opts?.forceRefresh
-          ? await refreshNativeBalance(selectedChainId)
-          : await getNativeBalance(selectedChainId);
-        if (balance.nativeWei === null) {
-          const refreshed = await refreshNativeBalance(selectedChainId);
-          setNativeWei(refreshed.nativeWei);
-        } else {
-          setNativeWei(balance.nativeWei);
-        }
-        setBalanceState("ready");
-      } catch {
-        // Keep wallet identity visible even if balance RPC/storage fetch fails.
-        setNativeWei(null);
-        setBalanceState("error");
-      }
-    } catch {
-      setNativeWei(null);
-      setBalanceState("error");
-    }
+  const applyNativeWei = useCallback((value: string | null) => {
+    setNativeWei(value);
+    if (value !== null) lastKnownNativeWeiRef.current = value;
   }, []);
+
+  const clearNativeWei = useCallback(() => {
+    setNativeWei(null);
+    lastKnownNativeWeiRef.current = null;
+  }, []);
+
+  const loadBalance = useCallback(
+    async (opts?: { forceRefresh?: boolean }) => {
+      setBalanceState("loading");
+      try {
+        const meRes = await apiFetch("/me");
+        if (!meRes.ok) {
+          const cachedWallet = readCachedPkWallet();
+          if (cachedWallet) {
+            setWalletMode(cachedWallet.mode);
+            setExecutorAddress(cachedWallet.executorAddress);
+            if (lastKnownNativeWeiRef.current !== null) {
+              applyNativeWei(lastKnownNativeWeiRef.current);
+              setBalanceState("ready");
+              return;
+            }
+          }
+          clearNativeWei();
+          setBalanceState("error");
+          return;
+        }
+        const me = (await meRes.json()) as {
+          profile?: { uiDefaultChainId?: number } | null;
+          wallet?: { mode: string; executorAddress: string } | null;
+        };
+        const selectedChainIdRaw = me.profile?.uiDefaultChainId ?? DEFAULT_CHAIN_ID;
+        const selectedChainId = isSupportedChainId(selectedChainIdRaw)
+          ? selectedChainIdRaw
+          : DEFAULT_CHAIN_ID;
+        setChainId(selectedChainId);
+        if (!me.wallet) {
+          writeCachedPkWallet(null);
+          clearNativeWei();
+          setWalletMode(null);
+          setExecutorAddress(null);
+          setBalanceState("no_wallet");
+          return;
+        }
+        if (me.wallet.mode === "pk") {
+          writeCachedPkWallet({ mode: "pk", executorAddress: me.wallet.executorAddress });
+        } else {
+          writeCachedPkWallet(null);
+        }
+        setWalletMode(me.wallet.mode);
+        setExecutorAddress(me.wallet.executorAddress);
+
+        try {
+          const balance = opts?.forceRefresh
+            ? await refreshNativeBalance(selectedChainId)
+            : await getNativeBalance(selectedChainId);
+          if (balance.nativeWei !== null) {
+            applyNativeWei(balance.nativeWei);
+            setBalanceState("ready");
+            return;
+          }
+
+          try {
+            const refreshed = await refreshNativeBalance(selectedChainId);
+            if (refreshed.nativeWei !== null) {
+              applyNativeWei(refreshed.nativeWei);
+              setBalanceState("ready");
+              return;
+            }
+          } catch {
+            // Handled by fallback below.
+          }
+
+          if (lastKnownNativeWeiRef.current !== null) {
+            applyNativeWei(lastKnownNativeWeiRef.current);
+            setBalanceState("ready");
+            return;
+          }
+          clearNativeWei();
+          setBalanceState("error");
+        } catch {
+          // Keep wallet identity visible and preserve last known balance when possible.
+          if (lastKnownNativeWeiRef.current !== null) {
+            applyNativeWei(lastKnownNativeWeiRef.current);
+            setBalanceState("ready");
+            return;
+          }
+          clearNativeWei();
+          setBalanceState("error");
+        }
+      } catch {
+        if (lastKnownNativeWeiRef.current !== null) {
+          applyNativeWei(lastKnownNativeWeiRef.current);
+          setBalanceState("ready");
+          return;
+        }
+        clearNativeWei();
+        setBalanceState("error");
+      }
+    },
+    [applyNativeWei, clearNativeWei],
+  );
 
   const onChainChange = useCallback(
     async (event: ChangeEvent<HTMLSelectElement>) => {

@@ -54,6 +54,35 @@ export type NativeBalanceDto = {
   updatedAt: string | null;
 };
 
+function isNativeWei(value: unknown): value is string | null {
+  return value === null || (typeof value === "string" && /^\d+$/.test(value));
+}
+
+function parseNativeBalanceDto(payload: unknown): NativeBalanceDto {
+  if (!payload || typeof payload !== "object") {
+    throw new Error("invalid_native_balance_payload");
+  }
+  const data = payload as Record<string, unknown>;
+  if (typeof data.chainId !== "number" || !Number.isInteger(data.chainId)) {
+    throw new Error("invalid_native_balance_payload");
+  }
+  if (typeof data.executorAddress !== "string" || data.executorAddress.length === 0) {
+    throw new Error("invalid_native_balance_payload");
+  }
+  if (!isNativeWei(data.nativeWei)) {
+    throw new Error("invalid_native_balance_payload");
+  }
+  if (data.updatedAt !== null && typeof data.updatedAt !== "string") {
+    throw new Error("invalid_native_balance_payload");
+  }
+  return {
+    chainId: data.chainId,
+    executorAddress: data.executorAddress,
+    nativeWei: data.nativeWei,
+    updatedAt: data.updatedAt,
+  };
+}
+
 export const NATIVE_BALANCE_REFRESH_EVENT = "arus:native-balance-refresh";
 export const SESSION_READY_EVENT = "arus:session-ready";
 
@@ -72,7 +101,7 @@ export function notifySessionReady() {
 export async function getNativeBalance(chainId: number): Promise<NativeBalanceDto> {
   const res = await apiFetch(`/wallet/native-balance?chainId=${encodeURIComponent(String(chainId))}`);
   if (!res.ok) throw new Error(await readApiErrorBody(res));
-  return (await res.json()) as NativeBalanceDto;
+  return parseNativeBalanceDto(await res.json());
 }
 
 export async function refreshNativeBalance(chainId: number): Promise<NativeBalanceDto> {
@@ -82,5 +111,5 @@ export async function refreshNativeBalance(chainId: number): Promise<NativeBalan
     body: JSON.stringify({ chainId }),
   });
   if (!res.ok) throw new Error(await readApiErrorBody(res));
-  return (await res.json()) as NativeBalanceDto;
+  return parseNativeBalanceDto(await res.json());
 }
