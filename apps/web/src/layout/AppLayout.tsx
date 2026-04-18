@@ -101,55 +101,6 @@ export function AppLayout() {
             }),
           }).catch(() => {});
           // #endregion
-          if (meRes.status === 404) {
-            try {
-              const refreshed = await refreshNativeBalance(chainId);
-              // #region agent log
-              fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-                method: "POST",
-                headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "5f45ba" },
-                body: JSON.stringify({
-                  sessionId: "5f45ba",
-                  runId: "post-fix",
-                  hypothesisId: "H10",
-                  location: "AppLayout.tsx:loadBalance:me-404-refresh-fallback-success",
-                  message: "refresh fallback after /me 404 succeeded",
-                  data: {
-                    chainId,
-                    nativeWei: refreshed.nativeWei,
-                    executorAddress: refreshed.executorAddress,
-                  },
-                  timestamp: Date.now(),
-                }),
-              }).catch(() => {});
-              // #endregion
-              if (cachedWallet?.mode) setWalletMode(cachedWallet.mode);
-              setExecutorAddress(refreshed.executorAddress);
-              if (refreshed.nativeWei !== null) {
-                applyNativeWei(refreshed.nativeWei);
-                setBalanceState("ready");
-                return;
-              }
-            } catch {
-              // #region agent log
-              fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-                method: "POST",
-                headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "5f45ba" },
-                body: JSON.stringify({
-                  sessionId: "5f45ba",
-                  runId: "post-fix",
-                  hypothesisId: "H10",
-                  location: "AppLayout.tsx:loadBalance:me-404-refresh-fallback-error",
-                  message: "refresh fallback after /me 404 failed",
-                  data: {
-                    chainId,
-                  },
-                  timestamp: Date.now(),
-                }),
-              }).catch(() => {});
-              // #endregion
-            }
-          }
           if (cachedWallet) {
             setWalletMode(cachedWallet.mode);
             setExecutorAddress(cachedWallet.executorAddress);
