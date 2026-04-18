@@ -294,28 +294,6 @@ app.get("/wallet/native-balance", { preHandler: requireUser }, async (req, reply
       ),
     )
     .limit(1);
-  // #region agent log
-  fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "5f45ba" },
-    body: JSON.stringify({
-      sessionId: "5f45ba",
-      runId: "pre-fix",
-      hypothesisId: "H2",
-      location: "server.ts:get-native-balance:return",
-      message: "native balance read from db",
-      data: {
-        userId: req.userId,
-        chainId: query.data.chainId,
-        walletId: wallet.id,
-        hasSavedRow: Boolean(saved),
-        nativeWei: saved?.nativeWei ?? null,
-        updatedAt: saved?.updatedAt ? saved.updatedAt.toISOString() : null,
-      },
-      timestamp: Date.now(),
-    }),
-  }).catch(() => {});
-  // #endregion
   return {
     chainId: query.data.chainId,
     executorAddress: wallet.executorAddress,
@@ -332,25 +310,6 @@ app.post("/wallet/native-balance/refresh", { preHandler: requireUser }, async (r
   }
   const wallet = await getActiveWalletForUser(req.userId!);
   if (!wallet) return reply.status(400).send({ error: "no_wallet" });
-  // #region agent log
-  fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "5f45ba" },
-    body: JSON.stringify({
-      sessionId: "5f45ba",
-      runId: "pre-fix",
-      hypothesisId: "H2",
-      location: "server.ts:post-native-balance-refresh:start",
-      message: "native balance refresh requested",
-      data: {
-        userId: req.userId,
-        chainId: body.data.chainId,
-        walletId: wallet.id,
-      },
-      timestamp: Date.now(),
-    }),
-  }).catch(() => {});
-  // #endregion
   let refreshed;
   try {
     refreshed = await refreshAndStoreNativeBalance(
@@ -361,47 +320,8 @@ app.post("/wallet/native-balance/refresh", { preHandler: requireUser }, async (r
     );
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    // #region agent log
-    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "5f45ba" },
-      body: JSON.stringify({
-        sessionId: "5f45ba",
-        runId: "pre-fix",
-        hypothesisId: "H2",
-        location: "server.ts:post-native-balance-refresh:error",
-        message: "native balance refresh failed",
-        data: {
-          userId: req.userId,
-          chainId: body.data.chainId,
-          errorMessage: msg,
-        },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-    // #endregion
     return reply.status(502).send({ error: "rpc_balance_failed", detail: msg });
   }
-  // #region agent log
-  fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "5f45ba" },
-    body: JSON.stringify({
-      sessionId: "5f45ba",
-      runId: "pre-fix",
-      hypothesisId: "H2",
-      location: "server.ts:post-native-balance-refresh:success",
-      message: "native balance refresh stored",
-      data: {
-        userId: req.userId,
-        chainId: body.data.chainId,
-        nativeWei: refreshed.nativeWei,
-        updatedAt: refreshed.updatedAt.toISOString(),
-      },
-      timestamp: Date.now(),
-    }),
-  }).catch(() => {});
-  // #endregion
   return {
     chainId: body.data.chainId,
     executorAddress: wallet.executorAddress,

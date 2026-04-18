@@ -60,47 +60,10 @@ export function AppLayout() {
   const loadBalance = useCallback(
     async (opts?: { forceRefresh?: boolean }) => {
       setBalanceState("loading");
-      // #region agent log
-      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "5f45ba" },
-        body: JSON.stringify({
-          sessionId: "5f45ba",
-          runId: "pre-fix",
-          hypothesisId: "H4",
-          location: "AppLayout.tsx:loadBalance:start",
-          message: "loadBalance called",
-          data: {
-            forceRefresh: Boolean(opts?.forceRefresh),
-            uiChainIdState: chainId,
-            hasLastKnownNativeWei: lastKnownNativeWeiRef.current !== null,
-          },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
       try {
         const meRes = await apiFetch("/me");
         if (!meRes.ok) {
           const cachedWallet = readCachedPkWallet();
-          // #region agent log
-          fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "5f45ba" },
-            body: JSON.stringify({
-              sessionId: "5f45ba",
-              runId: "pre-fix",
-              hypothesisId: "H5",
-              location: "AppLayout.tsx:loadBalance:me-not-ok",
-              message: "me request failed",
-              data: {
-                meStatus: meRes.status,
-                hasCachedWallet: Boolean(cachedWallet),
-              },
-              timestamp: Date.now(),
-            }),
-          }).catch(() => {});
-          // #endregion
           if (cachedWallet) {
             setWalletMode(cachedWallet.mode);
             setExecutorAddress(cachedWallet.executorAddress);
@@ -122,26 +85,6 @@ export function AppLayout() {
         const selectedChainId = isSupportedChainId(selectedChainIdRaw)
           ? selectedChainIdRaw
           : DEFAULT_CHAIN_ID;
-        // #region agent log
-        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "5f45ba" },
-          body: JSON.stringify({
-            sessionId: "5f45ba",
-            runId: "pre-fix",
-            hypothesisId: "H1",
-            location: "AppLayout.tsx:loadBalance:me-ok",
-            message: "resolved chain and wallet from /me",
-            data: {
-              selectedChainIdRaw,
-              selectedChainId,
-              hasWallet: Boolean(me.wallet),
-              walletMode: me.wallet?.mode ?? null,
-            },
-            timestamp: Date.now(),
-          }),
-        }).catch(() => {});
-        // #endregion
         setChainId(selectedChainId);
         if (!me.wallet) {
           writeCachedPkWallet(null);
@@ -163,27 +106,6 @@ export function AppLayout() {
           const balance = opts?.forceRefresh
             ? await refreshNativeBalance(selectedChainId)
             : await getNativeBalance(selectedChainId);
-          // #region agent log
-          fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "5f45ba" },
-            body: JSON.stringify({
-              sessionId: "5f45ba",
-              runId: "pre-fix",
-              hypothesisId: "H2",
-              location: "AppLayout.tsx:loadBalance:balance-response",
-              message: "native balance response received",
-              data: {
-                source: opts?.forceRefresh ? "refresh" : "get",
-                requestedChainId: selectedChainId,
-                responseChainId: balance.chainId,
-                nativeWei: balance.nativeWei,
-                updatedAt: balance.updatedAt,
-              },
-              timestamp: Date.now(),
-            }),
-          }).catch(() => {});
-          // #endregion
           if (balance.nativeWei !== null) {
             applyNativeWei(balance.nativeWei);
             setBalanceState("ready");
@@ -209,25 +131,6 @@ export function AppLayout() {
           clearNativeWei();
           setBalanceState("error");
         } catch {
-          // #region agent log
-          fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "5f45ba" },
-            body: JSON.stringify({
-              sessionId: "5f45ba",
-              runId: "pre-fix",
-              hypothesisId: "H3",
-              location: "AppLayout.tsx:loadBalance:balance-catch",
-              message: "balance request/parse failed",
-              data: {
-                requestedChainId: selectedChainId,
-                forceRefresh: Boolean(opts?.forceRefresh),
-              },
-              timestamp: Date.now(),
-            }),
-          }).catch(() => {});
-          // #endregion
-          // Keep wallet identity visible and preserve last known balance when possible.
           if (lastKnownNativeWeiRef.current !== null) {
             applyNativeWei(lastKnownNativeWeiRef.current);
             setBalanceState("ready");
@@ -237,23 +140,6 @@ export function AppLayout() {
           setBalanceState("error");
         }
       } catch {
-        // #region agent log
-        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "5f45ba" },
-          body: JSON.stringify({
-            sessionId: "5f45ba",
-            runId: "pre-fix",
-            hypothesisId: "H5",
-            location: "AppLayout.tsx:loadBalance:outer-catch",
-            message: "loadBalance failed before balance fetch",
-            data: {
-              forceRefresh: Boolean(opts?.forceRefresh),
-            },
-            timestamp: Date.now(),
-          }),
-        }).catch(() => {});
-        // #endregion
         if (lastKnownNativeWeiRef.current !== null) {
           applyNativeWei(lastKnownNativeWeiRef.current);
           setBalanceState("ready");
@@ -276,24 +162,6 @@ export function AppLayout() {
       setChainId(nextChainId);
       setUpdatingChain(true);
       setChainUpdateError(null);
-      // #region agent log
-      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "5f45ba" },
-        body: JSON.stringify({
-          sessionId: "5f45ba",
-          runId: "pre-fix",
-          hypothesisId: "H4",
-          location: "AppLayout.tsx:onChainChange:start",
-          message: "chain switch requested",
-          data: {
-            previousChainId,
-            nextChainId,
-          },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
       try {
         await patchMe({ uiDefaultChainId: nextChainId });
         await loadBalance({ forceRefresh: true });
