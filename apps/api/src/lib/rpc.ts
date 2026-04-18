@@ -1,9 +1,11 @@
 import {
   createPublicClient,
   createWalletClient,
+  fallback,
   http,
   type Chain,
   type PublicClient,
+  type Transport,
   type WalletClient,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
@@ -22,25 +24,41 @@ export function getChain(chainId: number): Chain | undefined {
   return CHAINS[chainId];
 }
 
-function defaultPublicRpc(chainId: number): string {
-  const map: Record<number, string> = {
-    1: "https://eth.llamarpc.com",
-    8453: "https://mainnet.base.org",
-    10: "https://mainnet.optimism.io",
-    42161: "https://arb1.arbitrum.io/rpc",
-    137: "https://polygon-rpc.com",
+function defaultPublicRpcs(chainId: number): string[] {
+  const map: Record<number, string[]> = {
+    1: ["https://eth.llamarpc.com"],
+    8453: ["https://mainnet.base.org"],
+    10: ["https://mainnet.optimism.io"],
+    42161: ["https://arb1.arbitrum.io/rpc"],
+    137: ["https://polygon-rpc.com"],
   };
-  return map[chainId] ?? "https://eth.llamarpc.com";
+  return map[chainId] ?? ["https://eth.llamarpc.com"];
 }
 
-export function getRpcUrl(chainId: number, env: Env): string {
+export function getRpcUrls(chainId: number, env: Env): string[] {
   const key = `RPC_URL_${chainId}` as keyof Env;
-  return (env[key] as string | undefined) ?? defaultPublicRpc(chainId);
+  const raw = env[key] as string | undefined;
+  const parsed = (raw ?? "")
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => /^https?:\/\//i.test(s));
+  return parsed.length > 0 ? parsed : defaultPublicRpcs(chainId);
+}
+
+/** @deprecated prefer getRpcUrls for fallback support. */
+export function getRpcUrl(chainId: number, env: Env): string {
+  return getRpcUrls(chainId, env)[0]!;
+}
+
+function makeTransport(chainId: number, env: Env): Transport {
+  const urls = getRpcUrls(chainId, env);
+  if (urls.length === 1) return http(urls[0]!);
+  return fallback(urls.map((u) => http(u)));
 }
 
 export function getPublicClient(chainId: number, env: Env): PublicClient {
   const chain = getChain(chainId);
-  const transport = http(getRpcUrl(chainId, env));
+  const transport = makeTransport(chainId, env);
   if (chain) {
     return createPublicClient({ chain, transport });
   }
@@ -60,6 +78,6 @@ export function getWalletClient(
   return createWalletClient({
     account,
     chain,
-    transport: http(getRpcUrl(chainId, env)),
+    transport: makeTransport(chainId, env),
   });
 }
