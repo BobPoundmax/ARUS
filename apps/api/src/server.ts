@@ -101,11 +101,12 @@ await app.register(cors, {
   credentials: true,
 });
 
+const isProd = env.NODE_ENV === "production";
 const cookieOpts = {
   path: "/",
   httpOnly: true,
-  sameSite: "lax" as const,
-  secure: env.NODE_ENV === "production",
+  sameSite: (isProd ? "none" : "lax") as "none" | "lax",
+  secure: isProd,
   maxAge: 60 * 60 * 24 * 7,
 };
 
