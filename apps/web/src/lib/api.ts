@@ -134,7 +134,59 @@ export function notifySessionReady() {
 export async function getNativeBalance(chainId: number): Promise<NativeBalanceDto> {
   const res = await apiFetch(`/wallet/native-balance?chainId=${encodeURIComponent(String(chainId))}`);
   if (!res.ok) throw new Error(await readApiErrorBody(res));
-  return parseNativeBalanceDto(await res.json());
+  const raw = await res.text();
+  let payload: unknown;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    // #region agent log
+    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "5f45ba" },
+      body: JSON.stringify({
+        sessionId: "5f45ba",
+        runId: "post-fix",
+        hypothesisId: "H11",
+        location: "api.ts:getNativeBalance:json-parse-error",
+        message: "native balance get returned non-json body",
+        data: {
+          chainId,
+          status: res.status,
+          contentType: res.headers.get("content-type"),
+          rawPrefix: raw.slice(0, 120),
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
+    throw new Error("invalid_native_balance_json");
+  }
+  try {
+    return parseNativeBalanceDto(payload);
+  } catch {
+    // #region agent log
+    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "5f45ba" },
+      body: JSON.stringify({
+        sessionId: "5f45ba",
+        runId: "post-fix",
+        hypothesisId: "H11",
+        location: "api.ts:getNativeBalance:dto-parse-error",
+        message: "native balance get payload shape mismatch",
+        data: {
+          chainId,
+          status: res.status,
+          contentType: res.headers.get("content-type"),
+          payloadKeys:
+            payload && typeof payload === "object" ? Object.keys(payload as Record<string, unknown>) : null,
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
+    throw new Error("invalid_native_balance_payload");
+  }
 }
 
 export async function refreshNativeBalance(chainId: number): Promise<NativeBalanceDto> {
@@ -144,5 +196,57 @@ export async function refreshNativeBalance(chainId: number): Promise<NativeBalan
     body: JSON.stringify({ chainId }),
   });
   if (!res.ok) throw new Error(await readApiErrorBody(res));
-  return parseNativeBalanceDto(await res.json());
+  const raw = await res.text();
+  let payload: unknown;
+  try {
+    payload = JSON.parse(raw);
+  } catch {
+    // #region agent log
+    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "5f45ba" },
+      body: JSON.stringify({
+        sessionId: "5f45ba",
+        runId: "post-fix",
+        hypothesisId: "H11",
+        location: "api.ts:refreshNativeBalance:json-parse-error",
+        message: "native balance refresh returned non-json body",
+        data: {
+          chainId,
+          status: res.status,
+          contentType: res.headers.get("content-type"),
+          rawPrefix: raw.slice(0, 120),
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
+    throw new Error("invalid_native_balance_json");
+  }
+  try {
+    return parseNativeBalanceDto(payload);
+  } catch {
+    // #region agent log
+    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "5f45ba" },
+      body: JSON.stringify({
+        sessionId: "5f45ba",
+        runId: "post-fix",
+        hypothesisId: "H11",
+        location: "api.ts:refreshNativeBalance:dto-parse-error",
+        message: "native balance refresh payload shape mismatch",
+        data: {
+          chainId,
+          status: res.status,
+          contentType: res.headers.get("content-type"),
+          payloadKeys:
+            payload && typeof payload === "object" ? Object.keys(payload as Record<string, unknown>) : null,
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
+    throw new Error("invalid_native_balance_payload");
+  }
 }
