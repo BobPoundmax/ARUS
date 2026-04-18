@@ -16,25 +16,12 @@ export async function apiFetch(
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
   const primaryUrl = `${apiBase()}${normalizedPath}`;
   const isBalanceRelated = path === "/me" || path.startsWith("/wallet/native-balance");
-  let response = await fetch(primaryUrl, {
+  const method = init?.method ?? "GET";
+  const response = await fetch(primaryUrl, {
     ...rest,
     headers,
     credentials: "include",
   });
-  let fallbackTried = false;
-  let fallbackStatus: number | null = null;
-  if (isBalanceRelated && response.status === 404 && primaryUrl.startsWith("/api/")) {
-    fallbackTried = true;
-    const fallbackResponse = await fetch(normalizedPath, {
-      ...rest,
-      headers,
-      credentials: "include",
-    });
-    fallbackStatus = fallbackResponse.status;
-    if (fallbackResponse.ok) {
-      response = fallbackResponse;
-    }
-  }
   if (isBalanceRelated) {
     // #region agent log
     fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
@@ -48,10 +35,9 @@ export async function apiFetch(
         message: "apiFetch response for balance-related endpoint",
         data: {
           path,
+          method,
           primaryUrl,
           responseUrl: response.url,
-          fallbackTried,
-          fallbackStatus,
           status: response.status,
           ok: response.ok,
           origin: typeof window !== "undefined" ? window.location.origin : null,
