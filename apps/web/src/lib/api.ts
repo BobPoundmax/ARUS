@@ -2,7 +2,8 @@
 export function apiBase(): string {
   const env = import.meta.env.VITE_API_URL;
   if (env) return env.replace(/\/$/, "");
-  return "/api";
+  if (import.meta.env.DEV) return "/api";
+  return "";
 }
 
 export async function apiFetch(
@@ -12,11 +13,35 @@ export async function apiFetch(
   const headers = new Headers(init?.headers);
   if (init?.idempotencyKey) headers.set("Idempotency-Key", init.idempotencyKey);
   const { idempotencyKey: _, ...rest } = init ?? {};
-  return fetch(`${apiBase()}${path.startsWith("/") ? path : `/${path}`}`, {
+  const url = `${apiBase()}${path.startsWith("/") ? path : `/${path}`}`;
+  const response = await fetch(url, {
     ...rest,
     headers,
     credentials: "include",
   });
+  if (path === "/me" || path.startsWith("/wallet/native-balance")) {
+    // #region agent log
+    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "5f45ba" },
+      body: JSON.stringify({
+        sessionId: "5f45ba",
+        runId: "post-fix",
+        hypothesisId: "H6",
+        location: "api.ts:apiFetch:response",
+        message: "apiFetch response for balance-related endpoint",
+        data: {
+          path,
+          url,
+          status: response.status,
+          ok: response.ok,
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
+  }
+  return response;
 }
 
 /** Readable message from API JSON `{ error, detail? }` or raw body text. */
