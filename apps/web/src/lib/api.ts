@@ -14,12 +14,43 @@ export async function apiFetch(
   if (init?.idempotencyKey) headers.set("Idempotency-Key", init.idempotencyKey);
   const { idempotencyKey: _, ...rest } = init ?? {};
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
-  const url = `${apiBase()}${normalizedPath}`;
-  return fetch(url, {
+  const base = apiBase();
+  const url = `${base}${normalizedPath}`;
+  const res = await fetch(url, {
     ...rest,
     headers,
     credentials: "include",
   });
+  // #region agent log
+  fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2afcf7" },
+    body: JSON.stringify({
+      sessionId: "2afcf7",
+      runId: "repro-1",
+      hypothesisId: "H1",
+      location: "api.ts:apiFetch",
+      message: "apiFetch response",
+      data: {
+        method: rest.method ?? "GET",
+        baseLen: base.length,
+        hasViteApiUrl: Boolean(import.meta.env.VITE_API_URL),
+        isDev: import.meta.env.DEV,
+        pathPrefix: normalizedPath.slice(0, 48),
+        status: res.status,
+        urlHost: (() => {
+          try {
+            return new URL(url, typeof window !== "undefined" ? window.location.href : "http://localhost").host;
+          } catch {
+            return "parse_err";
+          }
+        })(),
+      },
+      timestamp: Date.now(),
+    }),
+  }).catch(() => {});
+  // #endregion
+  return res;
 }
 
 /** Readable message from API JSON `{ error, detail? }` or raw body text. */
