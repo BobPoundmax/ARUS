@@ -15,14 +15,16 @@ export async function apiFetch(
   const { idempotencyKey: _, ...rest } = init ?? {};
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
   const primaryUrl = `${apiBase()}${normalizedPath}`;
+  const isAuthRelated = path === "/auth/telegram";
   const isBalanceRelated = path === "/me" || path.startsWith("/wallet/native-balance");
+  const isLogged = isAuthRelated || isBalanceRelated;
   const method = init?.method ?? "GET";
   const response = await fetch(primaryUrl, {
     ...rest,
     headers,
     credentials: "include",
   });
-  if (isBalanceRelated) {
+  if (isLogged) {
     // #region agent log
     fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
       method: "POST",
@@ -30,9 +32,9 @@ export async function apiFetch(
       body: JSON.stringify({
         sessionId: "5f45ba",
         runId: "post-fix",
-        hypothesisId: "H7",
+        hypothesisId: isAuthRelated ? "H13" : "H7",
         location: "api.ts:apiFetch:response",
-        message: "apiFetch response for balance-related endpoint",
+        message: "apiFetch response for tracked endpoint",
         data: {
           path,
           method,
@@ -43,6 +45,7 @@ export async function apiFetch(
           origin: typeof window !== "undefined" ? window.location.origin : null,
           isDev: import.meta.env.DEV,
           envApiUrl: import.meta.env.VITE_API_URL ?? null,
+          hasDocumentCookie: typeof document !== "undefined" ? document.cookie.length > 0 : null,
         },
         timestamp: Date.now(),
       }),
