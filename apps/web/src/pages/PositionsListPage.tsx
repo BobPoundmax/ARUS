@@ -266,28 +266,6 @@ export function PositionsListPage() {
       try {
         const list = await fetchPositions();
         if (!cancelled) {
-          // #region agent log
-          fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "dcf0ac" },
-            body: JSON.stringify({
-              sessionId: "dcf0ac",
-              runId: "initial",
-              hypothesisId: "H1",
-              location: "PositionsListPage.tsx:269",
-              message: "Initial fetch completed",
-              data: {
-                chainId,
-                total: list.length,
-                forSelectedChain: list.filter((p) => p.chainId === chainId).length,
-                activeForSelectedChain: list.filter(
-                  (p) => p.chainId === chainId && derivePositionKind(p) === "active",
-                ).length,
-              },
-              timestamp: Date.now(),
-            }),
-          }).catch(() => {});
-          // #endregion
           setPositions(list);
         }
       } catch (error) {
@@ -324,59 +302,6 @@ export function PositionsListPage() {
       (a, b) => kindOrder[derivePositionKind(a)] - kindOrder[derivePositionKind(b)],
     );
   }, [chainPositions]);
-
-  useEffect(() => {
-    const breakdown = chainPositions.map((p) => {
-      const sync = parseSyncSnapshot(p.automation);
-      return {
-        id: p.id,
-        nft: p.nftTokenId,
-        status: p.status,
-        kind: derivePositionKind(p),
-        liquidity: sync.liquidity === null ? null : sync.liquidity.toString(),
-        syncedAtMs: sync.syncedAtMs,
-        tickLower: sync.tickLower,
-        tickUpper: sync.tickUpper,
-        poolTick: sync.poolTick,
-      };
-    });
-    // #region agent log
-    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "dcf0ac" },
-      body: JSON.stringify({
-        sessionId: "dcf0ac",
-        runId: "post-fix",
-        hypothesisId: "H5-H7",
-        location: "PositionsListPage.tsx:311",
-        message: "Filter state + per-position breakdown",
-        data: {
-          chainId,
-          chainTotal: chainPositions.length,
-          visibleTotal: visiblePositions.length,
-          breakdown,
-        },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-    // #endregion
-    try {
-      (window as unknown as { __positionsDebug?: unknown }).__positionsDebug = {
-        chainId,
-        chainTotal: chainPositions.length,
-        visibleTotal: visiblePositions.length,
-        breakdown,
-      };
-      console.info("[positions-debug]", {
-        chainId,
-        chainTotal: chainPositions.length,
-        visibleTotal: visiblePositions.length,
-        breakdown,
-      });
-    } catch {
-      // ignore
-    }
-  }, [chainId, chainPositions, visiblePositions.length]);
 
   // Auto-sync stale rows for the selected chain so the list converges to the
   // Uniswap-side truth without forcing the user to click Refresh.
@@ -462,28 +387,6 @@ export function PositionsListPage() {
 
       const refreshStartedAtMs = Date.now();
       const latestPositions = await fetchPositions();
-      // #region agent log
-      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "dcf0ac" },
-        body: JSON.stringify({
-          sessionId: "dcf0ac",
-          runId: "initial",
-          hypothesisId: "H3",
-          location: "PositionsListPage.tsx:402",
-          message: "Refresh fetched positions snapshot",
-          data: {
-            chainId,
-            total: latestPositions.length,
-            forSelectedChain: latestPositions.filter((p) => p.chainId === chainId).length,
-            activeForSelectedChain: latestPositions.filter(
-              (p) => p.chainId === chainId && derivePositionKind(p) === "active",
-            ).length,
-          },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
       setPositions(latestPositions);
 
       const selected = latestPositions.filter((position) => position.chainId === chainId);
@@ -519,21 +422,6 @@ export function PositionsListPage() {
           position.chainId === chainId &&
           isOpenInPool(position, { minSyncedAtMs: refreshStartedAtMs }),
       ).length;
-      // #region agent log
-      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "dcf0ac" },
-        body: JSON.stringify({
-          sessionId: "dcf0ac",
-          runId: "initial",
-          hypothesisId: "H4",
-          location: "PositionsListPage.tsx:437",
-          message: "Refresh monitor finished",
-          data: { chainId, queued, synced, active, failed },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
 
       if (queued > 0 && synced < queued) {
         setListMessage(
