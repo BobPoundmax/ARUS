@@ -1,7 +1,7 @@
 import { CHAIN_REGISTRY, TOKENS_BY_CHAIN } from "@arus/contracts";
 import { priceDisplayAtTick } from "@arus/domain";
 import { Link, useOutletContext } from "react-router-dom";
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { apiFetch, readApiErrorBody } from "../lib/api";
 import { sendWcTransaction } from "../lib/walletconnect";
@@ -346,45 +346,6 @@ export function PositionsListPage() {
       (a, b) => kindOrder[derivePositionKind(a)] - kindOrder[derivePositionKind(b)],
     );
   }, [chainPositions]);
-
-  // #region agent log
-  useLayoutEffect(() => {
-    if (loading || visiblePositions.length === 0) return;
-    const row = document.querySelector(".position-row");
-    if (!row) return;
-    const meta = row.querySelector(".position-meta");
-    const rowTop = row.querySelector(".position-row-top");
-    const main = row.querySelector(".position-row-main");
-    const actions = row.querySelector(".position-actions");
-    const statRow = row.querySelector(".position-stat-row");
-    const statVal = row.querySelector(".position-stat-value");
-    const rect = (el: Element | null) => {
-      if (!el) return null;
-      const r = el.getBoundingClientRect();
-      return { w: Math.round(r.width), h: Math.round(r.height) };
-    };
-    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "59a6d5" },
-      body: JSON.stringify({
-        sessionId: "59a6d5",
-        runId: "layout-verify",
-        hypothesisId: "H1-H5",
-        location: "PositionsListPage.tsx:useLayoutEffect",
-        message: "position card layout widths",
-        data: {
-          rowTop: rect(rowTop),
-          main: rect(main),
-          actions: rect(actions),
-          meta: rect(meta),
-          statRow: rect(statRow),
-          statVal: rect(statVal),
-        },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-  }, [loading, visiblePositions]);
-  // #endregion
 
   // Auto-sync stale rows for the selected chain so the list converges to the
   // Uniswap-side truth without forcing the user to click Refresh.
