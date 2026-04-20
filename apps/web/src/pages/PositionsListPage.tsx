@@ -180,26 +180,24 @@ function resolveToken(chainId: number, address: string | null): ResolvedToken {
   return { symbol: null, decimals: null };
 }
 
-/**
- * Format fixed-point token amount. Trims only trailing zeros in the fractional part
- * (does not truncate from the left), so small non-zero values are visible.
- */
-function formatAmount(value: bigint, decimals: number): string {
-  if (decimals <= 0) return value.toString();
-  const base = 10n ** BigInt(decimals);
-  const whole = value / base;
-  const remainder = value % base;
-  if (remainder === 0n) return whole.toString();
-  const frac = remainder.toString().padStart(decimals, "0").replace(/0+$/, "");
-  return `${whole.toString()}.${frac}`;
-}
-
 /** Truncate toward zero so at most `humanPlaces` digits appear after the decimal point. */
 function truncateToHumanDecimalPlaces(value: bigint, tokenDecimals: number, humanPlaces: number): bigint {
   if (humanPlaces <= 0) return value;
   if (tokenDecimals <= humanPlaces) return value;
   const quantum = 10n ** BigInt(tokenDecimals - humanPlaces);
   return (value / quantum) * quantum;
+}
+
+const POSITION_LIST_HUMAN_DECIMALS = 6;
+
+/** Same rules for Position and fees: truncate then always show exactly `humanPlaces` digits after `.`. */
+function formatAmountHumanFixed(value: bigint, tokenDecimals: number, humanPlaces: number): string {
+  const t = truncateToHumanDecimalPlaces(value, tokenDecimals, humanPlaces);
+  const base = 10n ** BigInt(tokenDecimals);
+  const whole = t / base;
+  const remainder = t % base;
+  const frac = remainder.toString().padStart(tokenDecimals, "0").slice(0, humanPlaces).padEnd(humanPlaces, "0");
+  return humanPlaces > 0 ? `${whole.toString()}.${frac}` : whole.toString();
 }
 
 /** Locale-aware grouping for Uniswap-style price amounts (tick-derived decimal string). */
@@ -213,16 +211,20 @@ function formatPriceAmountString(valueStr: string, language: string): string {
 }
 
 function deriveDotStatus(sync: SyncSnapshot, auto: AutoRebalanceSettings): DotStatus {
-  if (!auto.enabled) return "red";
   if (sync.poolTick === null || sync.tickLower === null || sync.tickUpper === null) return "red";
-  if (sync.poolTick >= sync.tickLower && sync.poolTick <= sync.tickUpper) return "green";
-  if (auto.bufferTicks === null) return "red";
+  const inRange =
+    sync.poolTick >= sync.tickLower && sync.poolTick <= sync.tickUpper;
+  if (inRange) return "green";
 
+  const hasRebalanceSettings = auto.enabled && auto.bufferTicks !== null;
+  if (!hasRebalanceSettings) return "red";
+
+  const buffer = auto.bufferTicks!;
   const distanceToRange =
     sync.poolTick < sync.tickLower
       ? sync.tickLower - sync.poolTick
       : sync.poolTick - sync.tickUpper;
-  return distanceToRange <= auto.bufferTicks ? "orange" : "red";
+  return distanceToRange <= buffer ? "orange" : "red";
 }
 
 function isClosedStatus(status: string): boolean {
@@ -744,14 +746,16 @@ export function PositionsListPage() {
             const positionPairText =
               canFormatAmounts && sync.amount0 !== null && sync.amount1 !== null && sym0 && sym1
                 ? t("positions.list.tokenPairAmounts", {
-                    a0: formatAmount(
-                      truncateToHumanDecimalPlaces(sync.amount0, dec0!, 6),
+                    a0: formatAmountHumanFixed(
+                      sync.amount0,
                       dec0!,
+                      POSITION_LIST_HUMAN_DECIMALS,
                     ),
                     sym0,
-                    a1: formatAmount(
-                      truncateToHumanDecimalPlaces(sync.amount1, dec1!, 6),
+                    a1: formatAmountHumanFixed(
+                      sync.amount1,
                       dec1!,
+                      POSITION_LIST_HUMAN_DECIMALS,
                     ),
                     sym1,
                   })
@@ -759,9 +763,9 @@ export function PositionsListPage() {
             const feesPairText =
               canFormatAmounts && fee0 !== null && fee1 !== null && sym0 && sym1
                 ? t("positions.list.tokenPairAmounts", {
-                    a0: formatAmount(fee0, dec0!),
+                    a0: formatAmountHumanFixed(fee0, dec0!, POSITION_LIST_HUMAN_DECIMALS),
                     sym0,
-                    a1: formatAmount(fee1, dec1!),
+                    a1: formatAmountHumanFixed(fee1, dec1!, POSITION_LIST_HUMAN_DECIMALS),
                     sym1,
                   })
                 : null;
