@@ -41,6 +41,8 @@
       "pairUnknown": "Pair unavailable",
       "feeUnknown": "Fee unavailable",
       "fee": "fee {{value}}",
+      "positionAmounts": "Position: {{a0}} {{sym0}} / {{a1}} {{sym1}}",
+      "uncollectedFees": "Uncollected fees: {{a0}} {{sym0}} / {{a1}} {{sym1}}",
       "v3Badge": "v3",
       "statusGreen": "In range and active",
       "statusOrange": "Out of range but inside rebalance buffer",

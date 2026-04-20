@@ -30,6 +30,8 @@ export async function syncPositionFromChain(
     sqrtPriceX96: snap.sqrtPriceX96,
     poolTick: snap.poolTick,
     poolLiquidity: snap.poolLiquidity,
+    amount0: snap.amount0,
+    amount1: snap.amount1,
   };
   await db
     .update(positions)

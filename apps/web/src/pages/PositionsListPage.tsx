@@ -1,4 +1,4 @@
-import { CHAIN_REGISTRY } from "@arus/contracts";
+import { CHAIN_REGISTRY, TOKENS_BY_CHAIN } from "@arus/contracts";
 import { Link, useOutletContext } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -49,6 +49,10 @@ type SyncSnapshot = {
   poolTick: number | null;
   liquidity: bigint | null;
   syncedAtMs: number | null;
+  amount0: bigint | null;
+  amount1: bigint | null;
+  tokensOwed0: bigint | null;
+  tokensOwed1: bigint | null;
 };
 
 type AutoRebalanceSettings = {
@@ -112,6 +116,10 @@ function parseSyncSnapshot(automation: unknown): SyncSnapshot {
     poolTick: asNumber(sync?.poolTick),
     liquidity: asBigInt(sync?.liquidity),
     syncedAtMs: asTimestampMs(sync?.syncedAt),
+    amount0: asBigInt(sync?.amount0),
+    amount1: asBigInt(sync?.amount1),
+    tokensOwed0: asBigInt(sync?.tokensOwed0),
+    tokensOwed1: asBigInt(sync?.tokensOwed1),
   };
 }
 
@@ -150,6 +158,36 @@ function shortAddress(value: string): string {
 function formatFeePercent(fee: number): string {
   const percent = fee / 10_000;
   return `${percent.toFixed(4).replace(/\.?0+$/, "")}%`;
+}
+
+type ResolvedToken = {
+  symbol: string | null;
+  decimals: number | null;
+};
+
+function resolveToken(chainId: number, address: string | null): ResolvedToken {
+  if (!address) return { symbol: null, decimals: null };
+  const registry = TOKENS_BY_CHAIN[chainId];
+  if (registry) {
+    const target = address.toLowerCase();
+    for (const info of Object.values(registry)) {
+      if (info && info.address.toLowerCase() === target) {
+        return { symbol: info.symbol, decimals: info.decimals };
+      }
+    }
+  }
+  return { symbol: null, decimals: null };
+}
+
+function formatAmount(value: bigint, decimals: number, maxFrac = 6): string {
+  if (decimals <= 0) return value.toString();
+  const base = 10n ** BigInt(decimals);
+  const whole = value / base;
+  const remainder = value % base;
+  if (remainder === 0n) return whole.toString();
+  const fracStr = remainder.toString().padStart(decimals, "0");
+  const trimmed = fracStr.slice(0, Math.min(maxFrac, decimals)).replace(/0+$/, "");
+  return trimmed.length > 0 ? `${whole.toString()}.${trimmed}` : whole.toString();
 }
 
 function deriveDotStatus(sync: SyncSnapshot, auto: AutoRebalanceSettings): DotStatus {
@@ -648,12 +686,43 @@ export function PositionsListPage() {
                   : kind === "closed"
                     ? t("positions.list.kindClosed")
                     : t("positions.list.kindUnsynced");
-            const pairText =
+            const token0Info = resolveToken(p.chainId, sync.token0);
+            const token1Info = resolveToken(p.chainId, sync.token1);
+            const addressPair =
               sync.token0 && sync.token1
                 ? `${shortAddress(sync.token0)} / ${shortAddress(sync.token1)}`
                 : t("positions.list.pairUnknown");
+            const symbolPair =
+              token0Info.symbol && token1Info.symbol
+                ? `${token0Info.symbol} / ${token1Info.symbol}`
+                : null;
             const feeText = sync.fee !== null ? formatFeePercent(sync.fee) : t("positions.list.feeUnknown");
             const chainName = CHAIN_REGISTRY[String(p.chainId)]?.name ?? `${t("positions.list.chain")} ${p.chainId}`;
+            const summaryParts = [kindLabel, chainName];
+            if (symbolPair) summaryParts.push(symbolPair);
+            summaryParts.push(addressPair);
+            summaryParts.push(t("positions.list.fee", { value: feeText }));
+            const summaryLine = summaryParts.join(" \u00B7 ");
+            const canFormatAmounts =
+              token0Info.decimals !== null && token1Info.decimals !== null;
+            const positionAmountsLine =
+              canFormatAmounts && sync.amount0 !== null && sync.amount1 !== null
+                ? t("positions.list.positionAmounts", {
+                    a0: formatAmount(sync.amount0, token0Info.decimals!),
+                    sym0: token0Info.symbol,
+                    a1: formatAmount(sync.amount1, token1Info.decimals!),
+                    sym1: token1Info.symbol,
+                  })
+                : null;
+            const uncollectedFeesLine =
+              canFormatAmounts && sync.tokensOwed0 !== null && sync.tokensOwed1 !== null
+                ? t("positions.list.uncollectedFees", {
+                    a0: formatAmount(sync.tokensOwed0, token0Info.decimals!),
+                    sym0: token0Info.symbol,
+                    a1: formatAmount(sync.tokensOwed1, token1Info.decimals!),
+                    sym1: token1Info.symbol,
+                  })
+                : null;
             const autoEnabled = auto.enabled;
             const isBusy = Boolean(rowBusy[p.id]) || refreshing;
             const message = rowMessages[p.id];
@@ -692,9 +761,13 @@ export function PositionsListPage() {
                         <span className="pill">{t("positions.list.v3Badge")}</span>
                         <span className={`pill pill-kind-${kind}`}>{kindLabel}</span>
                       </div>
-                      <div className="muted">
-                        {chainName} · {pairText} · {t("positions.list.fee", { value: feeText })}
-                      </div>
+                      <div className="muted">{summaryLine}</div>
+                      {positionAmountsLine ? (
+                        <div className="muted">{positionAmountsLine}</div>
+                      ) : null}
+                      {uncollectedFeesLine ? (
+                        <div className="muted">{uncollectedFeesLine}</div>
+                      ) : null}
                       {p.label ? <div className="muted">{p.label}</div> : null}
                     </div>
                   </div>

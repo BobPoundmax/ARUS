@@ -41,6 +41,8 @@
       "pairUnknown": "Пара недоступна",
       "feeUnknown": "Комиссия недоступна",
       "fee": "комиссия {{value}}",
+      "positionAmounts": "Объём: {{a0}} {{sym0}} / {{a1}} {{sym1}}",
+      "uncollectedFees": "Несобранные fee: {{a0}} {{sym0}} / {{a1}} {{sym1}}",
       "v3Badge": "v3",
       "statusGreen": "В диапазоне и активна",
       "statusOrange": "Вне диапазона, но внутри буфера ребаланса",
