@@ -30,6 +30,7 @@ import {
   encodeMintCalldata,
 } from "./services/uniswap/calldata.js";
 import { discoverNpmTokenIds } from "./services/uniswap/discover.js";
+import { syncPositionFromChain } from "./services/uniswap/syncPosition.js";
 import { runWorkerTick } from "./worker/runTick.js";
 import { runMigrations } from "./migrate.js";
 
@@ -513,7 +514,42 @@ app.post("/positions/:id/sync", { preHandler: requireUser }, async (req, reply) 
     .where(and(eq(positions.id, id), eq(positions.userId, req.userId!)))
     .limit(1);
   if (!p) return reply.status(404).send({ error: "not_found" });
-  return enqueuePositionJob(req.userId!, id, "sync");
+
+  // Sync inline so the UI sees fresh on-chain data right after the call,
+  // without depending on a background worker tick. Record the outcome as
+  // a job row so lastSyncJob surfaces errors in the listing endpoint.
+  const [job] = await db
+    .insert(jobs)
+    .values({
+      type: "sync",
+      positionId: id,
+      userId: req.userId!,
+      status: "running",
+      runAfter: new Date(),
+    })
+    .returning();
+  try {
+    await syncPositionFromChain(db, env, p);
+    const [completed] = await db
+      .update(jobs)
+      .set({ status: "completed", updatedAt: new Date(), lastError: null })
+      .where(eq(jobs.id, job.id))
+      .returning();
+    return { job: completed ?? job };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    const [failed] = await db
+      .update(jobs)
+      .set({
+        status: "failed",
+        attempts: job.attempts + 1,
+        lastError: msg,
+        updatedAt: new Date(),
+      })
+      .where(eq(jobs.id, job.id))
+      .returning();
+    return reply.status(502).send({ error: "sync_failed", detail: msg, job: failed ?? job });
+  }
 });
 
 /** Build calldata; response shape depends on active wallet mode (WC vs PK). */

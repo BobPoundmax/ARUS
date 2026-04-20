@@ -319,7 +319,7 @@ export function PositionsListPage() {
       empty: 2,
       closed: 3,
     };
-    const source = chainPositions.filter((p) => !isClosedStatus(p.status));
+    const source = chainPositions.filter((p) => derivePositionKind(p) === "active");
     return [...source].sort(
       (a, b) => kindOrder[derivePositionKind(a)] - kindOrder[derivePositionKind(b)],
     );
