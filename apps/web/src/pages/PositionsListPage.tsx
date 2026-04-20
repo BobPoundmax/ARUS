@@ -25,6 +25,9 @@ type PrepareRes = PrepareWc | PreparePk;
 
 type DotStatus = "green" | "orange" | "red";
 
+const REFRESH_MONITOR_TIMEOUT_MS = 12_000;
+const REFRESH_MONITOR_INTERVAL_MS = 1_500;
+
 type SyncSnapshot = {
   token0: string | null;
   token1: string | null;
@@ -32,6 +35,8 @@ type SyncSnapshot = {
   tickLower: number | null;
   tickUpper: number | null;
   poolTick: number | null;
+  liquidity: bigint | null;
+  syncedAtMs: number | null;
 };
 
 type AutoRebalanceSettings = {
@@ -56,6 +61,33 @@ function asNumber(value: unknown): number | null {
   return null;
 }
 
+function asBigInt(value: unknown): bigint | null {
+  if (typeof value === "bigint") return value;
+  if (typeof value === "number" && Number.isFinite(value) && Number.isInteger(value)) {
+    return BigInt(value);
+  }
+  if (typeof value === "string" && /^-?\d+$/.test(value.trim())) {
+    try {
+      return BigInt(value.trim());
+    } catch {
+      return null;
+    }
+  }
+  return null;
+}
+
+function asTimestampMs(value: unknown): number | null {
+  if (typeof value !== "string" || value.trim().length === 0) return null;
+  const parsed = Date.parse(value);
+  return Number.isNaN(parsed) ? null : parsed;
+}
+
+function wait(ms: number): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, ms);
+  });
+}
+
 function parseSyncSnapshot(automation: unknown): SyncSnapshot {
   const automationObj = asRecord(automation);
   const sync = asRecord(automationObj?.syncSnapshot);
@@ -66,6 +98,8 @@ function parseSyncSnapshot(automation: unknown): SyncSnapshot {
     tickLower: asNumber(sync?.tickLower),
     tickUpper: asNumber(sync?.tickUpper),
     poolTick: asNumber(sync?.poolTick),
+    liquidity: asBigInt(sync?.liquidity),
+    syncedAtMs: asTimestampMs(sync?.syncedAt),
   };
 }
 
@@ -119,6 +153,39 @@ function deriveDotStatus(sync: SyncSnapshot, auto: AutoRebalanceSettings): DotSt
   return distanceToRange <= auto.bufferTicks ? "orange" : "red";
 }
 
+function isClosedStatus(status: string): boolean {
+  const normalized = status.trim().toLowerCase();
+  return normalized === "closed" || normalized === "archived" || normalized === "inactive";
+}
+
+function isOpenInPool(
+  position: ApiPosition,
+  opts?: { minSyncedAtMs?: number },
+): boolean {
+  if (isClosedStatus(position.status)) return false;
+  const sync = parseSyncSnapshot(position.automation);
+  if (sync.liquidity === null || sync.liquidity <= 0n) return false;
+  if (sync.syncedAtMs === null) return false;
+  if (opts?.minSyncedAtMs !== undefined && sync.syncedAtMs < opts.minSyncedAtMs) return false;
+  return true;
+}
+
+function countFreshSyncedPositions(
+  list: ApiPosition[],
+  queuedIds: ReadonlySet<string>,
+  minSyncedAtMs: number,
+): number {
+  let count = 0;
+  for (const position of list) {
+    if (!queuedIds.has(position.id)) continue;
+    const sync = parseSyncSnapshot(position.automation);
+    if (sync.syncedAtMs !== null && sync.syncedAtMs >= minSyncedAtMs) {
+      count += 1;
+    }
+  }
+  return count;
+}
+
 export function PositionsListPage() {
   const { t } = useTranslation();
   const { chainId } = useOutletContext<OutletContext>();
@@ -131,6 +198,7 @@ export function PositionsListPage() {
   const [rowMessages, setRowMessages] = useState<Record<string, string | null>>({});
   const [settingsOpenId, setSettingsOpenId] = useState<string | null>(null);
   const [bufferDraftById, setBufferDraftById] = useState<Record<string, string>>({});
+  const [lastRefreshSyncCutoffMs, setLastRefreshSyncCutoffMs] = useState<number | null>(null);
 
   const fetchPositions = useCallback(async (): Promise<ApiPosition[]> => {
     const res = await apiFetch("/positions");
@@ -169,24 +237,31 @@ export function PositionsListPage() {
   }, [fetchPositions, t]);
 
   const visiblePositions = useMemo(
-    () => positions.filter((position) => position.chainId === chainId),
-    [positions, chainId],
+    () =>
+      positions.filter(
+        (position) =>
+          position.chainId === chainId &&
+          isOpenInPool(position, {
+            minSyncedAtMs: lastRefreshSyncCutoffMs ?? undefined,
+          }),
+      ),
+    [positions, chainId, lastRefreshSyncCutoffMs],
   );
 
-  const queueSyncForSelectedNetwork = useCallback(async (list: ApiPosition[]): Promise<number> => {
+  const queueSyncForSelectedNetwork = useCallback(async (list: ApiPosition[]): Promise<string[]> => {
     const selected = list.filter((position) => position.chainId === chainId);
-    if (selected.length === 0) return 0;
+    if (selected.length === 0) return [];
     const outcomes = await Promise.all(
       selected.map(async (position) => {
         try {
           const syncRes = await apiFetch(`/positions/${position.id}/sync`, { method: "POST" });
-          return syncRes.ok;
+          return syncRes.ok ? position.id : null;
         } catch {
-          return false;
+          return null;
         }
       }),
     );
-    return outcomes.filter(Boolean).length;
+    return outcomes.filter((id): id is string => Boolean(id));
   }, [chainId]);
 
   const refreshSelectedNetwork = useCallback(async () => {
@@ -220,20 +295,68 @@ export function PositionsListPage() {
         positionsInserted?: number;
       };
 
+      const refreshStartedAtMs = Date.now();
       const latestPositions = await fetchPositions();
       setPositions(latestPositions);
 
-      const queued = await queueSyncForSelectedNetwork(latestPositions);
-      const total = latestPositions.filter((position) => position.chainId === chainId).length;
-      const failed = Math.max(0, total - queued);
-      setListMessage(
-        t("positions.list.refreshResult", {
-          found: Number(discover.positionsFound ?? 0),
-          inserted: Number(discover.positionsInserted ?? 0),
-          queued,
-          failed,
-        }),
-      );
+      const selected = latestPositions.filter((position) => position.chainId === chainId);
+      const queuedIds = await queueSyncForSelectedNetwork(latestPositions);
+      const queuedIdSet = new Set(queuedIds);
+      const queued = queuedIds.length;
+      const failed = Math.max(0, selected.length - queued);
+
+      let monitoredPositions = latestPositions;
+      let synced = queued > 0
+        ? countFreshSyncedPositions(monitoredPositions, queuedIdSet, refreshStartedAtMs)
+        : 0;
+
+      if (queued > 0) {
+        setLastRefreshSyncCutoffMs(refreshStartedAtMs);
+        setListMessage(t("positions.list.monitoringSync", { synced, total: queued }));
+        const deadline = Date.now() + REFRESH_MONITOR_TIMEOUT_MS;
+        while (Date.now() < deadline && synced < queued) {
+          await wait(REFRESH_MONITOR_INTERVAL_MS);
+          try {
+            const polled = await fetchPositions();
+            monitoredPositions = polled;
+            setPositions(polled);
+            synced = countFreshSyncedPositions(polled, queuedIdSet, refreshStartedAtMs);
+            setListMessage(t("positions.list.monitoringSync", { synced, total: queued }));
+          } catch {
+            break;
+          }
+        }
+      }
+
+      const active = monitoredPositions.filter(
+        (position) =>
+          position.chainId === chainId &&
+          isOpenInPool(position, { minSyncedAtMs: refreshStartedAtMs }),
+      ).length;
+
+      if (queued > 0 && synced < queued) {
+        setListMessage(
+          t("positions.list.refreshPartial", {
+            found: Number(discover.positionsFound ?? 0),
+            inserted: Number(discover.positionsInserted ?? 0),
+            queued,
+            synced,
+            active,
+            failed,
+          }),
+        );
+      } else {
+        setListMessage(
+          t("positions.list.refreshResult", {
+            found: Number(discover.positionsFound ?? 0),
+            inserted: Number(discover.positionsInserted ?? 0),
+            queued,
+            synced,
+            active,
+            failed,
+          }),
+        );
+      }
     } catch (error) {
       const message = error instanceof Error && error.message ? error.message : t("errors.generic");
       setListMessage(`${t("positions.list.refreshFailed")}: ${message}`);
@@ -420,7 +543,7 @@ export function PositionsListPage() {
           {t("positions.list.loadError")}: {loadError}
         </p>
       ) : visiblePositions.length === 0 ? (
-        <p className="muted">{t("positions.list.emptyForNetwork", { chainId })}</p>
+        <p className="muted">{t("positions.list.emptyActiveForNetwork", { chainId })}</p>
       ) : (
         <ul className="stack position-list" style={{ listStyle: "none", padding: 0, margin: 0 }}>
           {visiblePositions.map((p) => {
