@@ -164,7 +164,48 @@ button:not(.primary) {
   min-width: 0;
   display: flex;
   flex-direction: column;
+  gap: 0.35rem;
+}
+
+.position-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.25rem 0.35rem;
+  font-size: 0.875rem;
+}
+
+.position-summary-item:not(:first-child)::before {
+  content: "·";
+  margin-right: 0.35rem;
+  color: var(--arus-muted);
+}
+
+.position-stats {
+  display: flex;
+  flex-direction: column;
   gap: 0.25rem;
+  font-size: 0.875rem;
+}
+
+.position-stat-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0.35rem 0.65rem;
+}
+
+.position-stat-label {
+  flex: 0 0 auto;
+  min-width: 7.25rem;
+  color: var(--arus-muted);
+}
+
+.position-stat-value {
+  flex: 1 1 10rem;
+  min-width: 0;
+  word-break: break-word;
+  color: var(--arus-muted);
 }
 
 .position-title-line {

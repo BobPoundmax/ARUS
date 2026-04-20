@@ -1,4 +1,5 @@
 import { CHAIN_REGISTRY, TOKENS_BY_CHAIN } from "@arus/contracts";
+import { priceDisplayAtTick } from "@arus/domain";
 import { Link, useOutletContext } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -150,11 +151,6 @@ function buildNextAutomation(
   };
 }
 
-function shortAddress(value: string): string {
-  if (value.length <= 12) return value;
-  return `${value.slice(0, 6)}...${value.slice(-4)}`;
-}
-
 function formatFeePercent(fee: number): string {
   const percent = fee / 10_000;
   return `${percent.toFixed(4).replace(/\.?0+$/, "")}%`;
@@ -188,6 +184,16 @@ function formatAmount(value: bigint, decimals: number, maxFrac = 6): string {
   const fracStr = remainder.toString().padStart(decimals, "0");
   const trimmed = fracStr.slice(0, Math.min(maxFrac, decimals)).replace(/0+$/, "");
   return trimmed.length > 0 ? `${whole.toString()}.${trimmed}` : whole.toString();
+}
+
+/** Locale-aware grouping for Uniswap-style price amounts (tick-derived decimal string). */
+function formatPriceAmountString(valueStr: string, language: string): string {
+  const n = Number(valueStr);
+  if (!Number.isFinite(n)) return valueStr;
+  const loc = language.toLowerCase().startsWith("ru") ? "ru-RU" : "en-US";
+  const abs = Math.abs(n);
+  const maxFrac = abs >= 1000 ? 2 : abs >= 1 ? 5 : 8;
+  return new Intl.NumberFormat(loc, { maximumFractionDigits: maxFrac }).format(n);
 }
 
 function deriveDotStatus(sync: SyncSnapshot, auto: AutoRebalanceSettings): DotStatus {
@@ -270,7 +276,7 @@ function countFreshSyncedPositions(
 }
 
 export function PositionsListPage() {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const { chainId } = useOutletContext<OutletContext>();
   const [positions, setPositions] = useState<ApiPosition[]>([]);
   const [loading, setLoading] = useState(true);
@@ -688,39 +694,51 @@ export function PositionsListPage() {
                     : t("positions.list.kindUnsynced");
             const token0Info = resolveToken(p.chainId, sync.token0);
             const token1Info = resolveToken(p.chainId, sync.token1);
-            const addressPair =
-              sync.token0 && sync.token1
-                ? `${shortAddress(sync.token0)} / ${shortAddress(sync.token1)}`
-                : t("positions.list.pairUnknown");
             const symbolPair =
               token0Info.symbol && token1Info.symbol
                 ? `${token0Info.symbol} / ${token1Info.symbol}`
                 : null;
             const feeText = sync.fee !== null ? formatFeePercent(sync.fee) : t("positions.list.feeUnknown");
             const chainName = CHAIN_REGISTRY[String(p.chainId)]?.name ?? `${t("positions.list.chain")} ${p.chainId}`;
-            const summaryParts = [kindLabel, chainName];
-            if (symbolPair) summaryParts.push(symbolPair);
-            summaryParts.push(addressPair);
-            summaryParts.push(t("positions.list.fee", { value: feeText }));
-            const summaryLine = summaryParts.join(" \u00B7 ");
             const canFormatAmounts =
               token0Info.decimals !== null && token1Info.decimals !== null;
-            const positionAmountsLine =
-              canFormatAmounts && sync.amount0 !== null && sync.amount1 !== null
-                ? t("positions.list.positionAmounts", {
-                    a0: formatAmount(sync.amount0, token0Info.decimals!),
-                    sym0: token0Info.symbol,
-                    a1: formatAmount(sync.amount1, token1Info.decimals!),
-                    sym1: token1Info.symbol,
+            const sym0 = token0Info.symbol;
+            const sym1 = token1Info.symbol;
+            const dec0 = token0Info.decimals;
+            const dec1 = token1Info.decimals;
+            const tickLo = sync.tickLower !== null ? Math.trunc(sync.tickLower) : null;
+            const tickHi = sync.tickUpper !== null ? Math.trunc(sync.tickUpper) : null;
+            const canShowRange =
+              tickLo !== null &&
+              tickHi !== null &&
+              canFormatAmounts &&
+              sym0 !== null &&
+              sym1 !== null;
+            const minPrice =
+              canShowRange
+                ? priceDisplayAtTick(tickLo, dec0!, dec1!, sym0, sym1)
+                : null;
+            const maxPrice =
+              canShowRange
+                ? priceDisplayAtTick(tickHi, dec0!, dec1!, sym0, sym1)
+                : null;
+            const showRange = Boolean(minPrice && maxPrice);
+            const positionPairText =
+              canFormatAmounts && sync.amount0 !== null && sync.amount1 !== null && sym0 && sym1
+                ? t("positions.list.tokenPairAmounts", {
+                    a0: formatAmount(sync.amount0, dec0!),
+                    sym0,
+                    a1: formatAmount(sync.amount1, dec1!),
+                    sym1,
                   })
                 : null;
-            const uncollectedFeesLine =
-              canFormatAmounts && sync.tokensOwed0 !== null && sync.tokensOwed1 !== null
-                ? t("positions.list.uncollectedFees", {
-                    a0: formatAmount(sync.tokensOwed0, token0Info.decimals!),
-                    sym0: token0Info.symbol,
-                    a1: formatAmount(sync.tokensOwed1, token1Info.decimals!),
-                    sym1: token1Info.symbol,
+            const feesPairText =
+              canFormatAmounts && sync.tokensOwed0 !== null && sync.tokensOwed1 !== null && sym0 && sym1
+                ? t("positions.list.tokenPairAmounts", {
+                    a0: formatAmount(sync.tokensOwed0, dec0!),
+                    sym0,
+                    a1: formatAmount(sync.tokensOwed1, dec1!),
+                    sym1,
                   })
                 : null;
             const autoEnabled = auto.enabled;
@@ -761,12 +779,66 @@ export function PositionsListPage() {
                         <span className="pill">{t("positions.list.v3Badge")}</span>
                         <span className={`pill pill-kind-${kind}`}>{kindLabel}</span>
                       </div>
-                      <div className="muted">{summaryLine}</div>
-                      {positionAmountsLine ? (
-                        <div className="muted">{positionAmountsLine}</div>
-                      ) : null}
-                      {uncollectedFeesLine ? (
-                        <div className="muted">{uncollectedFeesLine}</div>
+                      <div className="position-summary muted">
+                        <span className="position-summary-item">{chainName}</span>
+                        {symbolPair ? (
+                          <span className="position-summary-item">{symbolPair}</span>
+                        ) : (
+                          <span className="position-summary-item">
+                            {t("positions.list.pairUnknown")}
+                          </span>
+                        )}
+                        <span className="position-summary-item">
+                          {t("positions.list.fee", { value: feeText })}
+                        </span>
+                      </div>
+                      {positionPairText || feesPairText || showRange ? (
+                        <div className="position-stats muted">
+                          {positionPairText ? (
+                            <div className="position-stat-row">
+                              <span className="position-stat-label">
+                                {t("positions.list.statPosition")}
+                              </span>
+                              <span className="position-stat-value">{positionPairText}</span>
+                            </div>
+                          ) : null}
+                          {feesPairText ? (
+                            <div className="position-stat-row">
+                              <span className="position-stat-label">
+                                {t("positions.list.statUncollectedFees")}
+                              </span>
+                              <span className="position-stat-value">{feesPairText}</span>
+                            </div>
+                          ) : null}
+                          {showRange && minPrice && maxPrice ? (
+                            <>
+                              <div className="position-stat-row">
+                                <span className="position-stat-label">
+                                  {t("positions.list.rangeMin")}
+                                </span>
+                                <span className="position-stat-value">
+                                  {t("positions.list.priceAsPair", {
+                                    amount: formatPriceAmountString(minPrice.valueStr, i18n.language),
+                                    quote: minPrice.quoteSymbol,
+                                    base: minPrice.baseSymbol,
+                                  })}
+                                </span>
+                              </div>
+                              <div className="position-stat-row">
+                                <span className="position-stat-label">
+                                  {t("positions.list.rangeMax")}
+                                </span>
+                                <span className="position-stat-value">
+                                  {t("positions.list.priceAsPair", {
+                                    amount: formatPriceAmountString(maxPrice.valueStr, i18n.language),
+                                    quote: maxPrice.quoteSymbol,
+                                    base: maxPrice.baseSymbol,
+                                  })}
+                                </span>
+                              </div>
+                            </>
+                          ) : null}
+                        </div>
                       ) : null}
                       {p.label ? <div className="muted">{p.label}</div> : null}
                     </div>
