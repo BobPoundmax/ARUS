@@ -1,7 +1,9 @@
-import { Link } from "react-router-dom";
-import { useEffect, useState } from "react";
+import { CHAIN_REGISTRY } from "@arus/contracts";
+import { Link, useOutletContext } from "react-router-dom";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { apiFetch } from "../lib/api";
+import { apiFetch, readApiErrorBody } from "../lib/api";
+import { sendWcTransaction } from "../lib/walletconnect";
 
 type ApiPosition = {
   id: string;
@@ -9,71 +11,542 @@ type ApiPosition = {
   nftTokenId: string;
   label: string | null;
   status: string;
+  automation?: Record<string, unknown> | null;
 };
+
+type OutletContext = { chainId: number };
+
+type PrepareWc = {
+  mode: "wc";
+  calls: Array<{ chainId: number; to: string; data: string; value: string }>;
+};
+type PreparePk = { mode: "pk"; operation: "collect" | "close" | "rebalance"; chainId: number };
+type PrepareRes = PrepareWc | PreparePk;
+
+type DotStatus = "green" | "orange" | "red";
+
+type SyncSnapshot = {
+  token0: string | null;
+  token1: string | null;
+  fee: number | null;
+  tickLower: number | null;
+  tickUpper: number | null;
+  poolTick: number | null;
+};
+
+type AutoRebalanceSettings = {
+  enabled: boolean;
+  bufferTicks: number | null;
+};
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" ? (value as Record<string, unknown>) : null;
+}
+
+function asString(value: unknown): string | null {
+  return typeof value === "string" ? value : null;
+}
+
+function asNumber(value: unknown): number | null {
+  if (typeof value === "number" && Number.isFinite(value)) return value;
+  if (typeof value === "string" && value.trim().length > 0) {
+    const parsed = Number(value);
+    if (Number.isFinite(parsed)) return parsed;
+  }
+  return null;
+}
+
+function parseSyncSnapshot(automation: unknown): SyncSnapshot {
+  const automationObj = asRecord(automation);
+  const sync = asRecord(automationObj?.syncSnapshot);
+  return {
+    token0: asString(sync?.token0),
+    token1: asString(sync?.token1),
+    fee: asNumber(sync?.fee),
+    tickLower: asNumber(sync?.tickLower),
+    tickUpper: asNumber(sync?.tickUpper),
+    poolTick: asNumber(sync?.poolTick),
+  };
+}
+
+function parseAutoRebalanceSettings(automation: unknown): AutoRebalanceSettings {
+  const automationObj = asRecord(automation);
+  const auto = asRecord(automationObj?.autoRebalance);
+  const enabled = typeof auto?.enabled === "boolean" ? auto.enabled : false;
+  const rawBuffer = asNumber(auto?.bufferTicks);
+  const bufferTicks =
+    rawBuffer !== null && Number.isFinite(rawBuffer)
+      ? Math.max(0, Math.trunc(rawBuffer))
+      : null;
+  return { enabled, bufferTicks };
+}
+
+function buildNextAutomation(
+  automation: unknown,
+  patch: Partial<{ enabled: boolean; bufferTicks: number }>,
+): Record<string, unknown> {
+  const automationObj = asRecord(automation) ?? {};
+  const prevAuto = asRecord(automationObj.autoRebalance) ?? {};
+  const nextAuto: Record<string, unknown> = { ...prevAuto };
+  if (patch.enabled !== undefined) nextAuto.enabled = patch.enabled;
+  if (patch.bufferTicks !== undefined) nextAuto.bufferTicks = patch.bufferTicks;
+  return {
+    ...automationObj,
+    autoRebalance: nextAuto,
+  };
+}
+
+function shortAddress(value: string): string {
+  if (value.length <= 12) return value;
+  return `${value.slice(0, 6)}...${value.slice(-4)}`;
+}
+
+function formatFeePercent(fee: number): string {
+  const percent = fee / 10_000;
+  return `${percent.toFixed(4).replace(/\.?0+$/, "")}%`;
+}
+
+function deriveDotStatus(sync: SyncSnapshot, auto: AutoRebalanceSettings): DotStatus {
+  if (!auto.enabled) return "red";
+  if (sync.poolTick === null || sync.tickLower === null || sync.tickUpper === null) return "red";
+  if (sync.poolTick >= sync.tickLower && sync.poolTick <= sync.tickUpper) return "green";
+  if (auto.bufferTicks === null) return "red";
+
+  const distanceToRange =
+    sync.poolTick < sync.tickLower
+      ? sync.tickLower - sync.poolTick
+      : sync.poolTick - sync.tickUpper;
+  return distanceToRange <= auto.bufferTicks ? "orange" : "red";
+}
 
 export function PositionsListPage() {
   const { t } = useTranslation();
+  const { chainId } = useOutletContext<OutletContext>();
   const [positions, setPositions] = useState<ApiPosition[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState<string | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const [listMessage, setListMessage] = useState<string | null>(null);
+  const [rowBusy, setRowBusy] = useState<Record<string, boolean>>({});
+  const [rowMessages, setRowMessages] = useState<Record<string, string | null>>({});
+  const [settingsOpenId, setSettingsOpenId] = useState<string | null>(null);
+  const [bufferDraftById, setBufferDraftById] = useState<Record<string, string>>({});
+
+  const fetchPositions = useCallback(async (): Promise<ApiPosition[]> => {
+    const res = await apiFetch("/positions");
+    if (!res.ok) {
+      throw new Error(await readApiErrorBody(res));
+    }
+    const data = (await res.json()) as { positions?: ApiPosition[] };
+    return Array.isArray(data.positions) ? data.positions : [];
+  }, []);
 
   useEffect(() => {
     let cancelled = false;
+    setLoading(true);
+    setLoadError(null);
     void (async () => {
-      const res = await apiFetch("/positions");
-      if (cancelled) return;
-      if (!res.ok) {
-        setPositions([]);
-        setLoading(false);
-        return;
-      }
-      const data = (await res.json()) as { positions: ApiPosition[] };
-      if (!cancelled) {
-        setPositions(data.positions);
-        setLoading(false);
+      try {
+        const list = await fetchPositions();
+        if (!cancelled) {
+          setPositions(list);
+        }
+      } catch (error) {
+        if (!cancelled) {
+          const message = error instanceof Error && error.message ? error.message : t("errors.generic");
+          setLoadError(message);
+          setPositions([]);
+        }
+      } finally {
+        if (!cancelled) {
+          setLoading(false);
+        }
       }
     })();
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [fetchPositions, t]);
+
+  const visiblePositions = useMemo(
+    () => positions.filter((position) => position.chainId === chainId),
+    [positions, chainId],
+  );
+
+  const queueSyncForSelectedNetwork = useCallback(async (list: ApiPosition[]): Promise<number> => {
+    const selected = list.filter((position) => position.chainId === chainId);
+    if (selected.length === 0) return 0;
+    const outcomes = await Promise.all(
+      selected.map(async (position) => {
+        try {
+          const syncRes = await apiFetch(`/positions/${position.id}/sync`, { method: "POST" });
+          return syncRes.ok;
+        } catch {
+          return false;
+        }
+      }),
+    );
+    return outcomes.filter(Boolean).length;
+  }, [chainId]);
+
+  const refreshSelectedNetwork = useCallback(async () => {
+    setRefreshing(true);
+    setListMessage(null);
+    try {
+      const meRes = await apiFetch("/me");
+      if (!meRes.ok) {
+        setListMessage(`${t("positions.list.refreshFailed")}: ${await readApiErrorBody(meRes)}`);
+        return;
+      }
+
+      const me = (await meRes.json()) as { wallet?: { executorAddress?: string } | null };
+      const executorAddress = me.wallet?.executorAddress;
+      if (!executorAddress) {
+        setListMessage(t("positions.list.refreshNoWallet"));
+        return;
+      }
+
+      const discoverRes = await apiFetch("/positions/discover", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ chainId, address: executorAddress }),
+      });
+      if (!discoverRes.ok) {
+        setListMessage(`${t("positions.list.refreshFailed")}: ${await readApiErrorBody(discoverRes)}`);
+        return;
+      }
+      const discover = (await discoverRes.json()) as {
+        positionsFound?: number;
+        positionsInserted?: number;
+      };
+
+      const latestPositions = await fetchPositions();
+      setPositions(latestPositions);
+
+      const queued = await queueSyncForSelectedNetwork(latestPositions);
+      const total = latestPositions.filter((position) => position.chainId === chainId).length;
+      const failed = Math.max(0, total - queued);
+      setListMessage(
+        t("positions.list.refreshResult", {
+          found: Number(discover.positionsFound ?? 0),
+          inserted: Number(discover.positionsInserted ?? 0),
+          queued,
+          failed,
+        }),
+      );
+    } catch (error) {
+      const message = error instanceof Error && error.message ? error.message : t("errors.generic");
+      setListMessage(`${t("positions.list.refreshFailed")}: ${message}`);
+    } finally {
+      setRefreshing(false);
+    }
+  }, [chainId, fetchPositions, queueSyncForSelectedNetwork, t]);
+
+  const persistAutoRebalance = useCallback(
+    async (
+      position: ApiPosition,
+      patch: Partial<{ enabled: boolean; bufferTicks: number }>,
+    ): Promise<void> => {
+      const nextAutomation = buildNextAutomation(position.automation, patch);
+      const res = await apiFetch(`/positions/${position.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ automation: nextAutomation }),
+      });
+      if (!res.ok) {
+        throw new Error(await readApiErrorBody(res));
+      }
+      setPositions((prev) =>
+        prev.map((item) =>
+          item.id === position.id ? { ...item, automation: nextAutomation } : item,
+        ),
+      );
+    },
+    [],
+  );
+
+  async function toggleAutoRebalance(position: ApiPosition) {
+    const positionId = position.id;
+    setRowBusy((prev) => ({ ...prev, [positionId]: true }));
+    setRowMessages((prev) => ({ ...prev, [positionId]: null }));
+    try {
+      const auto = parseAutoRebalanceSettings(position.automation);
+      const nextEnabled = !auto.enabled;
+      await persistAutoRebalance(position, {
+        enabled: nextEnabled,
+        bufferTicks: auto.bufferTicks ?? 0,
+      });
+      setRowMessages((prev) => ({
+        ...prev,
+        [positionId]: nextEnabled
+          ? t("positions.list.autoEnabled")
+          : t("positions.list.autoDisabled"),
+      }));
+    } catch (error) {
+      const message = error instanceof Error && error.message ? error.message : t("errors.generic");
+      setRowMessages((prev) => ({ ...prev, [positionId]: message }));
+    } finally {
+      setRowBusy((prev) => ({ ...prev, [positionId]: false }));
+    }
+  }
+
+  async function saveBufferTicks(position: ApiPosition) {
+    const positionId = position.id;
+    const raw = (bufferDraftById[positionId] ?? "").trim();
+    const parsed = Number(raw);
+    if (!raw || !Number.isInteger(parsed) || parsed < 0) {
+      setRowMessages((prev) => ({ ...prev, [positionId]: t("positions.list.bufferInvalid") }));
+      return;
+    }
+
+    setRowBusy((prev) => ({ ...prev, [positionId]: true }));
+    setRowMessages((prev) => ({ ...prev, [positionId]: null }));
+    try {
+      const auto = parseAutoRebalanceSettings(position.automation);
+      await persistAutoRebalance(position, {
+        enabled: auto.enabled,
+        bufferTicks: parsed,
+      });
+      setSettingsOpenId(null);
+      setRowMessages((prev) => ({ ...prev, [positionId]: t("positions.list.bufferSaved") }));
+    } catch (error) {
+      const message = error instanceof Error && error.message ? error.message : t("errors.generic");
+      setRowMessages((prev) => ({ ...prev, [positionId]: message }));
+    } finally {
+      setRowBusy((prev) => ({ ...prev, [positionId]: false }));
+    }
+  }
+
+  function toggleSettingsEditor(position: ApiPosition) {
+    if (settingsOpenId === position.id) {
+      setSettingsOpenId(null);
+      return;
+    }
+    const auto = parseAutoRebalanceSettings(position.automation);
+    setBufferDraftById((prev) => ({
+      ...prev,
+      [position.id]: auto.bufferTicks !== null ? String(auto.bufferTicks) : "",
+    }));
+    setSettingsOpenId(position.id);
+  }
+
+  async function runManualRebalance(position: ApiPosition) {
+    const positionId = position.id;
+    setRowBusy((prev) => ({ ...prev, [positionId]: true }));
+    setRowMessages((prev) => ({ ...prev, [positionId]: null }));
+    try {
+      const prep = await apiFetch(`/positions/${positionId}/prepare`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ operation: "rebalance" }),
+      });
+      if (!prep.ok) {
+        const prepError = await readApiErrorBody(prep);
+        setRowMessages((prev) => ({ ...prev, [positionId]: prepError }));
+        return;
+      }
+      const plan = (await prep.json()) as PrepareRes;
+      if (plan.mode === "wc") {
+        if (plan.calls.length === 0) {
+          setRowMessages((prev) => ({ ...prev, [positionId]: t("positions.detail.actionError") }));
+          return;
+        }
+        const txHashes: string[] = [];
+        for (const call of plan.calls) {
+          const txHash = await sendWcTransaction(call);
+          txHashes.push(txHash);
+          const notify = await apiFetch("/tx/notify", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ txHash, chainId: call.chainId }),
+          });
+          if (!notify.ok) break;
+        }
+        setRowMessages((prev) => ({
+          ...prev,
+          [positionId]: `${t("positions.detail.txSent")}: ${txHashes[txHashes.length - 1] ?? "unknown"}`,
+        }));
+        return;
+      }
+
+      const exec = await apiFetch(`/positions/${positionId}/execute`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ operation: "rebalance" }),
+      });
+      if (!exec.ok) {
+        const execError = await readApiErrorBody(exec);
+        setRowMessages((prev) => ({ ...prev, [positionId]: execError }));
+        return;
+      }
+      const out = (await exec.json()) as { txHashes?: string[] };
+      const txHashes = Array.isArray(out.txHashes) ? out.txHashes : [];
+      setRowMessages((prev) => ({
+        ...prev,
+        [positionId]: `${t("positions.detail.txSent")}: ${txHashes[txHashes.length - 1] ?? "unknown"}`,
+      }));
+    } catch (error) {
+      const message = error instanceof Error && error.message ? error.message : t("errors.generic");
+      setRowMessages((prev) => ({ ...prev, [positionId]: message }));
+    } finally {
+      setRowBusy((prev) => ({ ...prev, [positionId]: false }));
+    }
+  }
 
   return (
     <div>
       <div className="row" style={{ marginBottom: "0.75rem" }}>
         <h2 style={{ margin: 0 }}>{t("positions.list.title")}</h2>
-        <Link to="/positions/new">
-          <button type="button" className="primary">
-            {t("positions.list.new")}
+        <div className="position-list-top-actions">
+          <button
+            type="button"
+            disabled={refreshing || loading}
+            onClick={() => void refreshSelectedNetwork()}
+          >
+            {refreshing ? t("positions.list.refreshing") : t("positions.list.refresh")}
           </button>
-        </Link>
+          <Link to="/positions/new">
+            <button type="button" className="primary">
+              {t("positions.list.new")}
+            </button>
+          </Link>
+        </div>
       </div>
-      <button type="button" disabled className="primary" style={{ marginBottom: "1rem" }}>
-        {t("positions.list.refresh")}
-      </button>
+      {listMessage ? <p className="muted">{listMessage}</p> : null}
       {loading ? (
         <p className="muted">{t("positions.list.loading")}</p>
-      ) : positions.length === 0 ? (
-        <p className="muted">{t("positions.list.empty")}</p>
+      ) : loadError ? (
+        <p className="muted">
+          {t("positions.list.loadError")}: {loadError}
+        </p>
+      ) : visiblePositions.length === 0 ? (
+        <p className="muted">{t("positions.list.emptyForNetwork", { chainId })}</p>
       ) : (
-        <ul className="stack" style={{ listStyle: "none", padding: 0, margin: 0 }}>
-          {positions.map((p) => (
+        <ul className="stack position-list" style={{ listStyle: "none", padding: 0, margin: 0 }}>
+          {visiblePositions.map((p) => {
+            const sync = parseSyncSnapshot(p.automation);
+            const auto = parseAutoRebalanceSettings(p.automation);
+            const dotStatus = deriveDotStatus(sync, auto);
+            const pairText =
+              sync.token0 && sync.token1
+                ? `${shortAddress(sync.token0)} / ${shortAddress(sync.token1)}`
+                : t("positions.list.pairUnknown");
+            const feeText = sync.fee !== null ? formatFeePercent(sync.fee) : t("positions.list.feeUnknown");
+            const chainName = CHAIN_REGISTRY[String(p.chainId)]?.name ?? `${t("positions.list.chain")} ${p.chainId}`;
+            const autoEnabled = auto.enabled;
+            const isBusy = Boolean(rowBusy[p.id]) || refreshing;
+            const message = rowMessages[p.id];
+            const isSettingsOpen = settingsOpenId === p.id;
+            const dotLabel =
+              dotStatus === "green"
+                ? t("positions.list.statusGreen")
+                : dotStatus === "orange"
+                  ? t("positions.list.statusOrange")
+                  : t("positions.list.statusRed");
+
+            return (
             <li key={p.id}>
-              <Link
-                to={`/positions/${p.id}`}
-                style={{ textDecoration: "none", color: "inherit" }}
-              >
-                <div className="card row">
-                  <div>
-                    <strong>NFT #{p.nftTokenId}</strong>
-                    <div className="muted">
-                      {p.label ? `${p.label} · ` : ""}chain {p.chainId}
+              <div className="card position-row">
+                <div className="position-row-top">
+                  <div className="position-row-main">
+                    <span
+                      className={`status-dot ${dotStatus}`}
+                      title={dotLabel}
+                      aria-label={dotLabel}
+                    />
+                    <div className="position-meta">
+                      <div className="position-title-line">
+                        <Link
+                          to={`/positions/${p.id}`}
+                          className="position-title-link"
+                        >
+                          NFT #{p.nftTokenId}
+                        </Link>
+                        <span className="pill">{t("positions.list.v3Badge")}</span>
+                      </div>
+                      <div className="muted">
+                        {chainName} · {pairText} · {t("positions.list.fee", { value: feeText })}
+                      </div>
+                      {p.label ? <div className="muted">{p.label}</div> : null}
                     </div>
                   </div>
-                  <span className="pill">{p.status}</span>
+                  <div className="position-actions">
+                    <button
+                      type="button"
+                      className={autoEnabled ? "rebalance-toggle-enabled" : "rebalance-toggle-disabled"}
+                      disabled={isBusy}
+                      title={
+                        autoEnabled
+                          ? t("positions.list.disableAutoRebalanceHint")
+                          : t("positions.list.enableAutoRebalanceHint")
+                      }
+                      onClick={() => void toggleAutoRebalance(p)}
+                    >
+                      {autoEnabled
+                        ? t("positions.list.disableAutoRebalance")
+                        : t("positions.list.enableAutoRebalance")}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      title={t("positions.list.manualRebalanceHint")}
+                      onClick={() => void runManualRebalance(p)}
+                    >
+                      {t("positions.list.manualRebalance")}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      title={t("positions.list.autoRebalanceSettingsHint")}
+                      onClick={() => toggleSettingsEditor(p)}
+                    >
+                      {t("positions.list.autoRebalanceSettings")}
+                    </button>
+                  </div>
                 </div>
-              </Link>
+
+                {isSettingsOpen ? (
+                  <div className="position-settings">
+                    <label className="position-settings-field">
+                      <span className="muted">{t("positions.list.bufferTicks")}</span>
+                      <input
+                        inputMode="numeric"
+                        value={bufferDraftById[p.id] ?? ""}
+                        onChange={(event) =>
+                          setBufferDraftById((prev) => ({
+                            ...prev,
+                            [p.id]: event.target.value,
+                          }))
+                        }
+                        placeholder="0"
+                      />
+                    </label>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void saveBufferTicks(p)}
+                    >
+                      {t("positions.list.saveBufferTicks")}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => setSettingsOpenId(null)}
+                    >
+                      {t("positions.list.cancel")}
+                    </button>
+                  </div>
+                ) : null}
+
+                {message ? (
+                  <div className="muted position-row-message">
+                    {message}
+                  </div>
+                ) : null}
+              </div>
             </li>
-          ))}
+            );
+          })}
         </ul>
       )}
     </div>

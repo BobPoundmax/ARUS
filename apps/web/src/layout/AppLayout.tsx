@@ -272,7 +272,7 @@ export function AppLayout() {
         </div>
       )}
       <main className="app-main">
-        <Outlet />
+        <Outlet context={{ chainId }} />
       </main>
       <div style={{ padding: "0.75rem 1rem", fontSize: "0.75rem" }} className="muted">
         <label>
