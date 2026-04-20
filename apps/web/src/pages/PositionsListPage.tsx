@@ -175,15 +175,29 @@ function resolveToken(chainId: number, address: string | null): ResolvedToken {
   return { symbol: null, decimals: null };
 }
 
-function formatAmount(value: bigint, decimals: number, maxFrac = 6): string {
+type FormatAmountOptions = {
+  /** Pad fractional part on the right to at least this many digits (same numeric value). */
+  minFracDigits?: number;
+};
+
+/**
+ * Format fixed-point token amount. Trims only trailing zeros in the fractional part
+ * (does not truncate from the left), so small non-zero values are visible.
+ */
+function formatAmount(value: bigint, decimals: number, options?: FormatAmountOptions): string {
+  const minFracDigits = options?.minFracDigits ?? 0;
   if (decimals <= 0) return value.toString();
   const base = 10n ** BigInt(decimals);
   const whole = value / base;
   const remainder = value % base;
-  if (remainder === 0n) return whole.toString();
-  const fracStr = remainder.toString().padStart(decimals, "0");
-  const trimmed = fracStr.slice(0, Math.min(maxFrac, decimals)).replace(/0+$/, "");
-  return trimmed.length > 0 ? `${whole.toString()}.${trimmed}` : whole.toString();
+  if (remainder === 0n) {
+    return minFracDigits > 0 ? `${whole.toString()}.${"0".repeat(minFracDigits)}` : whole.toString();
+  }
+  let frac = remainder.toString().padStart(decimals, "0").replace(/0+$/, "");
+  if (minFracDigits > frac.length) {
+    frac = frac.padEnd(minFracDigits, "0");
+  }
+  return `${whole.toString()}.${frac}`;
 }
 
 /** Locale-aware grouping for Uniswap-style price amounts (tick-derived decimal string). */
@@ -735,9 +749,9 @@ export function PositionsListPage() {
             const feesPairText =
               canFormatAmounts && sync.tokensOwed0 !== null && sync.tokensOwed1 !== null && sym0 && sym1
                 ? t("positions.list.tokenPairAmounts", {
-                    a0: formatAmount(sync.tokensOwed0, dec0!),
+                    a0: formatAmount(sync.tokensOwed0, dec0!, { minFracDigits: 4 }),
                     sym0,
-                    a1: formatAmount(sync.tokensOwed1, dec1!),
+                    a1: formatAmount(sync.tokensOwed1, dec1!, { minFracDigits: 4 }),
                     sym1,
                   })
                 : null;

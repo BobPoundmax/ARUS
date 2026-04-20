@@ -27,7 +27,8 @@ export function getChain(chainId: number): Chain | undefined {
 function defaultPublicRpcs(chainId: number): string[] {
   const map: Record<number, string[]> = {
     1: ["https://eth.llamarpc.com"],
-    8453: ["https://mainnet.base.org"],
+    /** Official Base + extra public fallback (free tiers like 1rpc often rate-limit). */
+    8453: ["https://mainnet.base.org", "https://base-rpc.publicnode.com"],
     10: ["https://mainnet.optimism.io"],
     42161: ["https://arb1.arbitrum.io/rpc"],
     137: ["https://polygon-rpc.com"],
@@ -35,6 +36,10 @@ function defaultPublicRpcs(chainId: number): string[] {
   return map[chainId] ?? ["https://eth.llamarpc.com"];
 }
 
+/**
+ * RPC URLs for viem: env list first (primary), then built-in public fallbacks not already listed.
+ * Ensures a single entry like `https://1rpc.io/base` is not the only transport when quotas hit.
+ */
 export function getRpcUrls(chainId: number, env: Env): string[] {
   const key = `RPC_URL_${chainId}` as keyof Env;
   const raw = env[key] as string | undefined;
@@ -42,7 +47,17 @@ export function getRpcUrls(chainId: number, env: Env): string[] {
     .split(",")
     .map((s) => s.trim())
     .filter((s) => /^https?:\/\//i.test(s));
-  return parsed.length > 0 ? parsed : defaultPublicRpcs(chainId);
+  const defaults = defaultPublicRpcs(chainId);
+  if (parsed.length === 0) return defaults;
+  const seen = new Set(parsed);
+  const merged = [...parsed];
+  for (const u of defaults) {
+    if (!seen.has(u)) {
+      merged.push(u);
+      seen.add(u);
+    }
+  }
+  return merged;
 }
 
 /** @deprecated prefer getRpcUrls for fallback support. */
