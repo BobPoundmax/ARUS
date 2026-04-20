@@ -10,8 +10,12 @@ export type PositionOnchainSnapshot = {
   tickLower: number;
   tickUpper: number;
   liquidity: string;
+  /** Raw uint128 from `positions()` — often zero while swap fees accrue. */
   tokensOwed0: string;
   tokensOwed1: string;
+  /** Simulated `collect` max amounts — matches Uniswap-style “uncollected” display when possible. */
+  uncollectedFees0: string;
+  uncollectedFees1: string;
   poolAddress: `0x${string}` | null;
   sqrtPriceX96: string | null;
   poolTick: number | null;
@@ -42,6 +46,37 @@ export async function readPositionSnapshot(
   const liquidity = pos[7].toString();
   const tokensOwed0 = pos[10].toString();
   const tokensOwed1 = pos[11].toString();
+
+  const maxU128 = (1n << 128n) - 1n;
+  let uncollectedFees0 = tokensOwed0;
+  let uncollectedFees1 = tokensOwed1;
+  try {
+    const owner = await client.readContract({
+      address: nonfungiblePositionManager,
+      abi: npmAbi,
+      functionName: "ownerOf",
+      args: [tokenId],
+    });
+    const { result } = await client.simulateContract({
+      address: nonfungiblePositionManager,
+      abi: npmAbi,
+      functionName: "collect",
+      args: [
+        {
+          tokenId,
+          recipient: owner,
+          amount0Max: maxU128,
+          amount1Max: maxU128,
+        },
+      ],
+      account: owner,
+    });
+    const [c0, c1] = result as readonly [bigint, bigint];
+    uncollectedFees0 = c0.toString();
+    uncollectedFees1 = c1.toString();
+  } catch {
+    // Burned / unauthorized / RPC quirks — fall back to struct tokensOwed.
+  }
 
   let poolAddress: `0x${string}` | null = null;
   let sqrtPriceX96: string | null = null;
@@ -94,6 +129,8 @@ export async function readPositionSnapshot(
     liquidity,
     tokensOwed0,
     tokensOwed1,
+    uncollectedFees0,
+    uncollectedFees1,
     poolAddress,
     sqrtPriceX96,
     poolTick,
