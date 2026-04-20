@@ -243,7 +243,6 @@ export function PositionsListPage() {
   const [rowMessages, setRowMessages] = useState<Record<string, string | null>>({});
   const [settingsOpenId, setSettingsOpenId] = useState<string | null>(null);
   const [bufferDraftById, setBufferDraftById] = useState<Record<string, string>>({});
-  const [activeOnly, setActiveOnly] = useState(false);
   const autoSyncStateRef = useRef<{ chainId: number | null; at: number }>({
     chainId: null,
     at: 0,
@@ -320,13 +319,11 @@ export function PositionsListPage() {
       empty: 2,
       closed: 3,
     };
-    const source = activeOnly
-      ? chainPositions.filter((p) => derivePositionKind(p) === "active")
-      : chainPositions;
+    const source = chainPositions.filter((p) => derivePositionKind(p) === "active");
     return [...source].sort(
       (a, b) => kindOrder[derivePositionKind(a)] - kindOrder[derivePositionKind(b)],
     );
-  }, [chainPositions, activeOnly]);
+  }, [chainPositions]);
 
   useEffect(() => {
     const activeCount = chainPositions.filter((p) => derivePositionKind(p) === "active").length;
@@ -336,13 +333,13 @@ export function PositionsListPage() {
       headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "dcf0ac" },
       body: JSON.stringify({
         sessionId: "dcf0ac",
-        runId: "initial",
+        runId: "post-fix",
         hypothesisId: "H2",
         location: "PositionsListPage.tsx:311",
         message: "Filter state recalculated",
         data: {
           chainId,
-          activeOnly,
+          forcedActiveOnly: true,
           chainTotal: chainPositions.length,
           visibleTotal: visiblePositions.length,
           activeCount,
@@ -352,7 +349,7 @@ export function PositionsListPage() {
       }),
     }).catch(() => {});
     // #endregion
-  }, [activeOnly, chainId, chainPositions, visiblePositions.length]);
+  }, [chainId, chainPositions, visiblePositions.length]);
 
   // Auto-sync stale rows for the selected chain so the list converges to the
   // Uniswap-side truth without forcing the user to click Refresh.
@@ -700,19 +697,6 @@ export function PositionsListPage() {
         <div className="position-list-top-actions">
           <button
             type="button"
-            onClick={() => setActiveOnly((prev) => !prev)}
-            title={
-              activeOnly
-                ? t("positions.list.filterShowAll")
-                : t("positions.list.filterActiveOnly")
-            }
-          >
-            {activeOnly
-              ? t("positions.list.filterShowAll")
-              : t("positions.list.filterActiveOnly")}
-          </button>
-          <button
-            type="button"
             disabled={refreshing || loading}
             onClick={() => void refreshSelectedNetwork()}
           >
@@ -733,11 +717,7 @@ export function PositionsListPage() {
           {t("positions.list.loadError")}: {loadError}
         </p>
       ) : visiblePositions.length === 0 ? (
-        <p className="muted">
-          {activeOnly
-            ? t("positions.list.emptyActiveForNetwork", { chainId })
-            : t("positions.list.emptyForNetwork", { chainId })}
-        </p>
+        <p className="muted">{t("positions.list.emptyActiveForNetwork", { chainId })}</p>
       ) : (
         <ul className="stack position-list" style={{ listStyle: "none", padding: 0, margin: 0 }}>
           {visiblePositions.map((p) => {
