@@ -198,7 +198,6 @@ export function PositionsListPage() {
   const [rowMessages, setRowMessages] = useState<Record<string, string | null>>({});
   const [settingsOpenId, setSettingsOpenId] = useState<string | null>(null);
   const [bufferDraftById, setBufferDraftById] = useState<Record<string, string>>({});
-  const [lastRefreshSyncCutoffMs, setLastRefreshSyncCutoffMs] = useState<number | null>(null);
 
   const fetchPositions = useCallback(async (): Promise<ApiPosition[]> => {
     const res = await apiFetch("/positions");
@@ -241,11 +240,9 @@ export function PositionsListPage() {
       positions.filter(
         (position) =>
           position.chainId === chainId &&
-          isOpenInPool(position, {
-            minSyncedAtMs: lastRefreshSyncCutoffMs ?? undefined,
-          }),
+          isOpenInPool(position),
       ),
-    [positions, chainId, lastRefreshSyncCutoffMs],
+    [positions, chainId],
   );
 
   const queueSyncForSelectedNetwork = useCallback(async (list: ApiPosition[]): Promise<string[]> => {
@@ -311,7 +308,6 @@ export function PositionsListPage() {
         : 0;
 
       if (queued > 0) {
-        setLastRefreshSyncCutoffMs(refreshStartedAtMs);
         setListMessage(t("positions.list.monitoringSync", { synced, total: queued }));
         const deadline = Date.now() + REFRESH_MONITOR_TIMEOUT_MS;
         while (Date.now() < deadline && synced < queued) {
