@@ -319,14 +319,27 @@ export function PositionsListPage() {
       empty: 2,
       closed: 3,
     };
-    const source = chainPositions.filter((p) => derivePositionKind(p) === "active");
+    const source = chainPositions.filter((p) => !isClosedStatus(p.status));
     return [...source].sort(
       (a, b) => kindOrder[derivePositionKind(a)] - kindOrder[derivePositionKind(b)],
     );
   }, [chainPositions]);
 
   useEffect(() => {
-    const activeCount = chainPositions.filter((p) => derivePositionKind(p) === "active").length;
+    const breakdown = chainPositions.map((p) => {
+      const sync = parseSyncSnapshot(p.automation);
+      return {
+        id: p.id,
+        nft: p.nftTokenId,
+        status: p.status,
+        kind: derivePositionKind(p),
+        liquidity: sync.liquidity === null ? null : sync.liquidity.toString(),
+        syncedAtMs: sync.syncedAtMs,
+        tickLower: sync.tickLower,
+        tickUpper: sync.tickUpper,
+        poolTick: sync.poolTick,
+      };
+    });
     // #region agent log
     fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
       method: "POST",
@@ -334,21 +347,35 @@ export function PositionsListPage() {
       body: JSON.stringify({
         sessionId: "dcf0ac",
         runId: "post-fix",
-        hypothesisId: "H2",
+        hypothesisId: "H5-H7",
         location: "PositionsListPage.tsx:311",
-        message: "Filter state recalculated",
+        message: "Filter state + per-position breakdown",
         data: {
           chainId,
-          forcedActiveOnly: true,
           chainTotal: chainPositions.length,
           visibleTotal: visiblePositions.length,
-          activeCount,
-          nonActiveCount: Math.max(0, chainPositions.length - activeCount),
+          breakdown,
         },
         timestamp: Date.now(),
       }),
     }).catch(() => {});
     // #endregion
+    try {
+      (window as unknown as { __positionsDebug?: unknown }).__positionsDebug = {
+        chainId,
+        chainTotal: chainPositions.length,
+        visibleTotal: visiblePositions.length,
+        breakdown,
+      };
+      console.info("[positions-debug]", {
+        chainId,
+        chainTotal: chainPositions.length,
+        visibleTotal: visiblePositions.length,
+        breakdown,
+      });
+    } catch {
+      // ignore
+    }
   }, [chainId, chainPositions, visiblePositions.length]);
 
   // Auto-sync stale rows for the selected chain so the list converges to the
