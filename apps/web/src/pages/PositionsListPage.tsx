@@ -1,9 +1,15 @@
 import { CHAIN_REGISTRY } from "@arus/contracts";
 import { Link, useOutletContext } from "react-router-dom";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { apiFetch, readApiErrorBody } from "../lib/api";
 import { sendWcTransaction } from "../lib/walletconnect";
+
+type LastSyncJob = {
+  status: string;
+  lastError: string | null;
+  updatedAt: string;
+};
 
 type ApiPosition = {
   id: string;
@@ -12,7 +18,10 @@ type ApiPosition = {
   label: string | null;
   status: string;
   automation?: Record<string, unknown> | null;
+  lastSyncJob?: LastSyncJob | null;
 };
+
+type PositionKind = "active" | "empty" | "closed" | "unsynced";
 
 type OutletContext = { chainId: number };
 
@@ -27,6 +36,9 @@ type DotStatus = "green" | "orange" | "red";
 
 const REFRESH_MONITOR_TIMEOUT_MS = 12_000;
 const REFRESH_MONITOR_INTERVAL_MS = 1_500;
+const SYNC_STALE_TTL_MS = 5 * 60 * 1000;
+const AUTO_SYNC_COOLDOWN_MS = 30_000;
+const AUTO_SYNC_REFRESH_DELAY_MS = 3_000;
 
 type SyncSnapshot = {
   token0: string | null;
@@ -170,6 +182,39 @@ function isOpenInPool(
   return true;
 }
 
+/**
+ * Classify a position for Uniswap-parity listing: show every NPM NFT owned by the
+ * executor on the selected chain, and label what it actually is on-chain.
+ */
+function derivePositionKind(position: ApiPosition): PositionKind {
+  if (isClosedStatus(position.status)) return "closed";
+  const sync = parseSyncSnapshot(position.automation);
+  if (sync.syncedAtMs === null) return "unsynced";
+  if (sync.liquidity === null || sync.liquidity <= 0n) return "empty";
+  return "active";
+}
+
+function isStalePosition(position: ApiPosition, nowMs: number): boolean {
+  if (isClosedStatus(position.status)) return false;
+  const sync = parseSyncSnapshot(position.automation);
+  if (sync.syncedAtMs === null) return true;
+  return nowMs - sync.syncedAtMs > SYNC_STALE_TTL_MS;
+}
+
+/**
+ * Show the last sync job's error only if it is newer than the last successful snapshot,
+ * otherwise a fresh successful sync has already superseded it.
+ */
+function shouldShowSyncError(position: ApiPosition): boolean {
+  const job = position.lastSyncJob ?? null;
+  if (!job || job.status !== "failed") return false;
+  const sync = parseSyncSnapshot(position.automation);
+  const jobAtMs = Date.parse(job.updatedAt);
+  if (Number.isNaN(jobAtMs)) return false;
+  if (sync.syncedAtMs === null) return true;
+  return jobAtMs > sync.syncedAtMs;
+}
+
 function countFreshSyncedPositions(
   list: ApiPosition[],
   queuedIds: ReadonlySet<string>,
@@ -198,15 +243,21 @@ export function PositionsListPage() {
   const [rowMessages, setRowMessages] = useState<Record<string, string | null>>({});
   const [settingsOpenId, setSettingsOpenId] = useState<string | null>(null);
   const [bufferDraftById, setBufferDraftById] = useState<Record<string, string>>({});
+  const [activeOnly, setActiveOnly] = useState(false);
+  const autoSyncStateRef = useRef<{ chainId: number | null; at: number }>({
+    chainId: null,
+    at: 0,
+  });
 
   const fetchPositions = useCallback(async (): Promise<ApiPosition[]> => {
-    const res = await apiFetch("/positions");
+    const params = new URLSearchParams({ chainId: String(chainId) });
+    const res = await apiFetch(`/positions?${params.toString()}`);
     if (!res.ok) {
       throw new Error(await readApiErrorBody(res));
     }
     const data = (await res.json()) as { positions?: ApiPosition[] };
     return Array.isArray(data.positions) ? data.positions : [];
-  }, []);
+  }, [chainId]);
 
   useEffect(() => {
     let cancelled = false;
@@ -235,15 +286,60 @@ export function PositionsListPage() {
     };
   }, [fetchPositions, t]);
 
-  const visiblePositions = useMemo(
-    () =>
-      positions.filter(
-        (position) =>
-          position.chainId === chainId &&
-          isOpenInPool(position),
-      ),
+  const chainPositions = useMemo(
+    () => positions.filter((position) => position.chainId === chainId),
     [positions, chainId],
   );
+
+  const visiblePositions = useMemo(() => {
+    const kindOrder: Record<PositionKind, number> = {
+      unsynced: 0,
+      active: 1,
+      empty: 2,
+      closed: 3,
+    };
+    const source = activeOnly
+      ? chainPositions.filter((p) => derivePositionKind(p) === "active")
+      : chainPositions;
+    return [...source].sort(
+      (a, b) => kindOrder[derivePositionKind(a)] - kindOrder[derivePositionKind(b)],
+    );
+  }, [chainPositions, activeOnly]);
+
+  // Auto-sync stale rows for the selected chain so the list converges to the
+  // Uniswap-side truth without forcing the user to click Refresh.
+  useEffect(() => {
+    if (loading) return;
+    const now = Date.now();
+    const prev = autoSyncStateRef.current;
+    if (prev.chainId === chainId && now - prev.at < AUTO_SYNC_COOLDOWN_MS) return;
+    const staleRows = chainPositions.filter((p) => isStalePosition(p, now));
+    if (staleRows.length === 0) return;
+    autoSyncStateRef.current = { chainId, at: now };
+    let cancelled = false;
+    void (async () => {
+      await Promise.all(
+        staleRows.map(async (row) => {
+          try {
+            await apiFetch(`/positions/${row.id}/sync`, { method: "POST" });
+          } catch {
+            // Surfaced later via lastSyncJob once the worker processes it.
+          }
+        }),
+      );
+      setTimeout(() => {
+        if (cancelled) return;
+        void fetchPositions()
+          .then((list) => {
+            if (!cancelled) setPositions(list);
+          })
+          .catch(() => undefined);
+      }, AUTO_SYNC_REFRESH_DELAY_MS);
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [chainId, loading, chainPositions, fetchPositions]);
 
   const queueSyncForSelectedNetwork = useCallback(async (list: ApiPosition[]): Promise<string[]> => {
     const selected = list.filter((position) => position.chainId === chainId);
@@ -519,6 +615,19 @@ export function PositionsListPage() {
         <div className="position-list-top-actions">
           <button
             type="button"
+            onClick={() => setActiveOnly((prev) => !prev)}
+            title={
+              activeOnly
+                ? t("positions.list.filterShowAll")
+                : t("positions.list.filterActiveOnly")
+            }
+          >
+            {activeOnly
+              ? t("positions.list.filterShowAll")
+              : t("positions.list.filterActiveOnly")}
+          </button>
+          <button
+            type="button"
             disabled={refreshing || loading}
             onClick={() => void refreshSelectedNetwork()}
           >
@@ -539,13 +648,26 @@ export function PositionsListPage() {
           {t("positions.list.loadError")}: {loadError}
         </p>
       ) : visiblePositions.length === 0 ? (
-        <p className="muted">{t("positions.list.emptyActiveForNetwork", { chainId })}</p>
+        <p className="muted">
+          {activeOnly
+            ? t("positions.list.emptyActiveForNetwork", { chainId })
+            : t("positions.list.emptyForNetwork", { chainId })}
+        </p>
       ) : (
         <ul className="stack position-list" style={{ listStyle: "none", padding: 0, margin: 0 }}>
           {visiblePositions.map((p) => {
             const sync = parseSyncSnapshot(p.automation);
             const auto = parseAutoRebalanceSettings(p.automation);
             const dotStatus = deriveDotStatus(sync, auto);
+            const kind = derivePositionKind(p);
+            const kindLabel =
+              kind === "active"
+                ? t("positions.list.kindActive")
+                : kind === "empty"
+                  ? t("positions.list.kindEmpty")
+                  : kind === "closed"
+                    ? t("positions.list.kindClosed")
+                    : t("positions.list.kindUnsynced");
             const pairText =
               sync.token0 && sync.token1
                 ? `${shortAddress(sync.token0)} / ${shortAddress(sync.token1)}`
@@ -562,6 +684,12 @@ export function PositionsListPage() {
                 : dotStatus === "orange"
                   ? t("positions.list.statusOrange")
                   : t("positions.list.statusRed");
+            const showSyncError = shouldShowSyncError(p);
+            const syncErrorText = showSyncError
+              ? p.lastSyncJob?.lastError
+                ? t("positions.list.syncError", { detail: p.lastSyncJob.lastError })
+                : t("positions.list.syncErrorGeneric")
+              : null;
 
             return (
             <li key={p.id}>
@@ -582,6 +710,7 @@ export function PositionsListPage() {
                           NFT #{p.nftTokenId}
                         </Link>
                         <span className="pill">{t("positions.list.v3Badge")}</span>
+                        <span className={`pill pill-kind-${kind}`}>{kindLabel}</span>
                       </div>
                       <div className="muted">
                         {chainName} · {pairText} · {t("positions.list.fee", { value: feeText })}
@@ -654,6 +783,12 @@ export function PositionsListPage() {
                     >
                       {t("positions.list.cancel")}
                     </button>
+                  </div>
+                ) : null}
+
+                {syncErrorText ? (
+                  <div className="muted position-row-message">
+                    {syncErrorText}
                   </div>
                 ) : null}
 

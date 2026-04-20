@@ -8,7 +8,7 @@ dotenv.config({ path: path.join(__dirname, "../../../.env") });
 dotenv.config({ path: path.join(__dirname, "../../../.env.local") });
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { privateKeyToAccount } from "viem/accounts";
 import { isAddress } from "viem";
 import { z } from "zod";
@@ -330,13 +330,64 @@ app.post("/wallet/native-balance/refresh", { preHandler: requireUser }, async (r
   };
 });
 
-app.get("/positions", { preHandler: requireUser }, async (req) => {
+app.get("/positions", { preHandler: requireUser }, async (req, reply) => {
+  const query = z
+    .object({ chainId: z.coerce.number().int().optional() })
+    .safeParse(req.query);
+  if (!query.success) return reply.status(400).send({ error: "invalid_query" });
+
+  const whereExpr =
+    query.data.chainId !== undefined
+      ? and(eq(positions.userId, req.userId!), eq(positions.chainId, query.data.chainId))
+      : eq(positions.userId, req.userId!);
+
   const list = await db
     .select()
     .from(positions)
-    .where(eq(positions.userId, req.userId!))
+    .where(whereExpr)
     .orderBy(desc(positions.createdAt));
-  return { positions: list };
+
+  // Enrich each position with the latest sync job so the UI can surface
+  // sync failures (e.g. RPC errors) without exposing the raw jobs table.
+  const positionIds = list.map((p) => p.id);
+  const lastSyncJobByPositionId: Record<
+    string,
+    { status: string; lastError: string | null; updatedAt: Date }
+  > = {};
+  if (positionIds.length > 0) {
+    const jobRows = await db
+      .select({
+        positionId: jobs.positionId,
+        status: jobs.status,
+        lastError: jobs.lastError,
+        updatedAt: jobs.updatedAt,
+      })
+      .from(jobs)
+      .where(
+        and(
+          eq(jobs.userId, req.userId!),
+          eq(jobs.type, "sync"),
+          inArray(jobs.positionId, positionIds),
+        ),
+      )
+      .orderBy(desc(jobs.updatedAt));
+    for (const row of jobRows) {
+      if (!row.positionId) continue;
+      if (lastSyncJobByPositionId[row.positionId]) continue;
+      lastSyncJobByPositionId[row.positionId] = {
+        status: row.status,
+        lastError: row.lastError,
+        updatedAt: row.updatedAt,
+      };
+    }
+  }
+
+  return {
+    positions: list.map((p) => ({
+      ...p,
+      lastSyncJob: lastSyncJobByPositionId[p.id] ?? null,
+    })),
+  };
 });
 
 app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) => {
