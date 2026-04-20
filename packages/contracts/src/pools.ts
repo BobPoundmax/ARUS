@@ -59,6 +59,9 @@ export const FEE_TIERS_BY_CHAIN_PAIR: Record<number, Record<string, FeeTier[]>> 
   8453: {
     "USDC|WETH": [500, 3000],
     "USDC|USDT": [100],
+    "WBTC|WETH": [500, 3000],
+    "USDC|WBTC": [3000],
+    "USDT|WBTC": [3000],
   },
 };
 

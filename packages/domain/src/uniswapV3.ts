@@ -40,6 +40,58 @@ export function getSqrtRatioAtTick(tick: number): bigint {
   return ratio % (1n << 32n) === 0n ? shift : shift + 1n;
 }
 
+const MAX_UINT128 = (1n << 128n) - 1n;
+
+function mulDivFloor(a: bigint, b: bigint, denominator: bigint): bigint {
+  if (denominator === 0n) return 0n;
+  return (a * b) / denominator;
+}
+
+function toUint128(x: bigint): bigint {
+  if (x <= 0n) return 0n;
+  if (x > MAX_UINT128) return MAX_UINT128;
+  return x;
+}
+
+/** Uniswap V3 LiquidityAmounts.getLiquidityForAmount0 (sorted sqrt lower < upper). */
+function getLiquidityForAmount0Sorted(sqrtLower: bigint, sqrtUpper: bigint, amount0: bigint): bigint {
+  if (sqrtUpper <= sqrtLower || amount0 === 0n) return 0n;
+  const intermediate = mulDivFloor(sqrtLower, sqrtUpper, Q96);
+  return toUint128(mulDivFloor(amount0, intermediate, sqrtUpper - sqrtLower));
+}
+
+/** Uniswap V3 LiquidityAmounts.getLiquidityForAmount1 (sorted sqrt lower < upper). */
+function getLiquidityForAmount1Sorted(sqrtLower: bigint, sqrtUpper: bigint, amount1: bigint): bigint {
+  if (sqrtUpper <= sqrtLower || amount1 === 0n) return 0n;
+  return toUint128(mulDivFloor(amount1, Q96, sqrtUpper - sqrtLower));
+}
+
+/**
+ * Maximum liquidity for given token amounts at the current price and range.
+ * Mirrors Uniswap V3 LiquidityAmounts.getLiquidityForAmounts.
+ */
+export function getLiquidityForAmounts(
+  sqrtRatioX96: bigint,
+  sqrtRatioAX96: bigint,
+  sqrtRatioBX96: bigint,
+  amount0: bigint,
+  amount1: bigint,
+): bigint {
+  let sqrtA = sqrtRatioAX96;
+  let sqrtB = sqrtRatioBX96;
+  if (sqrtA > sqrtB) [sqrtA, sqrtB] = [sqrtB, sqrtA];
+
+  if (sqrtRatioX96 <= sqrtA) {
+    return getLiquidityForAmount0Sorted(sqrtA, sqrtB, amount0);
+  }
+  if (sqrtRatioX96 < sqrtB) {
+    const l0 = getLiquidityForAmount0Sorted(sqrtRatioX96, sqrtB, amount0);
+    const l1 = getLiquidityForAmount1Sorted(sqrtA, sqrtRatioX96, amount1);
+    return l0 < l1 ? l0 : l1;
+  }
+  return getLiquidityForAmount1Sorted(sqrtA, sqrtB, amount1);
+}
+
 function getAmount0ForLiquidity(sqrtA: bigint, sqrtB: bigint, liquidity: bigint): bigint {
   const [a, b] = sqrtA > sqrtB ? [sqrtB, sqrtA] : [sqrtA, sqrtB];
   if (a === 0n) return 0n;

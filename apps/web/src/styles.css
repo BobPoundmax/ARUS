@@ -9,6 +9,7 @@
   --arus-accent-subtle: #ff007a26;
   --arus-link: #ff007a;
   --arus-on-accent: #ffffff;
+  --arus-deficit: #f87171;
 
   font-family:
     system-ui,
@@ -41,6 +42,11 @@ body {
 
 a {
   color: var(--arus-link);
+}
+
+.arus-deficit {
+  color: var(--arus-deficit);
+  font-weight: 600;
 }
 
 button {

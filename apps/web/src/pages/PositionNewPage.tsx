@@ -9,12 +9,78 @@ import {
   type TokenInfo,
   type TokenSymbol,
 } from "@arus/contracts";
+import {
+  getAmountsForLiquidity,
+  getLiquidityForAmounts,
+  getSqrtRatioAtTick,
+  MAX_TICK,
+  MIN_TICK,
+} from "@arus/domain";
 import { apiFetch, readApiErrorBody } from "../lib/api";
 import { sendWcTransaction } from "../lib/walletconnect";
+
+const UINT256_MAX = (1n << 256n) - 1n;
 
 /** Uniswap v3 requires token0 < token1 (lowercase hex). */
 function sortTokensLowercase(a: `0x${string}`, b: `0x${string}`): [`0x${string}`, `0x${string}`] {
   return a.toLowerCase() < b.toLowerCase() ? [a, b] : [b, a];
+}
+
+function tokenDisplayLabel(info: TokenInfo): string {
+  return info.uiLabel ?? info.symbol;
+}
+
+function formatWeiToDecimal(wei: bigint, decimals: number): string {
+  const neg = wei < 0n;
+  let w = neg ? -wei : wei;
+  const base = 10n ** BigInt(decimals);
+  const whole = w / base;
+  const frac = w % base;
+  if (frac === 0n) return `${neg ? "-" : ""}${whole.toString()}`;
+  let fracStr = frac.toString().padStart(decimals, "0").replace(/0+$/, "");
+  return `${neg ? "-" : ""}${whole.toString()}.${fracStr}`;
+}
+
+/** Human decimal string → wei; rejects negatives and invalid characters. */
+function parseDecimalToWei(s: string, decimals: number): bigint | null {
+  const trimmed = s.trim().replace(/,/g, ".");
+  if (trimmed === "" || trimmed === ".") return 0n;
+  if (trimmed.startsWith("-")) return null;
+  const parts = trimmed.split(".");
+  let whole = parts[0] ?? "";
+  const fracRaw = parts[1] ?? "";
+  if (whole === "" && fracRaw === "") return 0n;
+  if (whole === "") whole = "0";
+  if (!/^\d+$/.test(whole)) return null;
+  if (fracRaw !== "" && !/^\d+$/.test(fracRaw)) return null;
+  let frac = fracRaw.slice(0, decimals);
+  if (frac.length < decimals) frac = frac.padEnd(decimals, "0");
+  return BigInt(whole + frac);
+}
+
+type PoolStateApi = {
+  sqrtPriceX96: string;
+  currentTick: number;
+  tickSpacing: number;
+};
+
+type BalancesApi = {
+  token0: `0x${string}`;
+  token1: `0x${string}`;
+  balance0: string;
+  balance1: string;
+};
+
+function mapSortedBalancesToAB(
+  tokenA: TokenInfo,
+  _tokenB: TokenInfo,
+  api: BalancesApi,
+): { balanceAWei: bigint; balanceBWei: bigint } {
+  const aIsToken0 = tokenA.address.toLowerCase() === api.token0.toLowerCase();
+  return {
+    balanceAWei: BigInt(aIsToken0 ? api.balance0 : api.balance1),
+    balanceBWei: BigInt(aIsToken0 ? api.balance1 : api.balance0),
+  };
 }
 
 export function PositionNewPage() {
@@ -32,11 +98,18 @@ export function PositionNewPage() {
   const [tokenASymbol, setTokenASymbol] = useState<TokenSymbol | "">("");
   const [tokenBSymbol, setTokenBSymbol] = useState<TokenSymbol | "">("");
   const [fee, setFee] = useState<FeeTier | null>(null);
-  const [tickLower, setTickLower] = useState<number>(-60000);
-  const [tickUpper, setTickUpper] = useState<number>(60000);
+
+  const [offsetDown, setOffsetDown] = useState(300);
+  const [offsetUp, setOffsetUp] = useState(300);
+
+  const [poolState, setPoolState] = useState<PoolStateApi | null>(null);
+  const [poolStateLoading, setPoolStateLoading] = useState(false);
+  const [poolStateError, setPoolStateError] = useState<string | null>(null);
+
+  const [balancesApi, setBalancesApi] = useState<BalancesApi | null>(null);
+
   const [amountADesired, setAmountADesired] = useState<string>("0");
   const [amountBDesired, setAmountBDesired] = useState<string>("0");
-  // For MVP: keep mins at 0; UI can be extended later.
   const amountAMin = "0";
   const amountBMin = "0";
 
@@ -62,7 +135,9 @@ export function PositionNewPage() {
     return getFeeTiers(meChainId, tokenASymbol, tokenBSymbol);
   }, [meChainId, tokenASymbol, tokenBSymbol]);
 
-  // Reset tokenB/fee when the chain (and therefore its tokens) changes.
+  const tokenAInfo = tokenASymbol ? getTokenBySymbol(meChainId, tokenASymbol) : null;
+  const tokenBInfo = tokenBSymbol ? getTokenBySymbol(meChainId, tokenBSymbol) : null;
+
   useEffect(() => {
     if (tokenASymbol && !chainTokens.some((token) => token.symbol === tokenASymbol)) {
       setTokenASymbol("");
@@ -72,14 +147,12 @@ export function PositionNewPage() {
     }
   }, [chainTokens, tokenASymbol, tokenBSymbol]);
 
-  // Keep tokenB distinct from tokenA.
   useEffect(() => {
     if (tokenBSymbol && tokenBSymbol === tokenASymbol) {
       setTokenBSymbol("");
     }
   }, [tokenASymbol, tokenBSymbol]);
 
-  // If current fee is no longer available for the selected pair, reset it.
   useEffect(() => {
     if (fee !== null && !availableFees.includes(fee)) {
       setFee(availableFees[0] ?? null);
@@ -90,6 +163,84 @@ export function PositionNewPage() {
 
   const pairUnsupported =
     Boolean(tokenASymbol && tokenBSymbol) && availableFees.length === 0;
+
+  const derivedTicks = useMemo(() => {
+    if (!poolState) return null;
+    const { currentTick, tickSpacing } = poolState;
+    if (!Number.isFinite(tickSpacing) || tickSpacing <= 0) return null;
+    let tickLower = Math.floor((currentTick - offsetDown) / tickSpacing) * tickSpacing;
+    let tickUpper = Math.ceil((currentTick + offsetUp) / tickSpacing) * tickSpacing;
+    tickLower = Math.min(MAX_TICK, Math.max(MIN_TICK, tickLower));
+    tickUpper = Math.min(MAX_TICK, Math.max(MIN_TICK, tickUpper));
+    if (tickUpper <= tickLower) {
+      tickUpper = Math.min(MAX_TICK, tickLower + tickSpacing);
+    }
+    if (tickUpper <= tickLower) return null;
+    return { tickLower, tickUpper };
+  }, [poolState, offsetDown, offsetUp]);
+
+  useEffect(() => {
+    if (!tokenASymbol || !tokenBSymbol || fee === null || pairUnsupported) {
+      setPoolState(null);
+      setPoolStateError(null);
+      setBalancesApi(null);
+      return;
+    }
+
+    setOffsetDown(300);
+    setOffsetUp(300);
+    setPoolStateLoading(true);
+    setPoolStateError(null);
+    setPoolState(null);
+    setBalancesApi(null);
+
+    const ac = new AbortController();
+
+    (async () => {
+      const qsPool = new URLSearchParams({
+        chainId: String(meChainId),
+        tokenA: tokenASymbol,
+        tokenB: tokenBSymbol,
+        fee: String(fee),
+      });
+      const qsBal = new URLSearchParams({
+        chainId: String(meChainId),
+        tokenA: tokenASymbol,
+        tokenB: tokenBSymbol,
+      });
+
+      try {
+        const [resPool, resBal] = await Promise.all([
+          apiFetch(`/positions/pool-state?${qsPool.toString()}`, { signal: ac.signal }),
+          apiFetch(`/wallet/erc20-balances?${qsBal.toString()}`, { signal: ac.signal }),
+        ]);
+
+        if (ac.signal.aborted) return;
+
+        if (!resPool.ok) {
+          setPoolStateError(await readApiErrorBody(resPool));
+          setPoolStateLoading(false);
+          return;
+        }
+        const poolJson = (await resPool.json()) as PoolStateApi;
+        setPoolState(poolJson);
+
+        if (resBal.ok) {
+          const balJson = (await resBal.json()) as BalancesApi;
+          setBalancesApi(balJson);
+        } else {
+          setBalancesApi(null);
+        }
+      } catch (e) {
+        if (ac.signal.aborted) return;
+        setPoolStateError(e instanceof Error ? e.message : String(e));
+      } finally {
+        if (!ac.signal.aborted) setPoolStateLoading(false);
+      }
+    })();
+
+    return () => ac.abort();
+  }, [meChainId, tokenASymbol, tokenBSymbol, fee, pairUnsupported]);
 
   async function loadMe() {
     setActionMsg(null);
@@ -111,6 +262,59 @@ export function PositionNewPage() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const deficitLines = useMemo(() => {
+    if (!tokenAInfo || !tokenBInfo || !balancesApi) {
+      return { parseOk: false, shortA: null as bigint | null, shortB: null as bigint | null };
+    }
+    const { balanceAWei, balanceBWei } = mapSortedBalancesToAB(tokenAInfo, tokenBInfo, balancesApi);
+    const reqA = parseDecimalToWei(amountADesired, tokenAInfo.decimals);
+    const reqB = parseDecimalToWei(amountBDesired, tokenBInfo.decimals);
+    if (reqA === null || reqB === null) {
+      return { parseOk: false, shortA: null, shortB: null };
+    }
+    const shortA = reqA > balanceAWei ? reqA - balanceAWei : null;
+    const shortB = reqB > balanceBWei ? reqB - balanceBWei : null;
+    return { parseOk: true, shortA, shortB };
+  }, [amountADesired, amountBDesired, balancesApi, tokenAInfo, tokenBInfo]);
+
+  function applyMax(side: "A" | "B") {
+    if (!tokenAInfo || !tokenBInfo || !derivedTicks || !poolState || !balancesApi) return;
+    const { balanceAWei, balanceBWei } = mapSortedBalancesToAB(tokenAInfo, tokenBInfo, balancesApi);
+    const sqrtP = BigInt(poolState.sqrtPriceX96);
+    const sqrtL = getSqrtRatioAtTick(derivedTicks.tickLower);
+    const sqrtU = getSqrtRatioAtTick(derivedTicks.tickUpper);
+    const [token0] = sortTokensLowercase(tokenAInfo.address, tokenBInfo.address);
+    const aIsToken0 = token0.toLowerCase() === tokenAInfo.address.toLowerCase();
+
+    if (side === "A") {
+      const amount0Desired = aIsToken0 ? balanceAWei : UINT256_MAX;
+      const amount1Desired = aIsToken0 ? UINT256_MAX : balanceAWei;
+      const L = getLiquidityForAmounts(sqrtP, sqrtL, sqrtU, amount0Desired, amount1Desired);
+      const { amount0, amount1 } = getAmountsForLiquidity(
+        sqrtP,
+        derivedTicks.tickLower,
+        derivedTicks.tickUpper,
+        L,
+      );
+      const bWei = aIsToken0 ? amount1 : amount0;
+      setAmountADesired(formatWeiToDecimal(balanceAWei, tokenAInfo.decimals));
+      setAmountBDesired(formatWeiToDecimal(bWei, tokenBInfo.decimals));
+    } else {
+      const amount0Desired = aIsToken0 ? UINT256_MAX : balanceBWei;
+      const amount1Desired = aIsToken0 ? balanceBWei : UINT256_MAX;
+      const L = getLiquidityForAmounts(sqrtP, sqrtL, sqrtU, amount0Desired, amount1Desired);
+      const { amount0, amount1 } = getAmountsForLiquidity(
+        sqrtP,
+        derivedTicks.tickLower,
+        derivedTicks.tickUpper,
+        L,
+      );
+      const aWei = aIsToken0 ? amount0 : amount1;
+      setAmountBDesired(formatWeiToDecimal(balanceBWei, tokenBInfo.decimals));
+      setAmountADesired(formatWeiToDecimal(aWei, tokenAInfo.decimals));
+    }
+  }
+
   async function submit() {
     setBusy(true);
     setActionMsg(null);
@@ -123,18 +327,26 @@ export function PositionNewPage() {
         setActionMsg(t("positions.new.incompleteSelection"));
         return;
       }
-      const tokenAInfo = getTokenBySymbol(meChainId, tokenASymbol);
-      const tokenBInfo = getTokenBySymbol(meChainId, tokenBSymbol);
       if (!tokenAInfo || !tokenBInfo) {
         setActionMsg(t("positions.new.unknownToken"));
         return;
       }
+      if (!derivedTicks) {
+        setActionMsg(poolStateError ?? t("positions.new.poolStateError"));
+        return;
+      }
+
+      const weiA = parseDecimalToWei(amountADesired, tokenAInfo.decimals);
+      const weiB = parseDecimalToWei(amountBDesired, tokenBInfo.decimals);
+      if (weiA === null || weiB === null) {
+        setActionMsg(t("positions.new.amountInvalid"));
+        return;
+      }
 
       const [token0, token1] = sortTokensLowercase(tokenAInfo.address, tokenBInfo.address);
-      // After sorting, align amountA/amountB with token0/token1.
       const aIsToken0 = token0.toLowerCase() === tokenAInfo.address.toLowerCase();
-      const amount0Desired = aIsToken0 ? amountADesired : amountBDesired;
-      const amount1Desired = aIsToken0 ? amountBDesired : amountADesired;
+      const amount0Desired = (aIsToken0 ? weiA : weiB).toString();
+      const amount1Desired = (aIsToken0 ? weiB : weiA).toString();
       const amount0Min = aIsToken0 ? amountAMin : amountBMin;
       const amount1Min = aIsToken0 ? amountBMin : amountAMin;
 
@@ -146,8 +358,8 @@ export function PositionNewPage() {
           token0,
           token1,
           fee,
-          tickLower,
-          tickUpper,
+          tickLower: derivedTicks.tickLower,
+          tickUpper: derivedTicks.tickUpper,
           amount0Desired,
           amount1Desired,
           amount0Min,
@@ -217,7 +429,6 @@ export function PositionNewPage() {
         }
       }
 
-      // Wait a bit for mint to land (otherwise discover may return 0).
       await new Promise((r) => setTimeout(r, 10_000));
 
       const disc = await apiFetch("/positions/discover", {
@@ -243,7 +454,13 @@ export function PositionNewPage() {
     Boolean(tokenASymbol) &&
     Boolean(tokenBSymbol) &&
     fee !== null &&
-    !pairUnsupported;
+    !pairUnsupported &&
+    Boolean(derivedTicks) &&
+    !poolStateLoading &&
+    !poolStateError;
+
+  const labelA = tokenAInfo ? tokenDisplayLabel(tokenAInfo) : "A";
+  const labelB = tokenBInfo ? tokenDisplayLabel(tokenBInfo) : "B";
 
   return (
     <div>
@@ -260,7 +477,7 @@ export function PositionNewPage() {
             <option value="">{t("positions.new.selectToken")}</option>
             {chainTokens.map((token) => (
               <option key={token.symbol} value={token.symbol}>
-                {token.symbol}
+                {tokenDisplayLabel(token)}
               </option>
             ))}
           </select>
@@ -276,7 +493,7 @@ export function PositionNewPage() {
             <option value="">{t("positions.new.selectToken")}</option>
             {tokenBOptions.map((token) => (
               <option key={token.symbol} value={token.symbol}>
-                {token.symbol}
+                {tokenDisplayLabel(token)}
               </option>
             ))}
           </select>
@@ -304,36 +521,112 @@ export function PositionNewPage() {
           <p className="muted">{t("positions.new.pairUnsupported")}</p>
         ) : null}
 
-        <label className="stack">
-          <span className="muted">TickLower / TickUpper</span>
-          <div className="row">
-            <input
-              value={String(tickLower)}
-              onChange={(e) => setTickLower(Number(e.target.value))}
-            />
-            <input
-              value={String(tickUpper)}
-              onChange={(e) => setTickUpper(Number(e.target.value))}
-            />
-          </div>
-        </label>
-        <label className="stack">
-          <span className="muted">
-            {t("positions.new.amountA")} / {t("positions.new.amountB")}
-          </span>
-          <div className="row">
+        {poolStateLoading ? <p className="muted">{t("positions.new.poolStateLoading")}</p> : null}
+        {poolStateError ? <p className="arus-deficit">{t("positions.new.poolStateError")}: {poolStateError}</p> : null}
+
+        {!pairUnsupported && tokenASymbol && tokenBSymbol && fee !== null ? (
+          <>
+            <label className="stack">
+              <span className="muted">{t("positions.new.tickOffsetDown")}</span>
+              <input
+                type="number"
+                min={0}
+                step={1}
+                value={offsetDown}
+                onChange={(e) => {
+                  const n = Math.floor(Number(e.target.value));
+                  setOffsetDown(Number.isFinite(n) && n >= 0 ? n : 0);
+                }}
+              />
+            </label>
+            <label className="stack">
+              <span className="muted">{t("positions.new.tickOffsetUp")}</span>
+              <input
+                type="number"
+                min={0}
+                step={1}
+                value={offsetUp}
+                onChange={(e) => {
+                  const n = Math.floor(Number(e.target.value));
+                  setOffsetUp(Number.isFinite(n) && n >= 0 ? n : 0);
+                }}
+              />
+            </label>
+            {derivedTicks && poolState ? (
+              <p className="muted">
+                {t("positions.new.tickResolved")}: {derivedTicks.tickLower} / {derivedTicks.tickUpper}
+                {" · "}
+                {t("positions.new.poolMeta", {
+                  tick: poolState.currentTick,
+                  spacing: poolState.tickSpacing,
+                })}
+              </p>
+            ) : null}
+          </>
+        ) : null}
+
+        <div className="row" style={{ alignItems: "flex-start" }}>
+          <div className="stack" style={{ flex: 1 }}>
+            <span className="muted">
+              {t("positions.new.amountA")} ({labelA})
+            </span>
             <input
               value={amountADesired}
               onChange={(e) => setAmountADesired(e.target.value)}
-              placeholder={tokenASymbol || "A"}
+              placeholder={labelA}
+              inputMode="decimal"
             />
+            <button
+              type="button"
+              disabled={!derivedTicks || !poolState || !balancesApi}
+              onClick={() => applyMax("A")}
+            >
+              {t("positions.new.max")}
+            </button>
+          </div>
+          <div className="stack" style={{ flex: 1 }}>
+            <span className="muted">
+              {t("positions.new.amountB")} ({labelB})
+            </span>
             <input
               value={amountBDesired}
               onChange={(e) => setAmountBDesired(e.target.value)}
-              placeholder={tokenBSymbol || "B"}
+              placeholder={labelB}
+              inputMode="decimal"
             />
+            <button
+              type="button"
+              disabled={!derivedTicks || !poolState || !balancesApi}
+              onClick={() => applyMax("B")}
+            >
+              {t("positions.new.max")}
+            </button>
           </div>
-        </label>
+        </div>
+
+        {tokenAInfo && tokenBInfo && balancesApi && deficitLines.parseOk ? (
+          <div className="stack muted" style={{ fontSize: "0.875rem" }}>
+            {deficitLines.shortA !== null ? (
+              <span className="arus-deficit">
+                {t("positions.new.shortBy", {
+                  amount: formatWeiToDecimal(deficitLines.shortA, tokenAInfo.decimals),
+                  symbol: labelA,
+                })}
+              </span>
+            ) : null}
+            {deficitLines.shortB !== null ? (
+              <span className="arus-deficit">
+                {t("positions.new.shortBy", {
+                  amount: formatWeiToDecimal(deficitLines.shortB, tokenBInfo.decimals),
+                  symbol: labelB,
+                })}
+              </span>
+            ) : null}
+            {deficitLines.shortA === null && deficitLines.shortB === null ? (
+              <span>{t("positions.new.sufficientBalance")}</span>
+            ) : null}
+          </div>
+        ) : null}
 
         <details>
           <summary className="muted">Optional swap before mint</summary>

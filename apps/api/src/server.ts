@@ -17,7 +17,12 @@ import { createDb } from "./db/client.js";
 import { loadEnv } from "./lib/env.js";
 import { signSession } from "./lib/jwt.js";
 import { decryptPrivateKey, encryptPrivateKey } from "./lib/pkCrypto.js";
-import { SUPPORTED_CHAIN_IDS, getUniswapV3Addresses } from "@arus/contracts";
+import {
+  SUPPORTED_CHAIN_IDS,
+  getTokenBySymbol,
+  getUniswapV3Addresses,
+  type TokenSymbol,
+} from "@arus/contracts";
 import { getChain, getPublicClient, getWalletClient } from "./lib/rpc.js";
 import { parseInitDataUser, validateTelegramInitData } from "./lib/telegram.js";
 import { makeAuthMiddleware } from "./middleware/auth.js";
@@ -33,6 +38,7 @@ import { discoverNpmTokenIds } from "./services/uniswap/discover.js";
 import { syncPositionFromChain } from "./services/uniswap/syncPosition.js";
 import { runWorkerTick } from "./worker/runTick.js";
 import { runMigrations } from "./migrate.js";
+import { erc20Abi, factoryAbi, poolAbi } from "./services/uniswap/abis.js";
 
 const env = loadEnv();
 if (process.env.RUN_MIGRATIONS === "1") {
@@ -64,6 +70,17 @@ async function getActiveWalletForUser(userId: string) {
     .orderBy(desc(wallets.createdAt))
     .limit(1);
   return wallet ?? null;
+}
+
+const TOKEN_SYMBOLS = ["WETH", "WBTC", "USDC", "USDT"] as const satisfies readonly TokenSymbol[];
+
+function isTokenSymbol(s: string): s is TokenSymbol {
+  return (TOKEN_SYMBOLS as readonly string[]).includes(s);
+}
+
+/** Uniswap v3: token0 < token1 (lowercase hex). */
+function sortTokensLowercase(a: `0x${string}`, b: `0x${string}`): [`0x${string}`, `0x${string}`] {
+  return a.toLowerCase() < b.toLowerCase() ? [a, b] : [b, a];
 }
 
 async function refreshAndStoreNativeBalance(userId: string, walletId: string, address: string, chainId: number) {
@@ -329,6 +346,140 @@ app.post("/wallet/native-balance/refresh", { preHandler: requireUser }, async (r
     nativeWei: refreshed.nativeWei,
     updatedAt: refreshed.updatedAt,
   };
+});
+
+const ZERO_POOL = "0x0000000000000000000000000000000000000000" as const;
+
+app.get("/positions/pool-state", { preHandler: requireUser }, async (req, reply) => {
+  const query = z
+    .object({
+      chainId: z.coerce.number().int(),
+      tokenA: z.string().min(1),
+      tokenB: z.string().min(1),
+      fee: z.coerce.number().int(),
+    })
+    .safeParse(req.query);
+  if (!query.success) return reply.status(400).send({ error: "invalid_query" });
+  const { chainId, tokenA, tokenB, fee } = query.data;
+  if (!(SUPPORTED_CHAIN_IDS as readonly number[]).includes(chainId)) {
+    return reply.status(400).send({ error: "unsupported_chain" });
+  }
+  if (!isTokenSymbol(tokenA) || !isTokenSymbol(tokenB)) {
+    return reply.status(400).send({ error: "bad_token_symbol" });
+  }
+  if (tokenA === tokenB) return reply.status(400).send({ error: "same_token" });
+
+  const infoA = getTokenBySymbol(chainId, tokenA);
+  const infoB = getTokenBySymbol(chainId, tokenB);
+  if (!infoA || !infoB) return reply.status(400).send({ error: "token_not_on_chain" });
+
+  const [token0, token1] = sortTokensLowercase(infoA.address, infoB.address);
+  const { factory } = getUniswapV3Addresses(chainId);
+  const client = getPublicClient(chainId, env);
+
+  let pool: `0x${string}`;
+  try {
+    pool = await client.readContract({
+      address: factory,
+      abi: factoryAbi,
+      functionName: "getPool",
+      args: [token0, token1, fee],
+    });
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return reply.status(502).send({ error: "rpc_pool_failed", detail: msg });
+  }
+
+  if (!pool || pool.toLowerCase() === ZERO_POOL.toLowerCase()) {
+    return reply.status(404).send({ error: "pool_not_found" });
+  }
+
+  try {
+    const slot0 = await client.readContract({
+      address: pool,
+      abi: poolAbi,
+      functionName: "slot0",
+    });
+    const tickSpacing = await client.readContract({
+      address: pool,
+      abi: poolAbi,
+      functionName: "tickSpacing",
+    });
+    const sqrtPriceX96 = slot0[0];
+    const currentTick = Number(slot0[1]);
+    return {
+      chainId,
+      pool,
+      token0,
+      token1,
+      fee,
+      sqrtPriceX96: sqrtPriceX96.toString(),
+      currentTick,
+      tickSpacing: Number(tickSpacing),
+    };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return reply.status(502).send({ error: "rpc_pool_state_failed", detail: msg });
+  }
+});
+
+app.get("/wallet/erc20-balances", { preHandler: requireUser }, async (req, reply) => {
+  const query = z
+    .object({
+      chainId: z.coerce.number().int(),
+      tokenA: z.string().min(1),
+      tokenB: z.string().min(1),
+    })
+    .safeParse(req.query);
+  if (!query.success) return reply.status(400).send({ error: "invalid_query" });
+  const { chainId, tokenA, tokenB } = query.data;
+  if (!(SUPPORTED_CHAIN_IDS as readonly number[]).includes(chainId)) {
+    return reply.status(400).send({ error: "unsupported_chain" });
+  }
+  if (!isTokenSymbol(tokenA) || !isTokenSymbol(tokenB)) {
+    return reply.status(400).send({ error: "bad_token_symbol" });
+  }
+  if (tokenA === tokenB) return reply.status(400).send({ error: "same_token" });
+
+  const infoA = getTokenBySymbol(chainId, tokenA);
+  const infoB = getTokenBySymbol(chainId, tokenB);
+  if (!infoA || !infoB) return reply.status(400).send({ error: "token_not_on_chain" });
+
+  const wallet = await getActiveWalletForUser(req.userId!);
+  if (!wallet) return reply.status(400).send({ error: "no_wallet" });
+  if (!isAddress(wallet.executorAddress)) return reply.status(400).send({ error: "bad_executor" });
+
+  const [token0, token1] = sortTokensLowercase(infoA.address, infoB.address);
+  const owner = wallet.executorAddress as `0x${string}`;
+  const client = getPublicClient(chainId, env);
+
+  try {
+    const [balance0, balance1] = await Promise.all([
+      client.readContract({
+        address: token0,
+        abi: erc20Abi,
+        functionName: "balanceOf",
+        args: [owner],
+      }),
+      client.readContract({
+        address: token1,
+        abi: erc20Abi,
+        functionName: "balanceOf",
+        args: [owner],
+      }),
+    ]);
+    return {
+      chainId,
+      executorAddress: wallet.executorAddress,
+      token0,
+      token1,
+      balance0: balance0.toString(),
+      balance1: balance1.toString(),
+    };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return reply.status(502).send({ error: "rpc_balance_failed", detail: msg });
+  }
 });
 
 app.get("/positions", { preHandler: requireUser }, async (req, reply) => {

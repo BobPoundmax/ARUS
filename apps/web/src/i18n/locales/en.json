@@ -69,7 +69,7 @@
     },
     "new": {
       "title": "Create position",
-      "placeholder": "Form placeholder — Phase 2 will add mint flow.",
+      "placeholder": "Choose a pair, fee, range (tick offsets), and amounts — then mint.",
       "tokenA": "Token A",
       "tokenB": "Token B",
       "fee": "Fee tier",
@@ -80,7 +80,17 @@
       "pairUnsupported": "This pair is not supported on the selected network.",
       "noWallet": "No wallet connected",
       "incompleteSelection": "Select both tokens and a fee tier first.",
-      "unknownToken": "Selected token is not available on this chain."
+      "unknownToken": "Selected token is not available on this chain.",
+      "tickOffsetDown": "Ticks below price",
+      "tickOffsetUp": "Ticks above price",
+      "tickResolved": "Range ticks",
+      "poolMeta": "Pool tick {{tick}}, spacing {{spacing}}",
+      "poolStateLoading": "Loading pool…",
+      "poolStateError": "Could not load pool state",
+      "amountInvalid": "Enter valid non-negative amounts.",
+      "max": "MAX",
+      "shortBy": "Short by {{amount}} {{symbol}}",
+      "sufficientBalance": "Balances cover the entered amounts."
     },
     "detail": {
       "title": "Position",

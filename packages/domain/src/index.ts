@@ -9,6 +9,7 @@ export function sortTokens(a: Address, b: Address): [Address, Address] {
 
 export {
   getAmountsForLiquidity,
+  getLiquidityForAmounts,
   getSqrtRatioAtTick,
   MAX_TICK,
   MIN_TICK,
