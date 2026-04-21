@@ -1013,24 +1013,6 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
       if (receipt.status !== "success") {
         throw new Error(`chain_tx_reverted:${hash}`);
       }
-      // #region agent log
-      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "0beca1" },
-        body: JSON.stringify({
-          sessionId: "0beca1",
-          hypothesisId: "H6",
-          location: "server.ts:pk_batch:receipt",
-          message: "tx_mined_before_next",
-          data: {
-            txIndex: txHashes.length - 1,
-            status: receipt.status,
-            blockNumber: receipt.blockNumber.toString(),
-          },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
       nonce += 1;
     }
 
@@ -1211,64 +1193,8 @@ app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, rep
       address: derived.address,
       blockTag: "latest",
     });
-    // #region agent log
-    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "0beca1" },
-      body: JSON.stringify({
-        sessionId: "0beca1",
-        hypothesisId: "H2",
-        location: "server.ts:/positions/mint/execute",
-        message: "mint_execute_calls",
-        data: { callCount: calls.length, chainId: firstCall.chainId, startingNonce: nextNonce },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-    // #endregion
-    for (let i = 0; i < calls.length; i++) {
-      const call = calls[i]!;
+    for (const call of calls) {
       const value = BigInt(call.value);
-      // #region agent log
-      let pendingNonce = -1;
-      let latestNonce = -1;
-      let maxFeePerGas: string | null = null;
-      let maxPriorityFeePerGas: string | null = null;
-      try {
-        const [p, l, fees] = await Promise.all([
-          publicClient.getTransactionCount({ address: derived.address, blockTag: "pending" }),
-          publicClient.getTransactionCount({ address: derived.address, blockTag: "latest" }),
-          publicClient.estimateFeesPerGas(),
-        ]);
-        pendingNonce = p;
-        latestNonce = l;
-        maxFeePerGas = fees.maxFeePerGas?.toString() ?? null;
-        maxPriorityFeePerGas = fees.maxPriorityFeePerGas?.toString() ?? null;
-      } catch {
-        /* ignore probe errors */
-      }
-      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "0beca1" },
-        body: JSON.stringify({
-          sessionId: "0beca1",
-          hypothesisId: "H1",
-          location: "server.ts:/positions/mint/execute:before_send",
-          message: "pre_send_nonce_and_fees",
-          data: {
-            callIndex: i,
-            explicitNonce: nextNonce,
-            toPrefix: String(call.to).slice(0, 14),
-            dataSelector: String(call.data).slice(0, 12),
-            pendingNonce,
-            latestNonce,
-            pendingMinusLatest: pendingNonce >= 0 && latestNonce >= 0 ? pendingNonce - latestNonce : null,
-            maxFeePerGas,
-            maxPriorityFeePerGas,
-          },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
       const hash = await sendPkTxWithExplicitNonce(walletClient, derived, chain, {
         to: call.to as `0x${string}`,
         data: call.data as `0x${string}`,
@@ -1284,44 +1210,11 @@ app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, rep
       if (receipt.status !== "success") {
         throw new Error(`chain_tx_reverted:${hash}`);
       }
-      // #region agent log
-      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "0beca1" },
-        body: JSON.stringify({
-          sessionId: "0beca1",
-          hypothesisId: "H6",
-          location: "server.ts:/positions/mint/execute:receipt",
-          message: "tx_mined_before_next",
-          data: {
-            callIndex: i,
-            explicitNonce: nextNonce,
-            status: receipt.status,
-            blockNumber: receipt.blockNumber.toString(),
-          },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
       nextNonce += 1;
     }
     return { txHashes, chainId: firstCall.chainId };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    // #region agent log
-    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "0beca1" },
-      body: JSON.stringify({
-        sessionId: "0beca1",
-        hypothesisId: "H5",
-        location: "server.ts:/positions/mint/execute:catch",
-        message: "mint_execute_send_failed",
-        data: { detailPrefix: msg.slice(0, 280) },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-    // #endregion
     return reply.status(502).send({ error: "tx_send_failed", detail: msg });
   }
 });
