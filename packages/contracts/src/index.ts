@@ -21,9 +21,4 @@ export {
   type TokenSymbol,
 } from "./tokens.js";
 
-export {
-  FEE_TIERS_BY_CHAIN_PAIR,
-  pairKey,
-  getFeeTiers,
-  type FeeTier,
-} from "./pools.js";
+export { STANDARD_UNISWAP_V3_FEE_TIERS, type FeeTier } from "./pools.js";

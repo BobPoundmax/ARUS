@@ -78,7 +78,7 @@ export const TOKENS_BY_CHAIN: Record<number, Partial<Record<TokenSymbol, TokenIn
     WETH: { symbol: "WETH", address: "0x4200000000000000000000000000000000000006", decimals: 18 },
     WBTC: {
       symbol: "WBTC",
-      address: "0x0555E30dA8f98308eDB960A94C0Db47230d2B9c",
+      address: "0x0555E30da8f98308EdB960aa94C0Db47230d2B9c",
       decimals: 8,
       uiLabel: "BTC",
     },

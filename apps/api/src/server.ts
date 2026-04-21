@@ -19,6 +19,7 @@ import { signSession } from "./lib/jwt.js";
 import { decryptPrivateKey, encryptPrivateKey } from "./lib/pkCrypto.js";
 import {
   SUPPORTED_CHAIN_IDS,
+  STANDARD_UNISWAP_V3_FEE_TIERS,
   getTokenBySymbol,
   getUniswapV3Addresses,
   type TokenSymbol,
@@ -349,6 +350,58 @@ app.post("/wallet/native-balance/refresh", { preHandler: requireUser }, async (r
 });
 
 const ZERO_POOL = "0x0000000000000000000000000000000000000000" as const;
+
+app.get("/positions/available-fees", { preHandler: requireUser }, async (req, reply) => {
+  const query = z
+    .object({
+      chainId: z.coerce.number().int(),
+      tokenA: z.string().min(1),
+      tokenB: z.string().min(1),
+    })
+    .safeParse(req.query);
+  if (!query.success) return reply.status(400).send({ error: "invalid_query" });
+  const { chainId, tokenA, tokenB } = query.data;
+  if (!(SUPPORTED_CHAIN_IDS as readonly number[]).includes(chainId)) {
+    return reply.status(400).send({ error: "unsupported_chain" });
+  }
+  if (!isTokenSymbol(tokenA) || !isTokenSymbol(tokenB)) {
+    return reply.status(400).send({ error: "bad_token_symbol" });
+  }
+  if (tokenA === tokenB) return reply.status(400).send({ error: "same_token" });
+
+  const infoA = getTokenBySymbol(chainId, tokenA);
+  const infoB = getTokenBySymbol(chainId, tokenB);
+  if (!infoA || !infoB) return reply.status(400).send({ error: "token_not_on_chain" });
+
+  const [token0, token1] = sortTokensLowercase(infoA.address, infoB.address);
+  const { factory } = getUniswapV3Addresses(chainId);
+  const client = getPublicClient(chainId, env);
+
+  try {
+    const poolAddresses = await Promise.all(
+      STANDARD_UNISWAP_V3_FEE_TIERS.map((fee) =>
+        client.readContract({
+          address: factory,
+          abi: factoryAbi,
+          functionName: "getPool",
+          args: [token0, token1, fee],
+        }),
+      ),
+    );
+    const fees: number[] = [];
+    for (let i = 0; i < STANDARD_UNISWAP_V3_FEE_TIERS.length; i++) {
+      const pool = poolAddresses[i];
+      if (pool && pool.toLowerCase() !== ZERO_POOL.toLowerCase()) {
+        fees.push(STANDARD_UNISWAP_V3_FEE_TIERS[i]);
+      }
+    }
+    fees.sort((a, b) => b - a);
+    return { chainId, tokenA, tokenB, fees };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return reply.status(502).send({ error: "rpc_available_fees_failed", detail: msg });
+  }
+});
 
 app.get("/positions/pool-state", { preHandler: requireUser }, async (req, reply) => {
   const query = z

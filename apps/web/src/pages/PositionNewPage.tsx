@@ -1,14 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import {
-  getFeeTiers,
-  getTokenBySymbol,
-  getTokens,
-  type FeeTier,
-  type TokenInfo,
-  type TokenSymbol,
-} from "@arus/contracts";
+import { getTokenBySymbol, getTokens, type FeeTier, type TokenInfo, type TokenSymbol } from "@arus/contracts";
 import {
   getAmountsForLiquidity,
   getLiquidityForAmounts,
@@ -98,6 +91,9 @@ export function PositionNewPage() {
   const [tokenASymbol, setTokenASymbol] = useState<TokenSymbol | "">("");
   const [tokenBSymbol, setTokenBSymbol] = useState<TokenSymbol | "">("");
   const [fee, setFee] = useState<FeeTier | null>(null);
+  const [availableFees, setAvailableFees] = useState<FeeTier[]>([]);
+  const [feesLoading, setFeesLoading] = useState(false);
+  const [feesError, setFeesError] = useState<string | null>(null);
 
   const [offsetDown, setOffsetDown] = useState(300);
   const [offsetUp, setOffsetUp] = useState(300);
@@ -130,11 +126,6 @@ export function PositionNewPage() {
     [chainTokens, tokenASymbol],
   );
 
-  const availableFees = useMemo<FeeTier[]>(() => {
-    if (!tokenASymbol || !tokenBSymbol) return [];
-    return getFeeTiers(meChainId, tokenASymbol, tokenBSymbol);
-  }, [meChainId, tokenASymbol, tokenBSymbol]);
-
   const tokenAInfo = tokenASymbol ? getTokenBySymbol(meChainId, tokenASymbol) : null;
   const tokenBInfo = tokenBSymbol ? getTokenBySymbol(meChainId, tokenBSymbol) : null;
 
@@ -154,6 +145,56 @@ export function PositionNewPage() {
   }, [tokenASymbol, tokenBSymbol]);
 
   useEffect(() => {
+    if (!tokenASymbol || !tokenBSymbol || tokenASymbol === tokenBSymbol) {
+      setAvailableFees([]);
+      setFeesError(null);
+      setFeesLoading(false);
+      return;
+    }
+
+    setFeesLoading(true);
+    setFeesError(null);
+    setAvailableFees([]);
+
+    const ac = new AbortController();
+
+    (async () => {
+      const qs = new URLSearchParams({
+        chainId: String(meChainId),
+        tokenA: tokenASymbol,
+        tokenB: tokenBSymbol,
+      });
+      try {
+        const res = await apiFetch(`/positions/available-fees?${qs.toString()}`, { signal: ac.signal });
+        if (!res.ok) {
+          if (!ac.signal.aborted) {
+            setFeesError(await readApiErrorBody(res));
+            setAvailableFees([]);
+          }
+          return;
+        }
+        const data = (await res.json()) as { fees: number[] };
+        const tiers = data.fees.filter((f): f is FeeTier =>
+          f === 100 || f === 500 || f === 3000 || f === 10000,
+        );
+        if (!ac.signal.aborted) {
+          setAvailableFees(tiers);
+          setFeesError(null);
+        }
+      } catch (e) {
+        if (!ac.signal.aborted) {
+          setFeesError(e instanceof Error ? e.message : String(e));
+          setAvailableFees([]);
+        }
+      } finally {
+        if (!ac.signal.aborted) setFeesLoading(false);
+      }
+    })();
+
+    return () => ac.abort();
+  }, [meChainId, tokenASymbol, tokenBSymbol]);
+
+  useEffect(() => {
     if (fee !== null && !availableFees.includes(fee)) {
       setFee(availableFees[0] ?? null);
     } else if (fee === null && availableFees.length > 0) {
@@ -162,7 +203,10 @@ export function PositionNewPage() {
   }, [availableFees, fee]);
 
   const pairUnsupported =
-    Boolean(tokenASymbol && tokenBSymbol) && availableFees.length === 0;
+    Boolean(tokenASymbol && tokenBSymbol) &&
+    !feesLoading &&
+    !feesError &&
+    availableFees.length === 0;
 
   const derivedTicks = useMemo(() => {
     if (!poolState) return null;
@@ -455,6 +499,8 @@ export function PositionNewPage() {
     Boolean(tokenBSymbol) &&
     fee !== null &&
     !pairUnsupported &&
+    !feesLoading &&
+    !feesError &&
     Boolean(derivedTicks) &&
     !poolStateLoading &&
     !poolStateError;
@@ -507,7 +553,7 @@ export function PositionNewPage() {
               const v = e.target.value;
               setFee(v === "" ? null : (Number(v) as FeeTier));
             }}
-            disabled={availableFees.length === 0}
+            disabled={feesLoading || availableFees.length === 0}
           >
             <option value="">{t("positions.new.selectFee")}</option>
             {availableFees.map((tier) => (
@@ -517,6 +563,12 @@ export function PositionNewPage() {
             ))}
           </select>
         </label>
+        {feesLoading ? <p className="muted">{t("positions.new.feesLoading")}</p> : null}
+        {feesError ? (
+          <p className="arus-deficit">
+            {t("positions.new.feesError")}: {feesError}
+          </p>
+        ) : null}
         {pairUnsupported ? (
           <p className="muted">{t("positions.new.pairUnsupported")}</p>
         ) : null}

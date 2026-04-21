@@ -77,6 +77,8 @@
       "amountB": "Amount B",
       "selectToken": "Select token",
       "selectFee": "Select fee",
+      "feesLoading": "Loading fee tiers…",
+      "feesError": "Could not load fee tiers",
       "pairUnsupported": "This pair is not supported on the selected network.",
       "noWallet": "No wallet connected",
       "incompleteSelection": "Select both tokens and a fee tier first.",
