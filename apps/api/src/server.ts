@@ -1156,9 +1156,66 @@ app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, rep
 
   try {
     const walletClient = getWalletClient(firstCall.chainId, env, pkHex);
+    const publicClient = getPublicClient(firstCall.chainId, env);
     const txHashes: string[] = [];
-    for (const call of body.data.calls) {
+    const calls = body.data.calls;
+    // #region agent log
+    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "0beca1" },
+      body: JSON.stringify({
+        sessionId: "0beca1",
+        hypothesisId: "H2",
+        location: "server.ts:/positions/mint/execute",
+        message: "mint_execute_calls",
+        data: { callCount: calls.length, chainId: firstCall.chainId },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
+    for (let i = 0; i < calls.length; i++) {
+      const call = calls[i]!;
       const value = BigInt(call.value);
+      // #region agent log
+      let pendingNonce = -1;
+      let latestNonce = -1;
+      let maxFeePerGas: string | null = null;
+      let maxPriorityFeePerGas: string | null = null;
+      try {
+        const [p, l, fees] = await Promise.all([
+          publicClient.getTransactionCount({ address: derived.address, blockTag: "pending" }),
+          publicClient.getTransactionCount({ address: derived.address, blockTag: "latest" }),
+          publicClient.estimateFeesPerGas(),
+        ]);
+        pendingNonce = p;
+        latestNonce = l;
+        maxFeePerGas = fees.maxFeePerGas?.toString() ?? null;
+        maxPriorityFeePerGas = fees.maxPriorityFeePerGas?.toString() ?? null;
+      } catch {
+        /* ignore probe errors */
+      }
+      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "0beca1" },
+        body: JSON.stringify({
+          sessionId: "0beca1",
+          hypothesisId: "H1",
+          location: "server.ts:/positions/mint/execute:before_send",
+          message: "pre_send_nonce_and_fees",
+          data: {
+            callIndex: i,
+            toPrefix: String(call.to).slice(0, 14),
+            dataSelector: String(call.data).slice(0, 12),
+            pendingNonce,
+            latestNonce,
+            pendingMinusLatest: pendingNonce >= 0 && latestNonce >= 0 ? pendingNonce - latestNonce : null,
+            maxFeePerGas,
+            maxPriorityFeePerGas,
+          },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+      // #endregion
       const hash = await walletClient.sendTransaction({
         account: derived,
         chain,
@@ -1171,6 +1228,20 @@ app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, rep
     return { txHashes, chainId: firstCall.chainId };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
+    // #region agent log
+    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "0beca1" },
+      body: JSON.stringify({
+        sessionId: "0beca1",
+        hypothesisId: "H5",
+        location: "server.ts:/positions/mint/execute:catch",
+        message: "mint_execute_send_failed",
+        data: { detailPrefix: msg.slice(0, 280) },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
     return reply.status(502).send({ error: "tx_send_failed", detail: msg });
   }
 });
