@@ -65,10 +65,21 @@ export function getRpcUrl(chainId: number, env: Env): string {
   return getRpcUrls(chainId, env)[0]!;
 }
 
+/** viem default HTTP timeout is 10s; Base public RPCs often exceed that on `eth_sendRawTransaction` under load. */
+const JSON_RPC_HTTP_TIMEOUT_MS = 120_000;
+const JSON_RPC_HTTP_RETRY_COUNT = 4;
+
+function httpTransportForUrl(url: string) {
+  return http(url, {
+    timeout: JSON_RPC_HTTP_TIMEOUT_MS,
+    retryCount: JSON_RPC_HTTP_RETRY_COUNT,
+  });
+}
+
 function makeTransport(chainId: number, env: Env): Transport {
   const urls = getRpcUrls(chainId, env);
-  if (urls.length === 1) return http(urls[0]!);
-  return fallback(urls.map((u) => http(u)));
+  if (urls.length === 1) return httpTransportForUrl(urls[0]!);
+  return fallback(urls.map((u) => httpTransportForUrl(u)));
 }
 
 export function getPublicClient(chainId: number, env: Env): PublicClient {
