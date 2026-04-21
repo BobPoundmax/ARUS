@@ -1005,6 +1005,32 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
         nonce,
       });
       txHashes.push(hash);
+      const receipt = await publicClient.waitForTransactionReceipt({
+        hash,
+        pollingInterval: 2_000,
+        timeout: 600_000,
+      });
+      if (receipt.status !== "success") {
+        throw new Error(`chain_tx_reverted:${hash}`);
+      }
+      // #region agent log
+      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "0beca1" },
+        body: JSON.stringify({
+          sessionId: "0beca1",
+          hypothesisId: "H6",
+          location: "server.ts:pk_batch:receipt",
+          message: "tx_mined_before_next",
+          data: {
+            txIndex: txHashes.length - 1,
+            status: receipt.status,
+            blockNumber: receipt.blockNumber.toString(),
+          },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+      // #endregion
       nonce += 1;
     }
 
@@ -1250,6 +1276,33 @@ app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, rep
         nonce: nextNonce,
       });
       txHashes.push(hash);
+      const receipt = await publicClient.waitForTransactionReceipt({
+        hash,
+        pollingInterval: 2_000,
+        timeout: 600_000,
+      });
+      if (receipt.status !== "success") {
+        throw new Error(`chain_tx_reverted:${hash}`);
+      }
+      // #region agent log
+      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "0beca1" },
+        body: JSON.stringify({
+          sessionId: "0beca1",
+          hypothesisId: "H6",
+          location: "server.ts:/positions/mint/execute:receipt",
+          message: "tx_mined_before_next",
+          data: {
+            callIndex: i,
+            explicitNonce: nextNonce,
+            status: receipt.status,
+            blockNumber: receipt.blockNumber.toString(),
+          },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+      // #endregion
       nextNonce += 1;
     }
     return { txHashes, chainId: firstCall.chainId };
