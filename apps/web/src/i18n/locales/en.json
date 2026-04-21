@@ -86,6 +86,8 @@
       "tickOffsetDown": "Ticks below price",
       "tickOffsetUp": "Ticks above price",
       "tickResolved": "Range ticks",
+      "spotPrice": "≈ {{price}} {{quote}} per 1 {{base}}",
+      "flipPriceQuote": "Invert quote",
       "poolMeta": "Pool tick {{tick}}, spacing {{spacing}}",
       "poolStateLoading": "Loading pool…",
       "poolStateError": "Could not load pool state",

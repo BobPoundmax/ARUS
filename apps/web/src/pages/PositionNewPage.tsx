@@ -76,6 +76,45 @@ function mapSortedBalancesToAB(
   };
 }
 
+const Q192_SPOT = 1n << 192n;
+
+function rationalToTrimmedDecimalString(num: bigint, den: bigint, maxFracDigits: number): string | null {
+  if (den === 0n) return null;
+  const negative = num < 0n;
+  let n = negative ? -num : num;
+  const d = den;
+  let whole = n / d;
+  let rem = n % d;
+  if (rem === 0n) return `${negative ? "-" : ""}${whole.toString()}`;
+  let frac = "";
+  let i = 0;
+  while (rem > 0n && i < maxFracDigits) {
+    rem *= 10n;
+    const digit = rem / d;
+    frac += digit.toString();
+    rem %= d;
+    i += 1;
+  }
+  frac = frac.replace(/0+$/, "");
+  if (frac.length === 0) return `${negative ? "-" : ""}${whole.toString()}`;
+  return `${negative ? "-" : ""}${whole.toString()}.${frac}`;
+}
+
+/** Human tokenB per tokenA from slot0 sqrtPriceX96 (token0 < token1 by address). */
+function spotBPerAFromSqrtX96(
+  sqrtPriceX96: bigint,
+  dec0: number,
+  dec1: number,
+  tokenAIsToken0: boolean,
+): { num: bigint; den: bigint } | null {
+  if (sqrtPriceX96 <= 0n) return null;
+  const human1Per0Num = sqrtPriceX96 * sqrtPriceX96 * 10n ** BigInt(dec0);
+  const human1Per0Den = Q192_SPOT * 10n ** BigInt(dec1);
+  if (human1Per0Den === 0n) return null;
+  if (tokenAIsToken0) return { num: human1Per0Num, den: human1Per0Den };
+  return { num: human1Per0Den, den: human1Per0Num };
+}
+
 export function PositionNewPage() {
   const { t } = useTranslation();
   const navigate = useNavigate();
@@ -115,6 +154,8 @@ export function PositionNewPage() {
   const [swapFee, setSwapFee] = useState<number>(500);
   const [swapAmountIn, setSwapAmountIn] = useState<string>("0");
   const [swapAmountOutMin, setSwapAmountOutMin] = useState<string>("0");
+
+  const [priceQuoteInverted, setPriceQuoteInverted] = useState(false);
 
   const hasSwap = useMemo(
     () => Boolean(swapTokenIn && swapTokenOut && swapRouter),
@@ -193,6 +234,10 @@ export function PositionNewPage() {
 
     return () => ac.abort();
   }, [meChainId, tokenASymbol, tokenBSymbol]);
+
+  useEffect(() => {
+    setPriceQuoteInverted(false);
+  }, [meChainId, tokenASymbol, tokenBSymbol, fee]);
 
   useEffect(() => {
     if (fee !== null && !availableFees.includes(fee)) {
@@ -508,6 +553,28 @@ export function PositionNewPage() {
   const labelA = tokenAInfo ? tokenDisplayLabel(tokenAInfo) : "A";
   const labelB = tokenBInfo ? tokenDisplayLabel(tokenBInfo) : "B";
 
+  const spotPriceLine = useMemo(() => {
+    if (!poolState || !tokenAInfo || !tokenBInfo) return null;
+    let sqrt: bigint;
+    try {
+      sqrt = BigInt(poolState.sqrtPriceX96);
+    } catch {
+      return null;
+    }
+    const tokenAIsToken0 = tokenAInfo.address.toLowerCase() < tokenBInfo.address.toLowerCase();
+    const dec0 = tokenAIsToken0 ? tokenAInfo.decimals : tokenBInfo.decimals;
+    const dec1 = tokenAIsToken0 ? tokenBInfo.decimals : tokenAInfo.decimals;
+    const bPerA = spotBPerAFromSqrtX96(sqrt, dec0, dec1, tokenAIsToken0);
+    if (!bPerA) return null;
+    const { num, den } = priceQuoteInverted ? { num: bPerA.den, den: bPerA.num } : bPerA;
+    const priceStr = rationalToTrimmedDecimalString(num, den, 10);
+    if (!priceStr) return null;
+    if (priceQuoteInverted) {
+      return t("positions.new.spotPrice", { price: priceStr, quote: labelA, base: labelB });
+    }
+    return t("positions.new.spotPrice", { price: priceStr, quote: labelB, base: labelA });
+  }, [poolState, tokenAInfo, tokenBInfo, priceQuoteInverted, labelA, labelB, t]);
+
   return (
     <div>
       <h2>{t("positions.new.title")}</h2>
@@ -604,8 +671,16 @@ export function PositionNewPage() {
                 }}
               />
             </label>
+            {poolState && tokenAInfo && tokenBInfo && spotPriceLine ? (
+              <div className="position-new-spot-row muted" style={{ fontSize: "0.875rem" }}>
+                <span className="position-new-spot-text">{spotPriceLine}</span>
+                <button type="button" onClick={() => setPriceQuoteInverted((v) => !v)}>
+                  {t("positions.new.flipPriceQuote")}
+                </button>
+              </div>
+            ) : null}
             {derivedTicks && poolState ? (
-              <p className="muted">
+              <p className="muted position-new-tick-line" style={{ fontSize: "0.875rem" }}>
                 {t("positions.new.tickResolved")}: {derivedTicks.tickLower} / {derivedTicks.tickUpper}
                 {" · "}
                 {t("positions.new.poolMeta", {
@@ -617,42 +692,48 @@ export function PositionNewPage() {
           </>
         ) : null}
 
-        <div className="row" style={{ alignItems: "flex-start" }}>
-          <div className="stack" style={{ flex: 1 }}>
+        <div className="position-new-amounts-row">
+          <div className="position-new-amount-col">
             <span className="muted">
               {t("positions.new.amountA")} ({labelA})
             </span>
-            <input
-              value={amountADesired}
-              onChange={(e) => setAmountADesired(e.target.value)}
-              placeholder={labelA}
-              inputMode="decimal"
-            />
-            <button
-              type="button"
-              disabled={!derivedTicks || !poolState || !balancesApi}
-              onClick={() => applyMax("A")}
-            >
-              {t("positions.new.max")}
-            </button>
+            <div className="position-new-amount-input-row">
+              <input
+                type="text"
+                value={amountADesired}
+                onChange={(e) => setAmountADesired(e.target.value)}
+                placeholder={labelA}
+                inputMode="decimal"
+              />
+              <button
+                type="button"
+                disabled={!derivedTicks || !poolState || !balancesApi}
+                onClick={() => applyMax("A")}
+              >
+                {t("positions.new.max")}
+              </button>
+            </div>
           </div>
-          <div className="stack" style={{ flex: 1 }}>
+          <div className="position-new-amount-col">
             <span className="muted">
               {t("positions.new.amountB")} ({labelB})
             </span>
-            <input
-              value={amountBDesired}
-              onChange={(e) => setAmountBDesired(e.target.value)}
-              placeholder={labelB}
-              inputMode="decimal"
-            />
-            <button
-              type="button"
-              disabled={!derivedTicks || !poolState || !balancesApi}
-              onClick={() => applyMax("B")}
-            >
-              {t("positions.new.max")}
-            </button>
+            <div className="position-new-amount-input-row">
+              <input
+                type="text"
+                value={amountBDesired}
+                onChange={(e) => setAmountBDesired(e.target.value)}
+                placeholder={labelB}
+                inputMode="decimal"
+              />
+              <button
+                type="button"
+                disabled={!derivedTicks || !poolState || !balancesApi}
+                onClick={() => applyMax("B")}
+              >
+                {t("positions.new.max")}
+              </button>
+            </div>
           </div>
         </div>
 

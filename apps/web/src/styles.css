@@ -339,3 +339,61 @@ button:disabled {
   opacity: 0.5;
   cursor: not-allowed;
 }
+
+/* Create position: two amount columns shrink/wrap without overflowing (TMA / narrow viewports). */
+.position-new-amounts-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  align-items: flex-start;
+  width: 100%;
+  min-width: 0;
+}
+
+.position-new-amount-col {
+  flex: 1 1 12rem;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.position-new-amount-input-row {
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 0.5rem;
+  min-width: 0;
+  width: 100%;
+}
+
+.position-new-amount-input-row input {
+  flex: 1 1 0;
+  min-width: 0;
+  width: auto;
+}
+
+.position-new-amount-input-row button {
+  flex-shrink: 0;
+  white-space: nowrap;
+}
+
+.position-new-spot-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem 0.75rem;
+  min-width: 0;
+}
+
+.position-new-spot-row .position-new-spot-text {
+  flex: 1 1 10rem;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}
+
+.position-new-tick-line {
+  overflow-wrap: anywhere;
+  word-break: break-word;
+}

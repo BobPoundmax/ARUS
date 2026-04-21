@@ -86,6 +86,8 @@
       "tickOffsetDown": "Тиков ниже цены",
       "tickOffsetUp": "Тиков выше цены",
       "tickResolved": "Тики диапазона",
+      "spotPrice": "≈ {{price}} {{quote}} за 1 {{base}}",
+      "flipPriceQuote": "Перевернуть котировку",
       "poolMeta": "Тик пула {{tick}}, шаг {{spacing}}",
       "poolStateLoading": "Загрузка пула…",
       "poolStateError": "Не удалось загрузить состояние пула",
