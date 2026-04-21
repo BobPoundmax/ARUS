@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { getTokenBySymbol, getTokens, type FeeTier, type TokenInfo, type TokenSymbol } from "@arus/contracts";
@@ -32,6 +32,19 @@ function formatWeiToDecimal(wei: bigint, decimals: number): string {
   if (frac === 0n) return `${neg ? "-" : ""}${whole.toString()}`;
   let fracStr = frac.toString().padStart(decimals, "0").replace(/0+$/, "");
   return `${neg ? "-" : ""}${whole.toString()}.${fracStr}`;
+}
+
+/** Shorter UI for shortfall lines (trim noise from wei diffs). */
+function formatShortfallWei(wei: bigint, decimals: number, maxFrac = 8): string {
+  const raw = formatWeiToDecimal(wei, decimals);
+  const neg = raw.startsWith("-");
+  const s = neg ? raw.slice(1) : raw;
+  const [w, frac = ""] = s.split(".");
+  if (!frac) return neg ? `-${w}` : w;
+  let f = frac.replace(/0+$/, "");
+  if (f.length > maxFrac) f = f.slice(0, maxFrac).replace(/0+$/, "");
+  if (f.length === 0) return neg ? `-${w}` : w;
+  return neg ? `-${w}.${f}` : `${w}.${f}`;
 }
 
 /** Human decimal string → wei; rejects negatives and invalid characters. */
@@ -74,6 +87,40 @@ function mapSortedBalancesToAB(
     balanceAWei: BigInt(aIsToken0 ? api.balance0 : api.balance1),
     balanceBWei: BigInt(aIsToken0 ? api.balance1 : api.balance0),
   };
+}
+
+/**
+ * Given a fixed desired amount on side A or B (in wei), returns the paired token's wei for the
+ * same v3 liquidity at the current pool price and tick range (same math as MAX, without balance cap).
+ */
+function computeCounterpartyWeiForRange(
+  side: "A" | "B",
+  weiFixed: bigint,
+  tokenAInfo: TokenInfo,
+  tokenBInfo: TokenInfo,
+  tickLower: number,
+  tickUpper: number,
+  sqrtPriceX96: bigint,
+): bigint | null {
+  if (weiFixed < 0n) return null;
+  const sqrtP = sqrtPriceX96;
+  const sqrtL = getSqrtRatioAtTick(tickLower);
+  const sqrtU = getSqrtRatioAtTick(tickUpper);
+  const [token0] = sortTokensLowercase(tokenAInfo.address, tokenBInfo.address);
+  const aIsToken0 = token0.toLowerCase() === tokenAInfo.address.toLowerCase();
+
+  if (side === "A") {
+    const amount0Desired = aIsToken0 ? weiFixed : UINT256_MAX;
+    const amount1Desired = aIsToken0 ? UINT256_MAX : weiFixed;
+    const L = getLiquidityForAmounts(sqrtP, sqrtL, sqrtU, amount0Desired, amount1Desired);
+    const { amount0, amount1 } = getAmountsForLiquidity(sqrtP, tickLower, tickUpper, L);
+    return aIsToken0 ? amount1 : amount0;
+  }
+  const amount0Desired = aIsToken0 ? UINT256_MAX : weiFixed;
+  const amount1Desired = aIsToken0 ? weiFixed : UINT256_MAX;
+  const L = getLiquidityForAmounts(sqrtP, sqrtL, sqrtU, amount0Desired, amount1Desired);
+  const { amount0, amount1 } = getAmountsForLiquidity(sqrtP, tickLower, tickUpper, L);
+  return aIsToken0 ? amount0 : amount1;
 }
 
 const Q192_SPOT = 1n << 192n;
@@ -145,6 +192,9 @@ export function PositionNewPage() {
 
   const [amountADesired, setAmountADesired] = useState<string>("0");
   const [amountBDesired, setAmountBDesired] = useState<string>("0");
+  /** Which side the user last edited; drives proportional fill of the other side (independent of balance). */
+  const [amountLead, setAmountLead] = useState<"A" | "B" | null>(null);
+  const amountSyncIgnoreRef = useRef(false);
   const amountAMin = "0";
   const amountBMin = "0";
 
@@ -237,6 +287,12 @@ export function PositionNewPage() {
 
   useEffect(() => {
     setPriceQuoteInverted(false);
+  }, [meChainId, tokenASymbol, tokenBSymbol, fee]);
+
+  useEffect(() => {
+    setAmountLead(null);
+    setAmountADesired("0");
+    setAmountBDesired("0");
   }, [meChainId, tokenASymbol, tokenBSymbol, fee]);
 
   useEffect(() => {
@@ -366,39 +422,55 @@ export function PositionNewPage() {
     return { parseOk: true, shortA, shortB };
   }, [amountADesired, amountBDesired, balancesApi, tokenAInfo, tokenBInfo]);
 
+  useEffect(() => {
+    if (!tokenAInfo || !tokenBInfo || !derivedTicks || !poolState) return;
+    if (amountLead === null) return;
+    if (amountSyncIgnoreRef.current) {
+      amountSyncIgnoreRef.current = false;
+      return;
+    }
+
+    const sqrtP = BigInt(poolState.sqrtPriceX96);
+    const { tickLower, tickUpper } = derivedTicks;
+
+    if (amountLead === "A") {
+      const weiA = parseDecimalToWei(amountADesired, tokenAInfo.decimals);
+      if (weiA === null) return;
+      const other = computeCounterpartyWeiForRange("A", weiA, tokenAInfo, tokenBInfo, tickLower, tickUpper, sqrtP);
+      if (other === null) return;
+      const nextB = formatWeiToDecimal(other, tokenBInfo.decimals);
+      if (nextB === amountBDesired) return;
+      amountSyncIgnoreRef.current = true;
+      setAmountBDesired(nextB);
+      return;
+    }
+
+    const weiB = parseDecimalToWei(amountBDesired, tokenBInfo.decimals);
+    if (weiB === null) return;
+    const other = computeCounterpartyWeiForRange("B", weiB, tokenAInfo, tokenBInfo, tickLower, tickUpper, sqrtP);
+    if (other === null) return;
+    const nextA = formatWeiToDecimal(other, tokenAInfo.decimals);
+    if (nextA === amountADesired) return;
+    amountSyncIgnoreRef.current = true;
+    setAmountADesired(nextA);
+  }, [amountLead, amountADesired, amountBDesired, tokenAInfo, tokenBInfo, derivedTicks, poolState]);
+
   function applyMax(side: "A" | "B") {
     if (!tokenAInfo || !tokenBInfo || !derivedTicks || !poolState || !balancesApi) return;
     const { balanceAWei, balanceBWei } = mapSortedBalancesToAB(tokenAInfo, tokenBInfo, balancesApi);
     const sqrtP = BigInt(poolState.sqrtPriceX96);
-    const sqrtL = getSqrtRatioAtTick(derivedTicks.tickLower);
-    const sqrtU = getSqrtRatioAtTick(derivedTicks.tickUpper);
-    const [token0] = sortTokensLowercase(tokenAInfo.address, tokenBInfo.address);
-    const aIsToken0 = token0.toLowerCase() === tokenAInfo.address.toLowerCase();
+    const { tickLower, tickUpper } = derivedTicks;
 
     if (side === "A") {
-      const amount0Desired = aIsToken0 ? balanceAWei : UINT256_MAX;
-      const amount1Desired = aIsToken0 ? UINT256_MAX : balanceAWei;
-      const L = getLiquidityForAmounts(sqrtP, sqrtL, sqrtU, amount0Desired, amount1Desired);
-      const { amount0, amount1 } = getAmountsForLiquidity(
-        sqrtP,
-        derivedTicks.tickLower,
-        derivedTicks.tickUpper,
-        L,
-      );
-      const bWei = aIsToken0 ? amount1 : amount0;
+      const bWei = computeCounterpartyWeiForRange("A", balanceAWei, tokenAInfo, tokenBInfo, tickLower, tickUpper, sqrtP);
+      if (bWei === null) return;
+      setAmountLead("A");
       setAmountADesired(formatWeiToDecimal(balanceAWei, tokenAInfo.decimals));
       setAmountBDesired(formatWeiToDecimal(bWei, tokenBInfo.decimals));
     } else {
-      const amount0Desired = aIsToken0 ? UINT256_MAX : balanceBWei;
-      const amount1Desired = aIsToken0 ? balanceBWei : UINT256_MAX;
-      const L = getLiquidityForAmounts(sqrtP, sqrtL, sqrtU, amount0Desired, amount1Desired);
-      const { amount0, amount1 } = getAmountsForLiquidity(
-        sqrtP,
-        derivedTicks.tickLower,
-        derivedTicks.tickUpper,
-        L,
-      );
-      const aWei = aIsToken0 ? amount0 : amount1;
+      const aWei = computeCounterpartyWeiForRange("B", balanceBWei, tokenAInfo, tokenBInfo, tickLower, tickUpper, sqrtP);
+      if (aWei === null) return;
+      setAmountLead("B");
       setAmountBDesired(formatWeiToDecimal(balanceBWei, tokenBInfo.decimals));
       setAmountADesired(formatWeiToDecimal(aWei, tokenAInfo.decimals));
     }
@@ -701,7 +773,10 @@ export function PositionNewPage() {
               <input
                 type="text"
                 value={amountADesired}
-                onChange={(e) => setAmountADesired(e.target.value)}
+                onChange={(e) => {
+                  setAmountADesired(e.target.value);
+                  setAmountLead("A");
+                }}
                 placeholder={labelA}
                 inputMode="decimal"
               />
@@ -713,6 +788,14 @@ export function PositionNewPage() {
                 {t("positions.new.max")}
               </button>
             </div>
+            {tokenAInfo && balancesApi && deficitLines.parseOk && deficitLines.shortA !== null ? (
+              <span className="arus-deficit" style={{ fontSize: "0.8125rem" }}>
+                {t("positions.new.shortBy", {
+                  amount: formatShortfallWei(deficitLines.shortA, tokenAInfo.decimals),
+                  symbol: labelA,
+                })}
+              </span>
+            ) : null}
           </div>
           <div className="position-new-amount-col">
             <span className="muted">
@@ -722,7 +805,10 @@ export function PositionNewPage() {
               <input
                 type="text"
                 value={amountBDesired}
-                onChange={(e) => setAmountBDesired(e.target.value)}
+                onChange={(e) => {
+                  setAmountBDesired(e.target.value);
+                  setAmountLead("B");
+                }}
                 placeholder={labelB}
                 inputMode="decimal"
               />
@@ -734,31 +820,23 @@ export function PositionNewPage() {
                 {t("positions.new.max")}
               </button>
             </div>
-          </div>
-        </div>
-
-        {tokenAInfo && tokenBInfo && balancesApi && deficitLines.parseOk ? (
-          <div className="stack muted" style={{ fontSize: "0.875rem" }}>
-            {deficitLines.shortA !== null ? (
-              <span className="arus-deficit">
+            {tokenBInfo && balancesApi && deficitLines.parseOk && deficitLines.shortB !== null ? (
+              <span className="arus-deficit" style={{ fontSize: "0.8125rem" }}>
                 {t("positions.new.shortBy", {
-                  amount: formatWeiToDecimal(deficitLines.shortA, tokenAInfo.decimals),
-                  symbol: labelA,
-                })}
-              </span>
-            ) : null}
-            {deficitLines.shortB !== null ? (
-              <span className="arus-deficit">
-                {t("positions.new.shortBy", {
-                  amount: formatWeiToDecimal(deficitLines.shortB, tokenBInfo.decimals),
+                  amount: formatShortfallWei(deficitLines.shortB, tokenBInfo.decimals),
                   symbol: labelB,
                 })}
               </span>
             ) : null}
-            {deficitLines.shortA === null && deficitLines.shortB === null ? (
-              <span>{t("positions.new.sufficientBalance")}</span>
-            ) : null}
           </div>
+        </div>
+
+        {tokenAInfo && tokenBInfo && balancesApi && deficitLines.parseOk ? (
+          deficitLines.shortA === null && deficitLines.shortB === null ? (
+            <p className="muted" style={{ fontSize: "0.875rem", marginTop: "0.35rem" }}>
+              {t("positions.new.sufficientBalance")}
+            </p>
+          ) : null
         ) : null}
 
         <details>
