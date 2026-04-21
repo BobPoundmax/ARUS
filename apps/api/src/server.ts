@@ -10,7 +10,7 @@ import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { privateKeyToAccount } from "viem/accounts";
-import { isAddress } from "viem";
+import { isAddress, type Chain, type WalletClient } from "viem";
 import { z } from "zod";
 import { jobs, positions, profiles, users, walletNativeBalances, wallets } from "./db/schema.js";
 import { createDb } from "./db/client.js";
@@ -54,6 +54,23 @@ function normalizePrivateKeyInput(raw: string): { ok: true; pk: `0x${string}` } 
   const hex = s.startsWith("0x") || s.startsWith("0X") ? s.slice(2) : s;
   if (!/^[0-9a-fA-F]{64}$/.test(hex)) return { ok: false };
   return { ok: true, pk: `0x${hex.toLowerCase()}` as `0x${string}` };
+}
+
+/** Sequential PK sends must pass explicit nonces; otherwise RPC can reuse the same nonce before prior txs land → replacement underpriced. */
+async function sendPkTxWithExplicitNonce(
+  walletClient: WalletClient,
+  account: ReturnType<typeof privateKeyToAccount>,
+  chain: Chain,
+  tx: { to: `0x${string}`; data: `0x${string}`; value: bigint; nonce: number },
+): Promise<`0x${string}`> {
+  return walletClient.sendTransaction({
+    account,
+    chain,
+    to: tx.to,
+    data: tx.data,
+    value: tx.value,
+    nonce: tx.nonce,
+  });
 }
 
 async function revokeAllActiveWalletsForUser(userId: string) {
@@ -914,6 +931,7 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
 
   try {
     const walletClient = getWalletClient(p.chainId, env, pkHex);
+    const publicClient = getPublicClient(p.chainId, env);
 
     if (body.data.operation === "collect") {
       const call = encodeCollectCalldata(p.chainId, tokenId, recipient);
@@ -975,15 +993,19 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
           ].flat();
 
     const txHashes: string[] = [];
+    let nonce = await publicClient.getTransactionCount({
+      address: derived.address,
+      blockTag: "latest",
+    });
     for (const call of txCalls) {
-      const hash = await walletClient.sendTransaction({
-        account: derived,
-        chain,
+      const hash = await sendPkTxWithExplicitNonce(walletClient, derived, chain, {
         to: call.to,
         data: call.data,
         value: call.value,
+        nonce,
       });
       txHashes.push(hash);
+      nonce += 1;
     }
 
     return { txHashes, chainId: p.chainId, operation: body.data.operation };
@@ -1159,6 +1181,10 @@ app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, rep
     const publicClient = getPublicClient(firstCall.chainId, env);
     const txHashes: string[] = [];
     const calls = body.data.calls;
+    let nextNonce = await publicClient.getTransactionCount({
+      address: derived.address,
+      blockTag: "latest",
+    });
     // #region agent log
     fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
       method: "POST",
@@ -1168,7 +1194,7 @@ app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, rep
         hypothesisId: "H2",
         location: "server.ts:/positions/mint/execute",
         message: "mint_execute_calls",
-        data: { callCount: calls.length, chainId: firstCall.chainId },
+        data: { callCount: calls.length, chainId: firstCall.chainId, startingNonce: nextNonce },
         timestamp: Date.now(),
       }),
     }).catch(() => {});
@@ -1204,6 +1230,7 @@ app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, rep
           message: "pre_send_nonce_and_fees",
           data: {
             callIndex: i,
+            explicitNonce: nextNonce,
             toPrefix: String(call.to).slice(0, 14),
             dataSelector: String(call.data).slice(0, 12),
             pendingNonce,
@@ -1216,14 +1243,14 @@ app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, rep
         }),
       }).catch(() => {});
       // #endregion
-      const hash = await walletClient.sendTransaction({
-        account: derived,
-        chain,
+      const hash = await sendPkTxWithExplicitNonce(walletClient, derived, chain, {
         to: call.to as `0x${string}`,
         data: call.data as `0x${string}`,
         value,
+        nonce: nextNonce,
       });
       txHashes.push(hash);
+      nextNonce += 1;
     }
     return { txHashes, chainId: firstCall.chainId };
   } catch (e) {
