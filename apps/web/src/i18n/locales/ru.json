@@ -61,11 +61,13 @@
       "manualRebalanceHint": "Запустить ребаланс сейчас для этой позиции",
       "autoRebalanceSettings": "Настройки",
       "autoRebalanceSettingsHint": "Открыть настройки авторебаланса",
+      "ticksBelowPrice": "Тиков ниже цены",
+      "ticksAbovePrice": "Тиков выше цены",
       "bufferTicks": "Буфер (тики)",
-      "saveBufferTicks": "Сохранить буфер",
+      "saveAutoSettings": "Сохранить настройки",
       "cancel": "Отмена",
-      "bufferInvalid": "Буфер в тиках должен быть целым числом >= 0.",
-      "bufferSaved": "Буфер сохранен."
+      "autoSettingsInvalid": "Тики ниже цены, тики выше цены и буфер должны быть целыми числами >= 0.",
+      "autoSettingsSaved": "Настройки авторебаланса сохранены."
     },
     "new": {
       "title": "Создание позиции",

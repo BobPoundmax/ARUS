@@ -19,6 +19,7 @@ export type PositionOnchainSnapshot = {
   poolAddress: `0x${string}` | null;
   sqrtPriceX96: string | null;
   poolTick: number | null;
+  tickSpacing: number | null;
   poolLiquidity: string | null;
   amount0: string;
   amount1: string;
@@ -81,6 +82,7 @@ export async function readPositionSnapshot(
   let poolAddress: `0x${string}` | null = null;
   let sqrtPriceX96: string | null = null;
   let poolTick: number | null = null;
+  let tickSpacing: number | null = null;
   let poolLiquidity: string | null = null;
 
   const pool = await client.readContract({
@@ -99,6 +101,12 @@ export async function readPositionSnapshot(
     });
     sqrtPriceX96 = slot0[0].toString();
     poolTick = Number(slot0[1]);
+    const spacing = await client.readContract({
+      address: pool,
+      abi: poolAbi,
+      functionName: "tickSpacing",
+    });
+    tickSpacing = Number(spacing);
     const liq = await client.readContract({
       address: pool,
       abi: poolAbi,
@@ -134,6 +142,7 @@ export async function readPositionSnapshot(
     poolAddress,
     sqrtPriceX96,
     poolTick,
+    tickSpacing,
     poolLiquidity,
     amount0,
     amount1,

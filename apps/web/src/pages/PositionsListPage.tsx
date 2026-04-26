@@ -62,6 +62,8 @@ type SyncSnapshot = {
 type AutoRebalanceSettings = {
   enabled: boolean;
   bufferTicks: number | null;
+  ticksBelowPrice: number | null;
+  ticksAbovePrice: number | null;
 };
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -134,22 +136,39 @@ function parseAutoRebalanceSettings(automation: unknown): AutoRebalanceSettings 
   const auto = asRecord(automationObj?.autoRebalance);
   const enabled = typeof auto?.enabled === "boolean" ? auto.enabled : false;
   const rawBuffer = asNumber(auto?.bufferTicks);
+  const rawTicksBelow = asNumber(auto?.ticksBelowPrice);
+  const rawTicksAbove = asNumber(auto?.ticksAbovePrice);
   const bufferTicks =
     rawBuffer !== null && Number.isFinite(rawBuffer)
       ? Math.max(0, Math.trunc(rawBuffer))
       : null;
-  return { enabled, bufferTicks };
+  const ticksBelowPrice =
+    rawTicksBelow !== null && Number.isFinite(rawTicksBelow)
+      ? Math.max(0, Math.trunc(rawTicksBelow))
+      : null;
+  const ticksAbovePrice =
+    rawTicksAbove !== null && Number.isFinite(rawTicksAbove)
+      ? Math.max(0, Math.trunc(rawTicksAbove))
+      : null;
+  return { enabled, bufferTicks, ticksBelowPrice, ticksAbovePrice };
 }
 
 function buildNextAutomation(
   automation: unknown,
-  patch: Partial<{ enabled: boolean; bufferTicks: number }>,
+  patch: Partial<{
+    enabled: boolean;
+    bufferTicks: number;
+    ticksBelowPrice: number;
+    ticksAbovePrice: number;
+  }>,
 ): Record<string, unknown> {
   const automationObj = asRecord(automation) ?? {};
   const prevAuto = asRecord(automationObj.autoRebalance) ?? {};
   const nextAuto: Record<string, unknown> = { ...prevAuto };
   if (patch.enabled !== undefined) nextAuto.enabled = patch.enabled;
   if (patch.bufferTicks !== undefined) nextAuto.bufferTicks = patch.bufferTicks;
+  if (patch.ticksBelowPrice !== undefined) nextAuto.ticksBelowPrice = patch.ticksBelowPrice;
+  if (patch.ticksAbovePrice !== undefined) nextAuto.ticksAbovePrice = patch.ticksAbovePrice;
   return {
     ...automationObj,
     autoRebalance: nextAuto,
@@ -304,7 +323,9 @@ export function PositionsListPage() {
   const [rowBusy, setRowBusy] = useState<Record<string, boolean>>({});
   const [rowMessages, setRowMessages] = useState<Record<string, string | null>>({});
   const [settingsOpenId, setSettingsOpenId] = useState<string | null>(null);
-  const [bufferDraftById, setBufferDraftById] = useState<Record<string, string>>({});
+  const [settingsDraftById, setSettingsDraftById] = useState<
+    Record<string, { bufferTicks: string; ticksBelowPrice: string; ticksAbovePrice: string }>
+  >({});
   const autoSyncStateRef = useRef<{ chainId: number | null; at: number }>({
     chainId: null,
     at: 0,
@@ -519,7 +540,12 @@ export function PositionsListPage() {
   const persistAutoRebalance = useCallback(
     async (
       position: ApiPosition,
-      patch: Partial<{ enabled: boolean; bufferTicks: number }>,
+      patch: Partial<{
+        enabled: boolean;
+        bufferTicks: number;
+        ticksBelowPrice: number;
+        ticksAbovePrice: number;
+      }>,
     ): Promise<void> => {
       const nextAutomation = buildNextAutomation(position.automation, patch);
       const res = await apiFetch(`/positions/${position.id}`, {
@@ -549,6 +575,8 @@ export function PositionsListPage() {
       await persistAutoRebalance(position, {
         enabled: nextEnabled,
         bufferTicks: auto.bufferTicks ?? 0,
+        ticksBelowPrice: auto.ticksBelowPrice ?? 0,
+        ticksAbovePrice: auto.ticksAbovePrice ?? 0,
       });
       setRowMessages((prev) => ({
         ...prev,
@@ -564,12 +592,27 @@ export function PositionsListPage() {
     }
   }
 
-  async function saveBufferTicks(position: ApiPosition) {
+  async function saveAutoRebalanceSettings(position: ApiPosition) {
     const positionId = position.id;
-    const raw = (bufferDraftById[positionId] ?? "").trim();
-    const parsed = Number(raw);
-    if (!raw || !Number.isInteger(parsed) || parsed < 0) {
-      setRowMessages((prev) => ({ ...prev, [positionId]: t("positions.list.bufferInvalid") }));
+    const draft = settingsDraftById[positionId] ?? {
+      bufferTicks: "",
+      ticksBelowPrice: "",
+      ticksAbovePrice: "",
+    };
+    const rawBuffer = draft.bufferTicks.trim();
+    const rawTicksBelow = draft.ticksBelowPrice.trim();
+    const rawTicksAbove = draft.ticksAbovePrice.trim();
+    const parsedBuffer = Number(rawBuffer);
+    const parsedTicksBelow = Number(rawTicksBelow);
+    const parsedTicksAbove = Number(rawTicksAbove);
+    const isNonNegativeInt = (value: number, raw: string) =>
+      raw.length > 0 && Number.isInteger(value) && value >= 0;
+    if (
+      !isNonNegativeInt(parsedBuffer, rawBuffer) ||
+      !isNonNegativeInt(parsedTicksBelow, rawTicksBelow) ||
+      !isNonNegativeInt(parsedTicksAbove, rawTicksAbove)
+    ) {
+      setRowMessages((prev) => ({ ...prev, [positionId]: t("positions.list.autoSettingsInvalid") }));
       return;
     }
 
@@ -579,10 +622,12 @@ export function PositionsListPage() {
       const auto = parseAutoRebalanceSettings(position.automation);
       await persistAutoRebalance(position, {
         enabled: auto.enabled,
-        bufferTicks: parsed,
+        bufferTicks: parsedBuffer,
+        ticksBelowPrice: parsedTicksBelow,
+        ticksAbovePrice: parsedTicksAbove,
       });
       setSettingsOpenId(null);
-      setRowMessages((prev) => ({ ...prev, [positionId]: t("positions.list.bufferSaved") }));
+      setRowMessages((prev) => ({ ...prev, [positionId]: t("positions.list.autoSettingsSaved") }));
     } catch (error) {
       const message = error instanceof Error && error.message ? error.message : t("errors.generic");
       setRowMessages((prev) => ({ ...prev, [positionId]: message }));
@@ -597,9 +642,13 @@ export function PositionsListPage() {
       return;
     }
     const auto = parseAutoRebalanceSettings(position.automation);
-    setBufferDraftById((prev) => ({
+    setSettingsDraftById((prev) => ({
       ...prev,
-      [position.id]: auto.bufferTicks !== null ? String(auto.bufferTicks) : "",
+      [position.id]: {
+        bufferTicks: auto.bufferTicks !== null ? String(auto.bufferTicks) : "0",
+        ticksBelowPrice: auto.ticksBelowPrice !== null ? String(auto.ticksBelowPrice) : "0",
+        ticksAbovePrice: auto.ticksAbovePrice !== null ? String(auto.ticksAbovePrice) : "0",
+      },
     }));
     setSettingsOpenId(position.id);
   }
@@ -909,14 +958,54 @@ export function PositionsListPage() {
                 {isSettingsOpen ? (
                   <div className="position-settings">
                     <label className="position-settings-field">
+                      <span className="muted">{t("positions.list.ticksBelowPrice")}</span>
+                      <input
+                        inputMode="numeric"
+                        value={settingsDraftById[p.id]?.ticksBelowPrice ?? ""}
+                        onChange={(event) =>
+                          setSettingsDraftById((prev) => ({
+                            ...prev,
+                            [p.id]: {
+                              bufferTicks: prev[p.id]?.bufferTicks ?? "",
+                              ticksBelowPrice: event.target.value,
+                              ticksAbovePrice: prev[p.id]?.ticksAbovePrice ?? "",
+                            },
+                          }))
+                        }
+                        placeholder="0"
+                      />
+                    </label>
+                    <label className="position-settings-field">
+                      <span className="muted">{t("positions.list.ticksAbovePrice")}</span>
+                      <input
+                        inputMode="numeric"
+                        value={settingsDraftById[p.id]?.ticksAbovePrice ?? ""}
+                        onChange={(event) =>
+                          setSettingsDraftById((prev) => ({
+                            ...prev,
+                            [p.id]: {
+                              bufferTicks: prev[p.id]?.bufferTicks ?? "",
+                              ticksBelowPrice: prev[p.id]?.ticksBelowPrice ?? "",
+                              ticksAbovePrice: event.target.value,
+                            },
+                          }))
+                        }
+                        placeholder="0"
+                      />
+                    </label>
+                    <label className="position-settings-field">
                       <span className="muted">{t("positions.list.bufferTicks")}</span>
                       <input
                         inputMode="numeric"
-                        value={bufferDraftById[p.id] ?? ""}
+                        value={settingsDraftById[p.id]?.bufferTicks ?? ""}
                         onChange={(event) =>
-                          setBufferDraftById((prev) => ({
+                          setSettingsDraftById((prev) => ({
                             ...prev,
-                            [p.id]: event.target.value,
+                            [p.id]: {
+                              bufferTicks: event.target.value,
+                              ticksBelowPrice: prev[p.id]?.ticksBelowPrice ?? "",
+                              ticksAbovePrice: prev[p.id]?.ticksAbovePrice ?? "",
+                            },
                           }))
                         }
                         placeholder="0"
@@ -925,9 +1014,9 @@ export function PositionsListPage() {
                     <button
                       type="button"
                       disabled={isBusy}
-                      onClick={() => void saveBufferTicks(p)}
+                      onClick={() => void saveAutoRebalanceSettings(p)}
                     >
-                      {t("positions.list.saveBufferTicks")}
+                      {t("positions.list.saveAutoSettings")}
                     </button>
                     <button
                       type="button"

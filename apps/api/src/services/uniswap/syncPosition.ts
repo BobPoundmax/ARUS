@@ -44,6 +44,7 @@ export async function syncPositionFromChain(
     uncollectedFees1: snap.uncollectedFees1,
     sqrtPriceX96: snap.sqrtPriceX96,
     poolTick: snap.poolTick,
+    tickSpacing: snap.tickSpacing,
     poolLiquidity: snap.poolLiquidity,
     amount0: snap.amount0,
     amount1: snap.amount1,

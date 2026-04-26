@@ -24,6 +24,7 @@ import {
   getUniswapV3Addresses,
   type TokenSymbol,
 } from "@arus/contracts";
+import { MAX_TICK, MIN_TICK } from "@arus/domain";
 import { getChain, getPublicClient, getWalletClient } from "./lib/rpc.js";
 import { parseInitDataUser, validateTelegramInitData } from "./lib/telegram.js";
 import { makeAuthMiddleware } from "./middleware/auth.js";
@@ -37,6 +38,11 @@ import {
 } from "./services/uniswap/calldata.js";
 import { discoverNpmTokenIds } from "./services/uniswap/discover.js";
 import { collectMissingOwnedActivePositionIds } from "./services/uniswap/positionStatus.js";
+import {
+  computeAutoRebalanceTickRange,
+  parseAutoRebalanceSettings,
+  parseSyncSnapshot,
+} from "./services/uniswap/autoRebalance.js";
 import { syncPositionFromChain } from "./services/uniswap/syncPosition.js";
 import { runWorkerTick } from "./worker/runTick.js";
 import { runMigrations } from "./migrate.js";
@@ -731,8 +737,29 @@ app.get("/positions/:id", { preHandler: requireUser }, async (req, reply) => {
 
 app.patch("/positions/:id", { preHandler: requireUser }, async (req, reply) => {
   const id = (req.params as { id: string }).id;
+  const autoRebalanceSchema = z
+    .object({
+      enabled: z.boolean().optional(),
+      bufferTicks: z.number().int().min(0).optional(),
+      ticksBelowPrice: z.number().int().min(0).optional(),
+      ticksAbovePrice: z.number().int().min(0).optional(),
+    })
+    .passthrough();
+  const automationSchema = z
+    .record(z.unknown())
+    .superRefine((value, ctx) => {
+      if (!Object.prototype.hasOwnProperty.call(value, "autoRebalance")) return;
+      const parsed = autoRebalanceSchema.safeParse(value.autoRebalance);
+      if (!parsed.success) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: "invalid_auto_rebalance",
+          path: ["autoRebalance"],
+        });
+      }
+    });
   const body = z
-    .object({ label: z.string().optional(), automation: z.record(z.unknown()).optional() })
+    .object({ label: z.string().optional(), automation: automationSchema.optional() })
     .safeParse(req.body);
   if (!body.success) return reply.status(400).send({ error: "invalid_body" });
   const upd: { label?: string; automation?: Record<string, unknown> } = {};
@@ -869,8 +896,19 @@ app.post("/positions/:id/prepare", { preHandler: requireUser }, async (req, repl
     const token0 = syncSnapshot.token0 as `0x${string}`;
     const token1 = syncSnapshot.token1 as `0x${string}`;
     const fee = Number(syncSnapshot.fee ?? 0);
-    const tickLower = Number(syncSnapshot.tickLower ?? 0);
-    const tickUpper = Number(syncSnapshot.tickUpper ?? 0);
+    const auto = parseAutoRebalanceSettings(p.automation);
+    const syncLike = parseSyncSnapshot(p.automation);
+    const computedRange = computeAutoRebalanceTickRange(syncLike, auto);
+    const fallbackTickLower = Number(syncSnapshot.tickLower ?? 0);
+    const fallbackTickUpper = Number(syncSnapshot.tickUpper ?? 0);
+    const tickLower = computedRange?.tickLower ?? fallbackTickLower;
+    const tickUpper = computedRange?.tickUpper ?? fallbackTickUpper;
+    if (!Number.isInteger(tickLower) || !Number.isInteger(tickUpper) || tickLower >= tickUpper) {
+      return reply.status(400).send({ error: "invalid_rebalance_tick_range" });
+    }
+    if (tickLower < MIN_TICK || tickUpper > MAX_TICK) {
+      return reply.status(400).send({ error: "rebalance_tick_range_out_of_bounds" });
+    }
     const amount0Desired = BigInt(String(syncSnapshot.tokensOwed0 ?? "0"));
     const amount1Desired = BigInt(String(syncSnapshot.tokensOwed1 ?? "0"));
 
@@ -991,8 +1029,19 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
               const token0 = syncSnapshot.token0 as `0x${string}`;
               const token1 = syncSnapshot.token1 as `0x${string}`;
               const fee = Number(syncSnapshot.fee ?? 0);
-              const tickLower = Number(syncSnapshot.tickLower ?? 0);
-              const tickUpper = Number(syncSnapshot.tickUpper ?? 0);
+              const auto = parseAutoRebalanceSettings(p.automation);
+              const syncLike = parseSyncSnapshot(p.automation);
+              const computedRange = computeAutoRebalanceTickRange(syncLike, auto);
+              const fallbackTickLower = Number(syncSnapshot.tickLower ?? 0);
+              const fallbackTickUpper = Number(syncSnapshot.tickUpper ?? 0);
+              const tickLower = computedRange?.tickLower ?? fallbackTickLower;
+              const tickUpper = computedRange?.tickUpper ?? fallbackTickUpper;
+              if (!Number.isInteger(tickLower) || !Number.isInteger(tickUpper) || tickLower >= tickUpper) {
+                throw new Error("invalid_rebalance_tick_range");
+              }
+              if (tickLower < MIN_TICK || tickUpper > MAX_TICK) {
+                throw new Error("rebalance_tick_range_out_of_bounds");
+              }
               const amount0Desired = BigInt(String(syncSnapshot.tokensOwed0 ?? "0"));
               const amount1Desired = BigInt(String(syncSnapshot.tokensOwed1 ?? "0"));
 

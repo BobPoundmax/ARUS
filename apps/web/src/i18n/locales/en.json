@@ -61,11 +61,13 @@
       "manualRebalanceHint": "Run rebalance now for this position",
       "autoRebalanceSettings": "Settings",
       "autoRebalanceSettingsHint": "Open auto-rebalance settings",
+      "ticksBelowPrice": "Ticks below price",
+      "ticksAbovePrice": "Ticks above price",
       "bufferTicks": "Buffer (ticks)",
-      "saveBufferTicks": "Save buffer",
+      "saveAutoSettings": "Save settings",
       "cancel": "Cancel",
-      "bufferInvalid": "Buffer ticks must be a non-negative integer.",
-      "bufferSaved": "Buffer ticks saved."
+      "autoSettingsInvalid": "Ticks below price, ticks above price, and buffer must be non-negative integers.",
+      "autoSettingsSaved": "Auto-rebalance settings saved."
     },
     "new": {
       "title": "Create position",
