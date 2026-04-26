@@ -1,7 +1,7 @@
 import { CHAIN_REGISTRY, TOKENS_BY_CHAIN } from "@arus/contracts";
 import { priceDisplayAtTick } from "@arus/domain";
 import { useCallback, useEffect, useState } from "react";
-import { useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { apiFetch, readApiErrorBody } from "../lib/api";
 import { sendWcTransaction } from "../lib/walletconnect";
@@ -167,6 +167,7 @@ function derivePositionKind(position: ApiPosition): PositionKind {
 
 export function PositionDetailPage() {
   const { id } = useParams();
+  const navigate = useNavigate();
   const { t, i18n } = useTranslation();
   const [position, setPosition] = useState<ApiPosition | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -194,6 +195,14 @@ export function PositionDetailPage() {
   useEffect(() => {
     void load();
   }, [load]);
+
+  const goBack = useCallback(() => {
+    if (typeof window !== "undefined" && window.history.length > 1) {
+      navigate(-1);
+      return;
+    }
+    navigate("/positions");
+  }, [navigate]);
 
   async function collect() {
     if (!id) return;
@@ -382,7 +391,12 @@ export function PositionDetailPage() {
 
   return (
     <div className="stack">
-      <h2>{t("positions.detail.title")}</h2>
+      <div className="row">
+        <h2 style={{ margin: 0 }}>{t("positions.detail.title")}</h2>
+        <button type="button" onClick={goBack}>
+          Back
+        </button>
+      </div>
       <div className="card stack">
         <div className="position-title-line">
           <strong>NFT #{position.nftTokenId}</strong>
