@@ -96,7 +96,11 @@
       "amountInvalid": "Enter valid non-negative amounts.",
       "max": "MAX",
       "shortBy": "Short by {{amount}} {{symbol}}",
-      "sufficientBalance": "Balances cover the entered amounts."
+      "sufficientBalance": "Balances cover the entered amounts.",
+      "swap": "SWAP",
+      "swapBusy": "Swapping...",
+      "swapHint": "Suggested swap: {{amountIn}} {{tokenIn}} -> {{tokenOut}} for selected ticks.",
+      "swapUnavailable": "Swap is unavailable for the current range and balances."
     },
     "detail": {
       "title": "Position",

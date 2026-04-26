@@ -1113,14 +1113,14 @@ app.post("/positions/mint/prepare", { preHandler: requireUser }, async (req, rep
       amount1Desired: z.coerce.bigint(),
       amount0Min: z.coerce.bigint().optional(),
       amount1Min: z.coerce.bigint().optional(),
+      mint: z.boolean().optional(),
       swap: z
         .object({
-          tokenIn: z.string(),
-          tokenOut: z.string(),
-          router: z.string(),
-          fee: z.number().int(),
+          tokenIn: z.string().optional(),
+          tokenOut: z.string().optional(),
           amountIn: z.coerce.bigint(),
-          amountOutMin: z.coerce.bigint(),
+          amountOutQuote: z.coerce.bigint(),
+          slippageBps: z.number().int().min(0).max(10_000),
         })
         .optional(),
     })
@@ -1145,7 +1145,7 @@ app.post("/positions/mint/prepare", { preHandler: requireUser }, async (req, rep
   const recipient = w.executorAddress as `0x${string}`;
   const token0 = b.token0 as `0x${string}`;
   const token1 = b.token1 as `0x${string}`;
-  const { nonfungiblePositionManager } = getUniswapV3Addresses(b.chainId);
+  const { nonfungiblePositionManager, swapRouter02 } = getUniswapV3Addresses(b.chainId);
 
   const amount0Min = b.amount0Min ?? 0n;
   const amount1Min = b.amount1Min ?? 0n;
@@ -1153,11 +1153,28 @@ app.post("/positions/mint/prepare", { preHandler: requireUser }, async (req, rep
   const calls: Array<{ chainId: number; to: `0x${string}`; data: `0x${string}`; value: string }> = [];
 
   if (b.swap) {
-    const { tokenIn, tokenOut, router, fee, amountIn, amountOutMin } = b.swap;
-    if (!isAddress(tokenIn) || !isAddress(tokenOut) || !isAddress(router)) {
+    const tokenIn = b.swap.tokenIn ?? token0;
+    const tokenOut = b.swap.tokenOut ?? token1;
+    const { amountIn, amountOutQuote, slippageBps } = b.swap;
+    if (!isAddress(tokenIn) || !isAddress(tokenOut)) {
       return reply.status(400).send({ error: "bad_swap_addresses" });
     }
-    const approveIn = encodeApproveCalldata(tokenIn as `0x${string}`, router as `0x${string}`, amountIn);
+    const tokenInAddr = tokenIn as `0x${string}`;
+    const tokenOutAddr = tokenOut as `0x${string}`;
+    const isValidPairDirection =
+      (tokenInAddr.toLowerCase() === token0.toLowerCase() && tokenOutAddr.toLowerCase() === token1.toLowerCase()) ||
+      (tokenInAddr.toLowerCase() === token1.toLowerCase() && tokenOutAddr.toLowerCase() === token0.toLowerCase());
+    if (!isValidPairDirection) {
+      return reply.status(400).send({ error: "bad_swap_pair" });
+    }
+    if (amountIn <= 0n || amountOutQuote <= 0n) {
+      return reply.status(400).send({ error: "bad_swap_amount" });
+    }
+    const amountOutMin = (amountOutQuote * BigInt(10_000 - slippageBps)) / 10_000n;
+    if (amountOutMin <= 0n) {
+      return reply.status(400).send({ error: "bad_swap_min_out" });
+    }
+    const approveIn = encodeApproveCalldata(tokenInAddr, swapRouter02, amountIn);
     calls.push({
       chainId: b.chainId,
       to: approveIn.to,
@@ -1166,10 +1183,10 @@ app.post("/positions/mint/prepare", { preHandler: requireUser }, async (req, rep
     });
     const swapCall = encodeExactInputSingleCalldata(
       b.chainId,
-      router as `0x${string}`,
-      tokenIn as `0x${string}`,
-      tokenOut as `0x${string}`,
-      fee,
+      swapRouter02,
+      tokenInAddr,
+      tokenOutAddr,
+      b.fee,
       recipient,
       amountIn,
       amountOutMin,
@@ -1182,30 +1199,32 @@ app.post("/positions/mint/prepare", { preHandler: requireUser }, async (req, rep
     });
   }
 
-  const approve0 = encodeApproveCalldata(token0, nonfungiblePositionManager, b.amount0Desired);
-  const approve1 = encodeApproveCalldata(token1, nonfungiblePositionManager, b.amount1Desired);
-  calls.push({ chainId: b.chainId, to: approve0.to, data: approve0.data, value: approve0.value.toString() });
-  calls.push({ chainId: b.chainId, to: approve1.to, data: approve1.data, value: approve1.value.toString() });
+  if (b.mint !== false) {
+    const approve0 = encodeApproveCalldata(token0, nonfungiblePositionManager, b.amount0Desired);
+    const approve1 = encodeApproveCalldata(token1, nonfungiblePositionManager, b.amount1Desired);
+    calls.push({ chainId: b.chainId, to: approve0.to, data: approve0.data, value: approve0.value.toString() });
+    calls.push({ chainId: b.chainId, to: approve1.to, data: approve1.data, value: approve1.value.toString() });
 
-  const mintCall = encodeMintCalldata(
-    b.chainId,
-    token0,
-    token1,
-    b.fee,
-    b.tickLower,
-    b.tickUpper,
-    b.amount0Desired,
-    b.amount1Desired,
-    amount0Min,
-    amount1Min,
-    recipient,
-  );
-  calls.push({
-    chainId: mintCall.chainId,
-    to: mintCall.to,
-    data: mintCall.data,
-    value: mintCall.value.toString(),
-  });
+    const mintCall = encodeMintCalldata(
+      b.chainId,
+      token0,
+      token1,
+      b.fee,
+      b.tickLower,
+      b.tickUpper,
+      b.amount0Desired,
+      b.amount1Desired,
+      amount0Min,
+      amount1Min,
+      recipient,
+    );
+    calls.push({
+      chainId: mintCall.chainId,
+      to: mintCall.to,
+      data: mintCall.data,
+      value: mintCall.value.toString(),
+    });
+  }
 
   return { mode: w.mode, calls, chainId: b.chainId };
 });

@@ -197,20 +197,9 @@ export function PositionNewPage() {
   const amountSyncIgnoreRef = useRef(false);
   const amountAMin = "0";
   const amountBMin = "0";
-
-  const [swapTokenIn, setSwapTokenIn] = useState("");
-  const [swapTokenOut, setSwapTokenOut] = useState("");
-  const [swapRouter, setSwapRouter] = useState("");
-  const [swapFee, setSwapFee] = useState<number>(500);
-  const [swapAmountIn, setSwapAmountIn] = useState<string>("0");
-  const [swapAmountOutMin, setSwapAmountOutMin] = useState<string>("0");
+  const SWAP_SLIPPAGE_BPS = 50;
 
   const [priceQuoteInverted, setPriceQuoteInverted] = useState(false);
-
-  const hasSwap = useMemo(
-    () => Boolean(swapTokenIn && swapTokenOut && swapRouter),
-    [swapTokenIn, swapTokenOut, swapRouter],
-  );
 
   const tokenBOptions = useMemo<TokenInfo[]>(
     () => chainTokens.filter((token) => token.symbol !== tokenASymbol),
@@ -422,6 +411,58 @@ export function PositionNewPage() {
     return { parseOk: true, shortA, shortB };
   }, [amountADesired, amountBDesired, balancesApi, tokenAInfo, tokenBInfo]);
 
+  const autoSwap = useMemo(() => {
+    if (!tokenAInfo || !tokenBInfo || !derivedTicks || !poolState || !deficitLines.parseOk) return null;
+    const sqrtP = BigInt(poolState.sqrtPriceX96);
+    const { tickLower, tickUpper } = derivedTicks;
+    const shortA = deficitLines.shortA;
+    const shortB = deficitLines.shortB;
+    if (shortA !== null && shortB !== null) return null;
+    if (shortA !== null && shortA > 0n) {
+      const amountInWei = computeCounterpartyWeiForRange(
+        "A",
+        shortA,
+        tokenAInfo,
+        tokenBInfo,
+        tickLower,
+        tickUpper,
+        sqrtP,
+      );
+      if (amountInWei === null || amountInWei <= 0n) return null;
+      return {
+        tokenIn: tokenBInfo.address,
+        tokenOut: tokenAInfo.address,
+        amountInWei,
+        amountOutQuoteWei: shortA,
+        tokenInSymbol: tokenDisplayLabel(tokenBInfo),
+        tokenOutSymbol: tokenDisplayLabel(tokenAInfo),
+        tokenInDecimals: tokenBInfo.decimals,
+      };
+    }
+    if (shortB !== null && shortB > 0n) {
+      const amountInWei = computeCounterpartyWeiForRange(
+        "B",
+        shortB,
+        tokenAInfo,
+        tokenBInfo,
+        tickLower,
+        tickUpper,
+        sqrtP,
+      );
+      if (amountInWei === null || amountInWei <= 0n) return null;
+      return {
+        tokenIn: tokenAInfo.address,
+        tokenOut: tokenBInfo.address,
+        amountInWei,
+        amountOutQuoteWei: shortB,
+        tokenInSymbol: tokenDisplayLabel(tokenAInfo),
+        tokenOutSymbol: tokenDisplayLabel(tokenBInfo),
+        tokenInDecimals: tokenAInfo.decimals,
+      };
+    }
+    return null;
+  }, [tokenAInfo, tokenBInfo, derivedTicks, poolState, deficitLines]);
+
   useEffect(() => {
     if (!tokenAInfo || !tokenBInfo || !derivedTicks || !poolState) return;
     if (amountLead === null) return;
@@ -476,6 +517,125 @@ export function PositionNewPage() {
     }
   }
 
+  async function runPlanCalls(
+    plan:
+      | {
+          mode: "wc";
+          chainId: number;
+          calls: Array<{ chainId: number; to: string; data: string; value: string }>;
+        }
+      | {
+          mode: "pk";
+          chainId: number;
+          calls: Array<{ chainId: number; to: string; data: string; value: string }>;
+        },
+  ): Promise<string[]> {
+    const calls = plan.calls;
+    let txHashes: string[] = [];
+    if (plan.mode === "wc") {
+      for (const call of calls) {
+        const txHash = await sendWcTransaction(call);
+        txHashes.push(txHash);
+        const notify = await apiFetch("/tx/notify", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ txHash, chainId: call.chainId }),
+        });
+        if (!notify.ok) break;
+      }
+      return txHashes;
+    }
+    const exec = await apiFetch("/positions/mint/execute", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ calls }),
+    });
+    if (!exec.ok) {
+      throw new Error(await readApiErrorBody(exec));
+    }
+    const out = (await exec.json()) as { txHashes: string[] };
+    txHashes = out.txHashes;
+    for (const txHash of txHashes) {
+      void apiFetch("/tx/notify", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ txHash, chainId: meChainId }),
+      });
+    }
+    return txHashes;
+  }
+
+  async function refreshPairBalances() {
+    if (!tokenASymbol || !tokenBSymbol) return;
+    const qsBal = new URLSearchParams({
+      chainId: String(meChainId),
+      tokenA: tokenASymbol,
+      tokenB: tokenBSymbol,
+    });
+    const resBal = await apiFetch(`/wallet/erc20-balances?${qsBal.toString()}`);
+    if (!resBal.ok) return;
+    const balJson = (await resBal.json()) as BalancesApi;
+    setBalancesApi(balJson);
+  }
+
+  async function submitSwap() {
+    setBusy(true);
+    setActionMsg(null);
+    try {
+      if (!tokenAInfo || !tokenBInfo || fee === null || !derivedTicks || !autoSwap) {
+        setActionMsg(t("positions.new.swapUnavailable"));
+        return;
+      }
+      const [token0, token1] = sortTokensLowercase(tokenAInfo.address, tokenBInfo.address);
+      const prep = await apiFetch("/positions/mint/prepare", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chainId: meChainId,
+          token0,
+          token1,
+          fee,
+          tickLower: derivedTicks.tickLower,
+          tickUpper: derivedTicks.tickUpper,
+          amount0Desired: "0",
+          amount1Desired: "0",
+          amount0Min: "0",
+          amount1Min: "0",
+          mint: false,
+          swap: {
+            tokenIn: autoSwap.tokenIn,
+            tokenOut: autoSwap.tokenOut,
+            amountIn: autoSwap.amountInWei.toString(),
+            amountOutQuote: autoSwap.amountOutQuoteWei.toString(),
+            slippageBps: SWAP_SLIPPAGE_BPS,
+          },
+        }),
+      });
+      if (!prep.ok) {
+        setActionMsg(await readApiErrorBody(prep));
+        return;
+      }
+      const plan = (await prep.json()) as
+        | {
+            mode: "wc";
+            chainId: number;
+            calls: Array<{ chainId: number; to: string; data: string; value: string }>;
+          }
+        | {
+            mode: "pk";
+            chainId: number;
+            calls: Array<{ chainId: number; to: string; data: string; value: string }>;
+          };
+      const txHashes = await runPlanCalls(plan);
+      await refreshPairBalances();
+      setActionMsg(`${t("positions.detail.txSent")}: ${txHashes[txHashes.length - 1] ?? "unknown"}`);
+    } catch (e) {
+      setActionMsg(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
   async function submit() {
     setBusy(true);
     setActionMsg(null);
@@ -525,16 +685,6 @@ export function PositionNewPage() {
           amount1Desired,
           amount0Min,
           amount1Min,
-          swap: hasSwap
-            ? {
-                tokenIn: swapTokenIn,
-                tokenOut: swapTokenOut,
-                router: swapRouter,
-                fee: swapFee,
-                amountIn: swapAmountIn,
-                amountOutMin: swapAmountOutMin,
-              }
-            : undefined,
         }),
       });
       if (!prep.ok) {
@@ -553,42 +703,7 @@ export function PositionNewPage() {
             calls: Array<{ chainId: number; to: string; data: string; value: string }>;
           };
 
-      const calls = plan.calls;
-
-      let txHashes: string[] = [];
-
-      if (plan.mode === "wc") {
-        for (const call of calls) {
-          const txHash = await sendWcTransaction(call);
-          txHashes.push(txHash);
-          const notify = await apiFetch("/tx/notify", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ txHash, chainId: call.chainId }),
-          });
-          if (!notify.ok) break;
-        }
-      } else {
-        const exec = await apiFetch("/positions/mint/execute", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ calls }),
-        });
-        if (!exec.ok) {
-          setActionMsg(await readApiErrorBody(exec));
-          return;
-        }
-        const out = (await exec.json()) as { txHashes: string[] };
-        txHashes = out.txHashes;
-
-        for (const txHash of txHashes) {
-          void apiFetch("/tx/notify", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ txHash, chainId: meChainId }),
-          });
-        }
-      }
+      const txHashes = await runPlanCalls(plan);
 
       await new Promise((r) => setTimeout(r, 10_000));
 
@@ -839,52 +954,20 @@ export function PositionNewPage() {
           ) : null
         ) : null}
 
-        <details>
-          <summary className="muted">Optional swap before mint</summary>
-          <label className="stack">
-            <span className="muted">Swap tokenIn</span>
-            <input
-              value={swapTokenIn}
-              onChange={(e) => setSwapTokenIn(e.target.value)}
-              placeholder="0x..."
-            />
-          </label>
-          <label className="stack">
-            <span className="muted">Swap tokenOut</span>
-            <input
-              value={swapTokenOut}
-              onChange={(e) => setSwapTokenOut(e.target.value)}
-              placeholder="0x..."
-            />
-          </label>
-          <label className="stack">
-            <span className="muted">Swap router</span>
-            <input
-              value={swapRouter}
-              onChange={(e) => setSwapRouter(e.target.value)}
-              placeholder="0x..."
-            />
-          </label>
-          <label className="stack">
-            <span className="muted">Swap fee</span>
-            <input
-              value={String(swapFee)}
-              onChange={(e) => setSwapFee(Number(e.target.value))}
-              inputMode="numeric"
-            />
-          </label>
-          <label className="stack">
-            <span className="muted">Swap amountIn</span>
-            <input value={swapAmountIn} onChange={(e) => setSwapAmountIn(e.target.value)} />
-          </label>
-          <label className="stack">
-            <span className="muted">Swap amountOutMin</span>
-            <input
-              value={swapAmountOutMin}
-              onChange={(e) => setSwapAmountOutMin(e.target.value)}
-            />
-          </label>
-        </details>
+        {autoSwap ? (
+          <div className="card stack" style={{ marginTop: "0.5rem" }}>
+            <p className="muted" style={{ margin: 0 }}>
+              {t("positions.new.swapHint", {
+                amountIn: formatWeiToDecimal(autoSwap.amountInWei, autoSwap.tokenInDecimals),
+                tokenIn: autoSwap.tokenInSymbol,
+                tokenOut: autoSwap.tokenOutSymbol,
+              })}
+            </p>
+            <button type="button" disabled={busy || !canSubmit} onClick={() => void submitSwap()}>
+              {busy ? t("positions.new.swapBusy") : t("positions.new.swap")}
+            </button>
+          </div>
+        ) : null}
 
         <button
           type="button"
