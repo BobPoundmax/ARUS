@@ -5,6 +5,12 @@ import { getPublicClient } from "../../lib/rpc.js";
 import { positions } from "../../db/schema.js";
 import { readPositionSnapshot } from "./readPosition.js";
 
+function isInvalidTokenIdError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const msg = error.message.toLowerCase();
+  return msg.includes("invalid token id");
+}
+
 export async function syncPositionFromChain(
   db: Db,
   env: Env,
@@ -12,7 +18,19 @@ export async function syncPositionFromChain(
 ): Promise<void> {
   const client = getPublicClient(row.chainId, env);
   const tokenId = BigInt(row.nftTokenId);
-  const snap = await readPositionSnapshot(client, row.chainId, tokenId);
+  let snap;
+  try {
+    snap = await readPositionSnapshot(client, row.chainId, tokenId);
+  } catch (error) {
+    if (isInvalidTokenIdError(error)) {
+      await db
+        .update(positions)
+        .set({ status: "closed" })
+        .where(eq(positions.id, row.id));
+      return;
+    }
+    throw error;
+  }
   const prev =
     row.automation && typeof row.automation === "object"
       ? (row.automation as Record<string, unknown>)

@@ -8,7 +8,7 @@ dotenv.config({ path: path.join(__dirname, "../../../.env") });
 dotenv.config({ path: path.join(__dirname, "../../../.env.local") });
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
-import { and, desc, eq, inArray, isNull } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, ne } from "drizzle-orm";
 import { privateKeyToAccount } from "viem/accounts";
 import { isAddress, type Chain, type WalletClient } from "viem";
 import { z } from "zod";
@@ -560,8 +560,12 @@ app.get("/positions", { preHandler: requireUser }, async (req, reply) => {
 
   const whereExpr =
     query.data.chainId !== undefined
-      ? and(eq(positions.userId, req.userId!), eq(positions.chainId, query.data.chainId))
-      : eq(positions.userId, req.userId!);
+      ? and(
+          eq(positions.userId, req.userId!),
+          eq(positions.chainId, query.data.chainId),
+          ne(positions.status, "closed"),
+        )
+      : and(eq(positions.userId, req.userId!), ne(positions.status, "closed"));
 
   const list = await db
     .select()
