@@ -36,6 +36,7 @@ import {
   encodeMintCalldata,
 } from "./services/uniswap/calldata.js";
 import { discoverNpmTokenIds } from "./services/uniswap/discover.js";
+import { collectMissingOwnedActivePositionIds } from "./services/uniswap/positionStatus.js";
 import { syncPositionFromChain } from "./services/uniswap/syncPosition.js";
 import { runWorkerTick } from "./worker/runTick.js";
 import { runMigrations } from "./migrate.js";
@@ -643,6 +644,28 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
     return reply.status(502).send({ error: "rpc_discover_failed", detail: msg });
   }
   let inserted = 0;
+  const ownedTokenIds = new Set(tokenIds.map((t) => t.toString()));
+  const existingRows = await db
+    .select({
+      id: positions.id,
+      nftTokenId: positions.nftTokenId,
+      status: positions.status,
+    })
+    .from(positions)
+    .where(and(eq(positions.userId, req.userId!), eq(positions.chainId, body.data.chainId)));
+  const positionIdsToClose = collectMissingOwnedActivePositionIds(existingRows, ownedTokenIds);
+  if (positionIdsToClose.length > 0) {
+    await db
+      .update(positions)
+      .set({ status: "closed" })
+      .where(
+        and(
+          eq(positions.userId, req.userId!),
+          eq(positions.chainId, body.data.chainId),
+          inArray(positions.id, positionIdsToClose),
+        ),
+      );
+  }
   for (const tid of tokenIds) {
     const nftTokenId = tid.toString();
     const existing = await db

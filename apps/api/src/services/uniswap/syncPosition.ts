@@ -3,13 +3,8 @@ import type { Db } from "../../db/client.js";
 import type { Env } from "../../lib/env.js";
 import { getPublicClient } from "../../lib/rpc.js";
 import { positions } from "../../db/schema.js";
+import { isBurnedPositionReadError } from "./positionStatus.js";
 import { readPositionSnapshot } from "./readPosition.js";
-
-function isInvalidTokenIdError(error: unknown): boolean {
-  if (!(error instanceof Error)) return false;
-  const msg = error.message.toLowerCase();
-  return msg.includes("invalid token id");
-}
 
 export async function syncPositionFromChain(
   db: Db,
@@ -22,7 +17,7 @@ export async function syncPositionFromChain(
   try {
     snap = await readPositionSnapshot(client, row.chainId, tokenId);
   } catch (error) {
-    if (isInvalidTokenIdError(error)) {
+    if (isBurnedPositionReadError(error)) {
       await db
         .update(positions)
         .set({ status: "closed" })
