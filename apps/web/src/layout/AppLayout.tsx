@@ -221,7 +221,12 @@ export function AppLayout() {
         className="card stack"
         style={{ margin: "0.5rem 1rem 0", border: "none", gap: "0.75rem" }}
       >
-        {walletMode && executorAddress ? (
+        {user && (
+          <div className="muted">
+            {t("settings.telegram")}: @{user.username ?? user.id}
+          </div>
+        )}
+        {executorAddress ? (
           <div
             style={{
               display: "flex",
@@ -232,7 +237,7 @@ export function AppLayout() {
             }}
           >
             <span className="muted" style={{ flexShrink: 0 }}>
-              {walletMode}
+              pk
             </span>
             <MiddleEllipsisCode text={executorAddress} />
           </div>
@@ -266,11 +271,6 @@ export function AppLayout() {
           </div>
         </div>
       </div>
-      {user && (
-        <div className="muted" style={{ padding: "0 1rem" }}>
-          {t("settings.telegram")}: @{user.username ?? user.id}
-        </div>
-      )}
       <main className="app-main">
         <Outlet context={{ chainId }} />
       </main>
