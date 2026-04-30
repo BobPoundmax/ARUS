@@ -1090,11 +1090,22 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
       blockTag: "latest",
     });
     for (const call of txCalls) {
+      const fees = await publicClient.estimateFeesPerGas();
+      const gas = await publicClient.estimateGas({
+        account: derived.address,
+        to: call.to,
+        data: call.data,
+        value: call.value,
+        nonce,
+      });
       const hash = await sendPkTxWithExplicitNonce(walletClient, derived, chain, {
         to: call.to,
         data: call.data,
         value: call.value,
         nonce,
+        gas,
+        maxFeePerGas: fees.maxFeePerGas ?? 0n,
+        maxPriorityFeePerGas: fees.maxPriorityFeePerGas ?? 0n,
       });
       txHashes.push(hash);
       const receipt = await publicClient.waitForTransactionReceipt({
