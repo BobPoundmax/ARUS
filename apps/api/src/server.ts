@@ -1202,6 +1202,31 @@ app.post("/positions/mint/prepare", { preHandler: requireUser }, async (req, rep
       data: swapCall.data,
       value: swapCall.value.toString(),
     });
+    // #region agent log
+    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "671329" },
+      body: JSON.stringify({
+        sessionId: "671329",
+        runId: "run1",
+        hypothesisId: "H1_H2_H3",
+        location: "server.ts:/positions/mint/prepare:swapCallBuilt",
+        message: "prepared swap call inputs",
+        data: {
+          chainId: b.chainId,
+          fee: b.fee,
+          tokenIn: tokenInAddr,
+          tokenOut: tokenOutAddr,
+          amountIn: amountIn.toString(),
+          amountOutQuote: amountOutQuote.toString(),
+          slippageBps,
+          amountOutMin: amountOutMin.toString(),
+          router: swapRouter02,
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
   }
 
   if (b.mint !== false) {
@@ -1295,6 +1320,27 @@ app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, rep
     });
     for (const call of calls) {
       const value = BigInt(call.value);
+      // #region agent log
+      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "671329" },
+        body: JSON.stringify({
+          sessionId: "671329",
+          runId: "run1",
+          hypothesisId: "H4_H5",
+          location: "server.ts:/positions/mint/execute:beforeSend",
+          message: "sending prepared call",
+          data: {
+            callChainId: call.chainId,
+            to: call.to,
+            value: call.value,
+            dataPrefix: call.data.slice(0, 10),
+            nonce: nextNonce,
+          },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+      // #endregion
       const hash = await sendPkTxWithExplicitNonce(walletClient, derived, chain, {
         to: call.to as `0x${string}`,
         data: call.data as `0x${string}`,
@@ -1315,6 +1361,21 @@ app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, rep
     return { txHashes, chainId: firstCall.chainId };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
+    // #region agent log
+    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "671329" },
+      body: JSON.stringify({
+        sessionId: "671329",
+        runId: "run1",
+        hypothesisId: "H1_H2_H3_H4_H5",
+        location: "server.ts:/positions/mint/execute:catch",
+        message: "mint execute failed",
+        data: { error: msg },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
     return reply.status(502).send({ error: "tx_send_failed", detail: msg });
   }
 });

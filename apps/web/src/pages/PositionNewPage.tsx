@@ -582,10 +582,55 @@ export function PositionNewPage() {
     setBusy(true);
     setActionMsg(null);
     try {
+      // #region agent log
+      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "671329" },
+        body: JSON.stringify({
+          sessionId: "671329",
+          runId: "run1",
+          hypothesisId: "H1_H2",
+          location: "PositionNewPage.tsx:submitSwap:start",
+          message: "submitSwap start state",
+          data: {
+            hasTokenA: Boolean(tokenAInfo),
+            hasTokenB: Boolean(tokenBInfo),
+            fee,
+            hasDerivedTicks: Boolean(derivedTicks),
+            hasAutoSwap: Boolean(autoSwap),
+          },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+      // #endregion
       if (!tokenAInfo || !tokenBInfo || fee === null || !derivedTicks || !autoSwap) {
         setActionMsg(t("positions.new.swapUnavailable"));
         return;
       }
+      // #region agent log
+      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "671329" },
+        body: JSON.stringify({
+          sessionId: "671329",
+          runId: "run1",
+          hypothesisId: "H1_H3",
+          location: "PositionNewPage.tsx:submitSwap:payload",
+          message: "swap payload before prepare",
+          data: {
+            fee,
+            tickLower: derivedTicks.tickLower,
+            tickUpper: derivedTicks.tickUpper,
+            tokenIn: autoSwap.tokenIn,
+            tokenOut: autoSwap.tokenOut,
+            amountIn: autoSwap.amountInWei.toString(),
+            amountOutQuote: autoSwap.amountOutQuoteWei.toString(),
+            slippageBps: SWAP_SLIPPAGE_BPS,
+          },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+      // #endregion
       const [token0, token1] = sortTokensLowercase(tokenAInfo.address, tokenBInfo.address);
       const prep = await apiFetch("/positions/mint/prepare", {
         method: "POST",
@@ -627,9 +672,39 @@ export function PositionNewPage() {
             calls: Array<{ chainId: number; to: string; data: string; value: string }>;
           };
       const txHashes = await runPlanCalls(plan);
+      // #region agent log
+      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "671329" },
+        body: JSON.stringify({
+          sessionId: "671329",
+          runId: "run1",
+          hypothesisId: "H4",
+          location: "PositionNewPage.tsx:submitSwap:txSuccess",
+          message: "swap tx send success",
+          data: { txCount: txHashes.length, lastTxHash: txHashes[txHashes.length - 1] ?? null },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+      // #endregion
       await refreshPairBalances();
       setActionMsg(`${t("positions.detail.txSent")}: ${txHashes[txHashes.length - 1] ?? "unknown"}`);
     } catch (e) {
+      // #region agent log
+      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "671329" },
+        body: JSON.stringify({
+          sessionId: "671329",
+          runId: "run1",
+          hypothesisId: "H1_H2_H3_H4",
+          location: "PositionNewPage.tsx:submitSwap:catch",
+          message: "submitSwap caught error",
+          data: { error: e instanceof Error ? e.message : String(e) },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+      // #endregion
       setActionMsg(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
