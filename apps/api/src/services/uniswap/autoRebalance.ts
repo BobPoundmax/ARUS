@@ -12,6 +12,11 @@ export type SyncSnapshotLike = {
   tickSpacing: number | null;
 };
 
+export type RebalanceMintDesiredAmounts = {
+  amount0Desired: bigint;
+  amount1Desired: bigint;
+};
+
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : null;
 }
@@ -30,6 +35,21 @@ function asNonNegativeInt(value: unknown): number | null {
   if (parsed === null) return null;
   const intVal = Math.trunc(parsed);
   return intVal >= 0 ? intVal : null;
+}
+
+function asBigIntOrZero(value: unknown): bigint {
+  if (typeof value === "bigint") return value;
+  if (typeof value === "number" && Number.isFinite(value) && Number.isInteger(value)) {
+    return BigInt(value);
+  }
+  if (typeof value === "string" && value.trim().length > 0) {
+    try {
+      return BigInt(value.trim());
+    } catch {
+      return 0n;
+    }
+  }
+  return 0n;
 }
 
 export function parseAutoRebalanceSettings(automation: unknown): AutoRebalanceSettings {
@@ -51,6 +71,30 @@ export function parseSyncSnapshot(automation: unknown): SyncSnapshotLike {
     tickUpper: asFiniteNumber(sync?.tickUpper),
     poolTick: asFiniteNumber(sync?.poolTick),
     tickSpacing: asFiniteNumber(sync?.tickSpacing),
+  };
+}
+
+/**
+ * Build mint desired amounts for rebalance from the best available snapshot data:
+ * principal (`amount0/1`) + fees (`uncollectedFees0/1`), with legacy fallback
+ * to `tokensOwed0/1` when uncollected fee fields are absent.
+ */
+export function computeRebalanceMintDesiredAmounts(
+  syncSnapshot: Record<string, unknown>,
+): RebalanceMintDesiredAmounts {
+  const principal0 = asBigIntOrZero(syncSnapshot.amount0);
+  const principal1 = asBigIntOrZero(syncSnapshot.amount1);
+  const hasUncollected0 = syncSnapshot.uncollectedFees0 !== undefined && syncSnapshot.uncollectedFees0 !== null;
+  const hasUncollected1 = syncSnapshot.uncollectedFees1 !== undefined && syncSnapshot.uncollectedFees1 !== null;
+  const fees0 = hasUncollected0
+    ? asBigIntOrZero(syncSnapshot.uncollectedFees0)
+    : asBigIntOrZero(syncSnapshot.tokensOwed0);
+  const fees1 = hasUncollected1
+    ? asBigIntOrZero(syncSnapshot.uncollectedFees1)
+    : asBigIntOrZero(syncSnapshot.tokensOwed1);
+  return {
+    amount0Desired: principal0 + fees0,
+    amount1Desired: principal1 + fees1,
   };
 }
 

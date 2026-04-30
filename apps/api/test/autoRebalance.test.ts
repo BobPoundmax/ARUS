@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  computeRebalanceMintDesiredAmounts,
   computeAutoRebalanceTickRange,
   parseAutoRebalanceSettings,
   shouldTriggerAutoRebalance,
@@ -42,4 +43,40 @@ test("computeAutoRebalanceTickRange aligns to tick spacing", () => {
     auto,
   );
   assert.deepEqual(range, { tickLower: 40, tickUpper: 170 });
+});
+
+test("computeRebalanceMintDesiredAmounts uses principal plus uncollected fees", () => {
+  const out = computeRebalanceMintDesiredAmounts({
+    amount0: "1000",
+    amount1: "2000",
+    uncollectedFees0: "30",
+    uncollectedFees1: "40",
+    tokensOwed0: "5",
+    tokensOwed1: "6",
+  });
+  assert.deepEqual(out, {
+    amount0Desired: 1030n,
+    amount1Desired: 2040n,
+  });
+});
+
+test("computeRebalanceMintDesiredAmounts falls back to legacy tokensOwed fees", () => {
+  const out = computeRebalanceMintDesiredAmounts({
+    amount0: "10",
+    amount1: "20",
+    tokensOwed0: "3",
+    tokensOwed1: "4",
+  });
+  assert.deepEqual(out, {
+    amount0Desired: 13n,
+    amount1Desired: 24n,
+  });
+});
+
+test("computeRebalanceMintDesiredAmounts returns zeros for missing values", () => {
+  const out = computeRebalanceMintDesiredAmounts({});
+  assert.deepEqual(out, {
+    amount0Desired: 0n,
+    amount1Desired: 0n,
+  });
 });

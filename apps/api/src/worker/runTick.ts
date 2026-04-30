@@ -15,6 +15,7 @@ import {
   encodeMintCalldata,
 } from "../services/uniswap/calldata.js";
 import {
+  computeRebalanceMintDesiredAmounts,
   computeAutoRebalanceTickRange,
   parseAutoRebalanceSettings,
   parseSyncSnapshot,
@@ -147,8 +148,10 @@ export async function runWorkerTick(db: Db, env: Env): Promise<{ processed: numb
         const token0 = syncSnapshot.token0 as `0x${string}`;
         const token1 = syncSnapshot.token1 as `0x${string}`;
         const fee = Number(syncSnapshot.fee ?? 0);
-        const amount0Desired = BigInt(String(syncSnapshot.tokensOwed0 ?? "0"));
-        const amount1Desired = BigInt(String(syncSnapshot.tokensOwed1 ?? "0"));
+        const { amount0Desired, amount1Desired } = computeRebalanceMintDesiredAmounts(syncSnapshot);
+        if (amount0Desired <= 0n && amount1Desired <= 0n) {
+          throw new Error("rebalance_no_amounts");
+        }
         const { nonfungiblePositionManager } = getUniswapV3Addresses(p.chainId);
         const txCalls = [
           encodeDecreaseLiquidityCalldata(p.chainId, tokenId, liquidity, 0n, 0n),

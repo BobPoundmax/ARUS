@@ -39,6 +39,7 @@ import {
 import { discoverNpmTokenIds } from "./services/uniswap/discover.js";
 import { collectMissingOwnedActivePositionIds } from "./services/uniswap/positionStatus.js";
 import {
+  computeRebalanceMintDesiredAmounts,
   computeAutoRebalanceTickRange,
   parseAutoRebalanceSettings,
   parseSyncSnapshot,
@@ -909,8 +910,10 @@ app.post("/positions/:id/prepare", { preHandler: requireUser }, async (req, repl
     if (tickLower < MIN_TICK || tickUpper > MAX_TICK) {
       return reply.status(400).send({ error: "rebalance_tick_range_out_of_bounds" });
     }
-    const amount0Desired = BigInt(String(syncSnapshot.tokensOwed0 ?? "0"));
-    const amount1Desired = BigInt(String(syncSnapshot.tokensOwed1 ?? "0"));
+    const { amount0Desired, amount1Desired } = computeRebalanceMintDesiredAmounts(syncSnapshot);
+    if (amount0Desired <= 0n && amount1Desired <= 0n) {
+      return reply.status(400).send({ error: "rebalance_no_amounts" });
+    }
 
     const { nonfungiblePositionManager } = getUniswapV3Addresses(p.chainId);
     const decrease = encodeDecreaseLiquidityCalldata(p.chainId, tokenId, liquidity, 0n, 0n);
@@ -1042,8 +1045,10 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
               if (tickLower < MIN_TICK || tickUpper > MAX_TICK) {
                 throw new Error("rebalance_tick_range_out_of_bounds");
               }
-              const amount0Desired = BigInt(String(syncSnapshot.tokensOwed0 ?? "0"));
-              const amount1Desired = BigInt(String(syncSnapshot.tokensOwed1 ?? "0"));
+              const { amount0Desired, amount1Desired } = computeRebalanceMintDesiredAmounts(syncSnapshot);
+              if (amount0Desired <= 0n && amount1Desired <= 0n) {
+                throw new Error("rebalance_no_amounts");
+              }
 
               return [
                 encodeDecreaseLiquidityCalldata(p.chainId, tokenId, liquidity, 0n, 0n),
