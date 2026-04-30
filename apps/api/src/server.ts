@@ -69,7 +69,15 @@ async function sendPkTxWithExplicitNonce(
   walletClient: WalletClient,
   account: ReturnType<typeof privateKeyToAccount>,
   chain: Chain,
-  tx: { to: `0x${string}`; data: `0x${string}`; value: bigint; nonce: number },
+  tx: {
+    to: `0x${string}`;
+    data: `0x${string}`;
+    value: bigint;
+    nonce: number;
+    gas: bigint;
+    maxFeePerGas: bigint;
+    maxPriorityFeePerGas: bigint;
+  },
 ): Promise<`0x${string}`> {
   return walletClient.sendTransaction({
     account,
@@ -78,6 +86,9 @@ async function sendPkTxWithExplicitNonce(
     data: tx.data,
     value: tx.value,
     nonce: tx.nonce,
+    gas: tx.gas,
+    maxFeePerGas: tx.maxFeePerGas,
+    maxPriorityFeePerGas: tx.maxPriorityFeePerGas,
   });
 }
 
@@ -1320,6 +1331,14 @@ app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, rep
     });
     for (const call of calls) {
       const value = BigInt(call.value);
+      const fees = await publicClient.estimateFeesPerGas();
+      const gas = await publicClient.estimateGas({
+        account: derived.address,
+        to: call.to as `0x${string}`,
+        data: call.data as `0x${string}`,
+        value,
+        nonce: nextNonce,
+      });
       // #region agent log
       fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
         method: "POST",
@@ -1336,6 +1355,9 @@ app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, rep
             value: call.value,
             dataPrefix: call.data.slice(0, 10),
             nonce: nextNonce,
+            gas: gas.toString(),
+            maxFeePerGas: (fees.maxFeePerGas ?? 0n).toString(),
+            maxPriorityFeePerGas: (fees.maxPriorityFeePerGas ?? 0n).toString(),
           },
           timestamp: Date.now(),
         }),
@@ -1346,6 +1368,9 @@ app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, rep
         data: call.data as `0x${string}`,
         value,
         nonce: nextNonce,
+        gas,
+        maxFeePerGas: fees.maxFeePerGas ?? 0n,
+        maxPriorityFeePerGas: fees.maxPriorityFeePerGas ?? 0n,
       });
       txHashes.push(hash);
       const receipt = await publicClient.waitForTransactionReceipt({
