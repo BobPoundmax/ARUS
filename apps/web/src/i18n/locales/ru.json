@@ -99,7 +99,7 @@
       "sufficientBalance": "Баланса достаточно для введённых сумм.",
       "swap": "СВАП",
       "swapBusy": "Свап...",
-      "swapHint": "Рекомендуемый свап: {{amountIn}} {{tokenIn}} -> {{tokenOut}} для выбранного диапазона тиков.",
+      "swapHint": "Рекомендуемый свап: {{amountIn}} {{tokenIn}} -> ~{{amountOut}} {{tokenOut}} для выбранного диапазона тиков.",
       "swapUnavailable": "Свап недоступен для текущего диапазона и балансов."
     },
     "detail": {

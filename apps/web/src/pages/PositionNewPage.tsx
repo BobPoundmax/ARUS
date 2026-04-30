@@ -437,6 +437,7 @@ export function PositionNewPage() {
         tokenInSymbol: tokenDisplayLabel(tokenBInfo),
         tokenOutSymbol: tokenDisplayLabel(tokenAInfo),
         tokenInDecimals: tokenBInfo.decimals,
+        tokenOutDecimals: tokenAInfo.decimals,
       };
     }
     if (shortB !== null && shortB > 0n) {
@@ -458,6 +459,7 @@ export function PositionNewPage() {
         tokenInSymbol: tokenDisplayLabel(tokenAInfo),
         tokenOutSymbol: tokenDisplayLabel(tokenBInfo),
         tokenInDecimals: tokenAInfo.decimals,
+        tokenOutDecimals: tokenBInfo.decimals,
       };
     }
     return null;
@@ -1035,6 +1037,7 @@ export function PositionNewPage() {
               {t("positions.new.swapHint", {
                 amountIn: formatWeiToDecimal(autoSwap.amountInWei, autoSwap.tokenInDecimals),
                 tokenIn: autoSwap.tokenInSymbol,
+                amountOut: formatWeiToDecimal(autoSwap.amountOutQuoteWei, autoSwap.tokenOutDecimals),
                 tokenOut: autoSwap.tokenOutSymbol,
               })}
             </p>

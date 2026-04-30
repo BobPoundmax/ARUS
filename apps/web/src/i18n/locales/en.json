@@ -99,7 +99,7 @@
       "sufficientBalance": "Balances cover the entered amounts.",
       "swap": "SWAP",
       "swapBusy": "Swapping...",
-      "swapHint": "Suggested swap: {{amountIn}} {{tokenIn}} -> {{tokenOut}} for selected ticks.",
+      "swapHint": "Suggested swap: {{amountIn}} {{tokenIn}} -> ~{{amountOut}} {{tokenOut}} for selected ticks.",
       "swapUnavailable": "Swap is unavailable for the current range and balances."
     },
     "detail": {
