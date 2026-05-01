@@ -14,6 +14,7 @@ export const npmAbi = parseAbi([
 export const erc20Abi = parseAbi([
   "function approve(address spender, uint256 value) returns (bool)",
   "function balanceOf(address owner) view returns (uint256)",
+  "function allowance(address owner, address spender) view returns (uint256)",
 ]);
 
 export const swapRouter02Abi = parseAbi([
