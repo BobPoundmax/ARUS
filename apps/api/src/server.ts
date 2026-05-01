@@ -1336,6 +1336,25 @@ app.post("/positions/mint/prepare", { preHandler: requireUser }, async (req, rep
       data: swapCall.data,
       value: swapCall.value.toString(),
     });
+
+    app.log.info(
+      {
+        scope: "swap_prepare",
+        chainId: b.chainId,
+        fee: b.fee,
+        swapMode,
+        tokenIn: tokenInAddr,
+        tokenOut: tokenOutAddr,
+        balanceIn: balanceIn.toString(),
+        mintLegTokenIn: mintLegTokenIn.toString(),
+        spendableIn: spendableIn.toString(),
+        amountIn: amountIn.toString(),
+        amountOutMin: amountOutMin.toString(),
+        recipient,
+        router: swapRouter02,
+      },
+      "prepared pre-mint swap call",
+    );
   }
 
   if (b.mint !== false) {
@@ -1418,6 +1437,7 @@ app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, rep
   const chain = getChain(firstCall.chainId);
   if (!chain) return reply.status(400).send({ error: "unsupported_chain" });
 
+  let lastCall: { to: string; data: string; value: string; chainId: number } | null = null;
   try {
     const walletClient = getWalletClient(firstCall.chainId, env, pkHex);
     const publicClient = getPublicClient(firstCall.chainId, env);
@@ -1427,16 +1447,64 @@ app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, rep
       address: derived.address,
       blockTag: "latest",
     });
-    for (const call of calls) {
+    for (let i = 0; i < calls.length; i += 1) {
+      const call = calls[i]!;
+      lastCall = call;
       const value = BigInt(call.value);
       const fees = await publicClient.estimateFeesPerGas();
-      const gas = await publicClient.estimateGas({
-        account: derived.address,
-        to: call.to as `0x${string}`,
-        data: call.data as `0x${string}`,
-        value,
-        nonce: nextNonce,
-      });
+
+      const selector = call.data.slice(0, 10).toLowerCase();
+      app.log.info(
+        {
+          scope: "execute_call_pre",
+          index: i,
+          to: call.to,
+          selector,
+          value: call.value,
+          nonce: nextNonce,
+          chainId: call.chainId,
+        },
+        "about to estimate gas",
+      );
+
+      let gas: bigint;
+      try {
+        gas = await publicClient.estimateGas({
+          account: derived.address,
+          to: call.to as `0x${string}`,
+          data: call.data as `0x${string}`,
+          value,
+          nonce: nextNonce,
+        });
+      } catch (estimateErr) {
+        const baseMsg = estimateErr instanceof Error ? estimateErr.message : String(estimateErr);
+        let revertReason: string | null = null;
+        try {
+          await publicClient.call({
+            account: derived.address,
+            to: call.to as `0x${string}`,
+            data: call.data as `0x${string}`,
+            value,
+          });
+        } catch (callErr) {
+          revertReason = callErr instanceof Error ? callErr.message : String(callErr);
+        }
+        app.log.error(
+          {
+            scope: "execute_call_estimate_revert",
+            index: i,
+            to: call.to,
+            selector,
+            value: call.value,
+            chainId: call.chainId,
+            revertReason,
+            baseMsg,
+          },
+          "estimateGas reverted; eth_call revert reason captured",
+        );
+        throw estimateErr;
+      }
+
       const hash = await sendPkTxWithExplicitNonce(walletClient, derived, chain, {
         to: call.to as `0x${string}`,
         data: call.data as `0x${string}`,
@@ -1460,6 +1528,14 @@ app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, rep
     return { txHashes, chainId: firstCall.chainId };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
+    app.log.error(
+      {
+        scope: "execute_failed",
+        errorMessage: msg,
+        lastCall,
+      },
+      "/positions/mint/execute failed",
+    );
     return reply.status(502).send({ error: "tx_send_failed", detail: msg });
   }
 });
