@@ -1230,6 +1230,8 @@ app.post("/positions/mint/prepare", { preHandler: requireUser }, async (req, rep
 
     let amountIn: bigint;
     let amountOutMin: bigint;
+    let quoterQuotedAmountOut: string | null = null;
+    let quoterQuotedAmountIn: string | null = null;
 
     if (swapMode === "exact_in") {
       const amountInRequested = b.swap.amountIn!;
@@ -1269,6 +1271,7 @@ app.post("/positions/mint/prepare", { preHandler: requireUser }, async (req, rep
       if (amountOutMin <= 0n) {
         return reply.status(400).send({ error: "bad_swap_min_out" });
       }
+      quoterQuotedAmountOut = amountOutQuoted.toString();
     } else {
       const amountOutQuote = b.swap.amountOutQuote!;
       if (amountOutQuote <= 0n) {
@@ -1312,6 +1315,7 @@ app.post("/positions/mint/prepare", { preHandler: requireUser }, async (req, rep
       if (amountOutMin <= 0n) {
         return reply.status(400).send({ error: "bad_swap_min_out" });
       }
+      quoterQuotedAmountIn = amountInQuoted.toString();
     }
     const approveIn = encodeApproveCalldata(tokenInAddr, swapRouter02, amountIn);
     calls.push({
@@ -1343,6 +1347,14 @@ app.post("/positions/mint/prepare", { preHandler: requireUser }, async (req, rep
         chainId: b.chainId,
         fee: b.fee,
         swapMode,
+        slippageBps,
+        quoterQuotedAmountOut,
+        quoterQuotedAmountIn,
+        callsEmitted: calls.map((c) => ({
+          to: c.to,
+          selector: c.data.slice(0, 10).toLowerCase(),
+          value: c.value,
+        })),
         tokenIn: tokenInAddr,
         tokenOut: tokenOutAddr,
         balanceIn: balanceIn.toString(),
@@ -1466,6 +1478,80 @@ app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, rep
         },
         "about to estimate gas",
       );
+
+      try {
+        const isSwap = selector === "0x414bf389";
+        const isApprove = selector === "0x095ea7b3";
+        const tokenInFromCalldata = isSwap
+          ? (`0x${call.data.slice(34, 74)}` as `0x${string}`)
+          : null;
+        const approveSpenderFromCalldata = isApprove
+          ? (`0x${call.data.slice(34, 74)}` as `0x${string}`)
+          : null;
+        const approveAmountFromCalldata = isApprove
+          ? BigInt(`0x${call.data.slice(74, 138)}`)
+          : null;
+        const nativeBalance = await publicClient.getBalance({ address: derived.address });
+        let tokenInBalance: string | null = null;
+        let tokenInAllowance: string | null = null;
+        if (isSwap && tokenInFromCalldata) {
+          try {
+            const bal = (await publicClient.readContract({
+              address: tokenInFromCalldata,
+              abi: erc20Abi,
+              functionName: "balanceOf",
+              args: [derived.address],
+            })) as bigint;
+            tokenInBalance = bal.toString();
+          } catch (e) {
+            tokenInBalance = `read_failed:${e instanceof Error ? e.message : String(e)}`;
+          }
+          try {
+            const allow = (await publicClient.readContract({
+              address: tokenInFromCalldata,
+              abi: erc20Abi,
+              functionName: "allowance",
+              args: [derived.address, call.to as `0x${string}`],
+            })) as bigint;
+            tokenInAllowance = allow.toString();
+          } catch (e) {
+            tokenInAllowance = `read_failed:${e instanceof Error ? e.message : String(e)}`;
+          }
+        }
+        app.log.info(
+          {
+            scope: "execute_call_chain_state",
+            index: i,
+            totalCalls: calls.length,
+            to: call.to,
+            selector,
+            value: call.value,
+            nonce: nextNonce,
+            chainId: call.chainId,
+            executor: derived.address,
+            isSwap,
+            isApprove,
+            tokenInFromCalldata,
+            approveSpenderFromCalldata,
+            approveAmountFromCalldata: approveAmountFromCalldata?.toString() ?? null,
+            nativeBalance: nativeBalance.toString(),
+            tokenInBalance,
+            tokenInAllowance,
+            allCallsSummary: calls.map((c, idx) => ({
+              idx,
+              to: c.to,
+              selector: c.data.slice(0, 10).toLowerCase(),
+              value: c.value,
+            })),
+          },
+          "on-chain state immediately before estimateGas",
+        );
+      } catch (logErr) {
+        app.log.warn(
+          { scope: "execute_call_chain_state_failed", err: logErr instanceof Error ? logErr.message : String(logErr) },
+          "failed to read chain state for diagnostics",
+        );
+      }
 
       let gas: bigint;
       try {

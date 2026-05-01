@@ -100,7 +100,6 @@ export function encodeExactInputSingleCalldata(
   amountIn: bigint,
   amountOutMinimum: bigint,
 ): { chainId: number; to: `0x${string}`; data: `0x${string}`; value: 0n } {
-  const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
   const data = encodeFunctionData({
     abi: swapRouter02Abi,
     functionName: "exactInputSingle",
@@ -110,7 +109,6 @@ export function encodeExactInputSingleCalldata(
         tokenOut,
         fee,
         recipient,
-        deadline,
         amountIn,
         amountOutMinimum,
         sqrtPriceLimitX96: 0n,
