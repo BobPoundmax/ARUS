@@ -411,34 +411,65 @@ export function PositionNewPage() {
     return { parseOk: true, shortA, shortB };
   }, [amountADesired, amountBDesired, balancesApi, tokenAInfo, tokenBInfo]);
 
-  /** Pre-mint swap hint: deficit + direction only; `amountIn` is computed on the API via QuoterV2. */
+  /**
+   * Pre-mint swap: spend a **fraction** of the wallet balance of the token we sell, where the fraction
+   * comes from tick offset symmetry — `offsetUp/(offsetDown+offsetUp)` when swapping A→B (short USDC side),
+   * `offsetDown/(...)` when swapping B→A. Equal offsets (e.g. 300/300) ⇒ 50%; unequal ⇒ proportional.
+   */
   const autoSwap = useMemo(() => {
-    if (!tokenAInfo || !tokenBInfo || !deficitLines.parseOk) return null;
+    if (!tokenAInfo || !tokenBInfo || !deficitLines.parseOk || !balancesApi || !derivedTicks || !poolState) {
+      return null;
+    }
     const shortA = deficitLines.shortA;
     const shortB = deficitLines.shortB;
     if (shortA !== null && shortB !== null) return null;
+    const sqrtP = BigInt(poolState.sqrtPriceX96);
+    const { tickLower, tickUpper } = derivedTicks;
+    const { balanceAWei, balanceBWei } = mapSortedBalancesToAB(tokenAInfo, tokenBInfo, balancesApi);
+
+    const od = Math.max(0, Math.floor(offsetDown));
+    const ou = Math.max(0, Math.floor(offsetUp));
+    const denom = od + ou;
+    if (denom <= 0) return null;
+
     if (shortA !== null && shortA > 0n) {
+      const swapInWei = (balanceBWei * BigInt(od)) / BigInt(denom);
+      if (swapInWei <= 0n) return null;
+      const weiB_mint = balanceBWei - swapInWei;
+      const pairedA = computeCounterpartyWeiForRange("B", weiB_mint, tokenAInfo, tokenBInfo, tickLower, tickUpper, sqrtP);
+      if (pairedA === null || pairedA <= 0n) return null;
       return {
+        swapMode: "exact_in" as const,
         tokenIn: tokenBInfo.address,
         tokenOut: tokenAInfo.address,
-        amountOutQuoteWei: shortA,
+        swapInWei,
+        plannedWeiA: pairedA,
+        plannedWeiB: weiB_mint,
         tokenInSymbol: tokenDisplayLabel(tokenBInfo),
         tokenOutSymbol: tokenDisplayLabel(tokenAInfo),
-        tokenOutDecimals: tokenAInfo.decimals,
+        tokenInDecimals: tokenBInfo.decimals,
       };
     }
     if (shortB !== null && shortB > 0n) {
+      const swapInWei = (balanceAWei * BigInt(ou)) / BigInt(denom);
+      if (swapInWei <= 0n) return null;
+      const weiA_mint = balanceAWei - swapInWei;
+      const pairedB = computeCounterpartyWeiForRange("A", weiA_mint, tokenAInfo, tokenBInfo, tickLower, tickUpper, sqrtP);
+      if (pairedB === null || pairedB <= 0n) return null;
       return {
+        swapMode: "exact_in" as const,
         tokenIn: tokenAInfo.address,
         tokenOut: tokenBInfo.address,
-        amountOutQuoteWei: shortB,
+        swapInWei,
+        plannedWeiA: weiA_mint,
+        plannedWeiB: pairedB,
         tokenInSymbol: tokenDisplayLabel(tokenAInfo),
         tokenOutSymbol: tokenDisplayLabel(tokenBInfo),
-        tokenOutDecimals: tokenBInfo.decimals,
+        tokenInDecimals: tokenAInfo.decimals,
       };
     }
     return null;
-  }, [tokenAInfo, tokenBInfo, deficitLines]);
+  }, [tokenAInfo, tokenBInfo, deficitLines, balancesApi, derivedTicks, poolState, offsetDown, offsetUp]);
 
   useEffect(() => {
     if (!tokenAInfo || !tokenBInfo || !derivedTicks || !poolState) return;
@@ -563,16 +594,12 @@ export function PositionNewPage() {
         setActionMsg(t("positions.new.swapUnavailable"));
         return;
       }
-      const weiA = parseDecimalToWei(amountADesired, tokenAInfo.decimals);
-      const weiB = parseDecimalToWei(amountBDesired, tokenBInfo.decimals);
-      if (weiA === null || weiB === null) {
-        setActionMsg(t("positions.new.amountInvalid"));
-        return;
-      }
       const [token0, token1] = sortTokensLowercase(tokenAInfo.address, tokenBInfo.address);
       const aIsToken0 = token0.toLowerCase() === tokenAInfo.address.toLowerCase();
-      const amount0Desired = (aIsToken0 ? weiA : weiB).toString();
-      const amount1Desired = (aIsToken0 ? weiB : weiA).toString();
+      const planned0 = aIsToken0 ? autoSwap.plannedWeiA : autoSwap.plannedWeiB;
+      const planned1 = aIsToken0 ? autoSwap.plannedWeiB : autoSwap.plannedWeiA;
+      const amount0Desired = planned0.toString();
+      const amount1Desired = planned1.toString();
       const prep = await apiFetch("/positions/mint/prepare", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -589,9 +616,10 @@ export function PositionNewPage() {
           amount1Min: "0",
           mint: false,
           swap: {
+            swapMode: autoSwap.swapMode,
             tokenIn: autoSwap.tokenIn,
             tokenOut: autoSwap.tokenOut,
-            amountOutQuote: autoSwap.amountOutQuoteWei.toString(),
+            amountIn: autoSwap.swapInWei.toString(),
             slippageBps: SWAP_SLIPPAGE_BPS,
           },
         }),
@@ -631,6 +659,9 @@ export function PositionNewPage() {
           };
       const txHashes = await runPlanCalls(plan);
       await refreshPairBalances();
+      setAmountLead("A");
+      setAmountADesired(formatWeiToDecimal(autoSwap.plannedWeiA, tokenAInfo.decimals));
+      setAmountBDesired(formatWeiToDecimal(autoSwap.plannedWeiB, tokenBInfo.decimals));
       setActionMsg(`${t("positions.detail.txSent")}: ${txHashes[txHashes.length - 1] ?? "unknown"}`);
     } catch (e) {
       setActionMsg(e instanceof Error ? e.message : String(e));
@@ -957,13 +988,17 @@ export function PositionNewPage() {
           ) : null
         ) : null}
 
-        {autoSwap ? (
+        {autoSwap && tokenAInfo && tokenBInfo ? (
           <div className="card stack" style={{ marginTop: "0.5rem" }}>
             <p className="muted" style={{ margin: 0 }}>
-              {t("positions.new.swapHint", {
+              {t("positions.new.swapHintProportional", {
+                swapIn: formatWeiToDecimal(autoSwap.swapInWei, autoSwap.tokenInDecimals),
                 tokenIn: autoSwap.tokenInSymbol,
-                amountOut: formatWeiToDecimal(autoSwap.amountOutQuoteWei, autoSwap.tokenOutDecimals),
                 tokenOut: autoSwap.tokenOutSymbol,
+                mintA: formatWeiToDecimal(autoSwap.plannedWeiA, tokenAInfo.decimals),
+                mintB: formatWeiToDecimal(autoSwap.plannedWeiB, tokenBInfo.decimals),
+                labelA,
+                labelB,
               })}
             </p>
             <button type="button" disabled={busy || !canSubmit} onClick={() => void submitSwap()}>

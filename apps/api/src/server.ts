@@ -1145,10 +1145,23 @@ app.post("/positions/mint/prepare", { preHandler: requireUser }, async (req, rep
         .object({
           tokenIn: z.string().optional(),
           tokenOut: z.string().optional(),
-          /** Ignored; server sizes `amountIn` via QuoterV2 `quoteExactOutputSingle`. */
+          /** `exact_in`: client supplies `amountIn`; `exact_out` (default): Quoter sizes `amountIn` from `amountOutQuote`. */
+          swapMode: z.enum(["exact_in", "exact_out"]).optional(),
           amountIn: z.coerce.bigint().optional(),
-          amountOutQuote: z.coerce.bigint(),
+          amountOutQuote: z.coerce.bigint().optional(),
           slippageBps: z.number().int().min(0).max(10_000),
+        })
+        .superRefine((s, ctx) => {
+          const mode = s.swapMode ?? "exact_out";
+          if (mode === "exact_out") {
+            if (s.amountOutQuote === undefined || s.amountOutQuote <= 0n) {
+              ctx.addIssue({ code: z.ZodIssueCode.custom, message: "amountOutQuote required for exact_out" });
+            }
+          } else {
+            if (s.amountIn === undefined || s.amountIn <= 0n) {
+              ctx.addIssue({ code: z.ZodIssueCode.custom, message: "amountIn required for exact_in" });
+            }
+          }
         })
         .optional(),
     })
@@ -1183,7 +1196,7 @@ app.post("/positions/mint/prepare", { preHandler: requireUser }, async (req, rep
   if (b.swap) {
     const tokenIn = b.swap.tokenIn ?? token0;
     const tokenOut = b.swap.tokenOut ?? token1;
-    const { amountOutQuote, slippageBps } = b.swap;
+    const { slippageBps } = b.swap;
     if (!isAddress(tokenIn) || !isAddress(tokenOut)) {
       return reply.status(400).send({ error: "bad_swap_addresses" });
     }
@@ -1195,9 +1208,7 @@ app.post("/positions/mint/prepare", { preHandler: requireUser }, async (req, rep
     if (!isValidPairDirection) {
       return reply.status(400).send({ error: "bad_swap_pair" });
     }
-    if (amountOutQuote <= 0n) {
-      return reply.status(400).send({ error: "bad_swap_amount" });
-    }
+    const swapMode = b.swap.swapMode ?? "exact_out";
 
     const publicClient = getPublicClient(b.chainId, env);
     let balanceIn: bigint;
@@ -1217,43 +1228,90 @@ app.post("/positions/mint/prepare", { preHandler: requireUser }, async (req, rep
     const mintLegTokenIn = tokenInIsToken0 ? b.amount0Desired : b.amount1Desired;
     const spendableIn = balanceIn > mintLegTokenIn ? balanceIn - mintLegTokenIn : 0n;
 
-    let amountInQuoted: bigint;
-    try {
-      const quoteResult = await publicClient.readContract({
-        address: quoterV2,
-        abi: quoterV2Abi,
-        functionName: "quoteExactOutputSingle",
-        args: [
-          {
-            tokenIn: tokenInAddr,
-            tokenOut: tokenOutAddr,
-            amount: amountOutQuote,
-            fee: b.fee,
-            sqrtPriceLimitX96: 0n,
-          },
-        ],
-      });
-      amountInQuoted = quoteResult[0];
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      return reply.status(400).send({ error: "swap_quote_failed", detail: msg });
-    }
+    let amountIn: bigint;
+    let amountOutMin: bigint;
 
-    if (amountInQuoted <= 0n) {
-      return reply.status(400).send({ error: "swap_quote_zero" });
-    }
-    if (amountInQuoted > spendableIn) {
-      return reply.status(400).send({
-        error: "swap_insufficient_spendable",
-        detail:
-          "Not enough tokenIn balance after reserving the mint amounts. Reduce a mint amount, add tokenIn, or top up the other token.",
-      });
-    }
+    if (swapMode === "exact_in") {
+      const amountInRequested = b.swap.amountIn!;
+      if (amountInRequested > spendableIn) {
+        return reply.status(400).send({
+          error: "swap_insufficient_spendable",
+          detail:
+            "Not enough tokenIn balance after reserving the mint amounts. Reduce a mint amount, add tokenIn, or top up the other token.",
+        });
+      }
+      let amountOutQuoted: bigint;
+      try {
+        const quoteResult = await publicClient.readContract({
+          address: quoterV2,
+          abi: quoterV2Abi,
+          functionName: "quoteExactInputSingle",
+          args: [
+            {
+              tokenIn: tokenInAddr,
+              tokenOut: tokenOutAddr,
+              amountIn: amountInRequested,
+              fee: b.fee,
+              sqrtPriceLimitX96: 0n,
+            },
+          ],
+        });
+        amountOutQuoted = quoteResult[0];
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        return reply.status(400).send({ error: "swap_quote_failed", detail: msg });
+      }
+      if (amountOutQuoted <= 0n) {
+        return reply.status(400).send({ error: "swap_quote_zero" });
+      }
+      amountIn = amountInRequested;
+      amountOutMin = (amountOutQuoted * BigInt(10_000 - slippageBps)) / 10_000n;
+      if (amountOutMin <= 0n) {
+        return reply.status(400).send({ error: "bad_swap_min_out" });
+      }
+    } else {
+      const amountOutQuote = b.swap.amountOutQuote!;
+      if (amountOutQuote <= 0n) {
+        return reply.status(400).send({ error: "bad_swap_amount" });
+      }
+      let amountInQuoted: bigint;
+      try {
+        const quoteResult = await publicClient.readContract({
+          address: quoterV2,
+          abi: quoterV2Abi,
+          functionName: "quoteExactOutputSingle",
+          args: [
+            {
+              tokenIn: tokenInAddr,
+              tokenOut: tokenOutAddr,
+              amount: amountOutQuote,
+              fee: b.fee,
+              sqrtPriceLimitX96: 0n,
+            },
+          ],
+        });
+        amountInQuoted = quoteResult[0];
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        return reply.status(400).send({ error: "swap_quote_failed", detail: msg });
+      }
 
-    const amountIn = amountInQuoted;
-    const amountOutMin = (amountOutQuote * BigInt(10_000 - slippageBps)) / 10_000n;
-    if (amountOutMin <= 0n) {
-      return reply.status(400).send({ error: "bad_swap_min_out" });
+      if (amountInQuoted <= 0n) {
+        return reply.status(400).send({ error: "swap_quote_zero" });
+      }
+      if (amountInQuoted > spendableIn) {
+        return reply.status(400).send({
+          error: "swap_insufficient_spendable",
+          detail:
+            "Not enough tokenIn balance after reserving the mint amounts. Reduce a mint amount, add tokenIn, or top up the other token.",
+        });
+      }
+
+      amountIn = amountInQuoted;
+      amountOutMin = (amountOutQuote * BigInt(10_000 - slippageBps)) / 10_000n;
+      if (amountOutMin <= 0n) {
+        return reply.status(400).send({ error: "bad_swap_min_out" });
+      }
     }
     const approveIn = encodeApproveCalldata(tokenInAddr, swapRouter02, amountIn);
     calls.push({
