@@ -1,0 +1,163 @@
+import type { PublicClient } from "viem";
+import { isAddress } from "viem";
+import { encodeApproveCalldata, encodeExactInputSingleCalldata } from "./calldata.js";
+import { erc20Abi, quoterV2Abi } from "./abis.js";
+
+export const MINT_SWAP_SLIPPAGE_BPS = 50;
+
+export type PreparedSwapCall = {
+  chainId: number;
+  to: `0x${string}`;
+  data: `0x${string}`;
+  value: bigint;
+};
+
+export type PrepareExactInSwapForMintResult =
+  | {
+      ok: true;
+      calls: PreparedSwapCall[];
+      amountIn: bigint;
+      amountOutMin: bigint;
+      quoterQuotedAmountOut: string;
+    }
+  | { ok: false; error: string; detail?: string };
+
+/**
+ * Quote and encode approve + exactInputSingle for a pre-mint swap (exact-in), reusing the same
+ * spendable balance rule as /positions/mint/prepare.
+ */
+export async function prepareExactInSwapForMint(
+  publicClient: PublicClient,
+  params: {
+    chainId: number;
+    fee: number;
+    token0: `0x${string}`;
+    token1: `0x${string}`;
+    tokenIn: `0x${string}`;
+    tokenOut: `0x${string}`;
+    amountInRequested: bigint;
+    amount0Desired: bigint;
+    amount1Desired: bigint;
+    recipient: `0x${string}`;
+    swapRouter02: `0x${string}`;
+    quoterV2: `0x${string}`;
+    slippageBps: number;
+    /**
+     * When set, skip `balanceOf` and use this value (e.g. rebalance: tokenIn balance after exit, from sync snapshot).
+     */
+    overrideTokenInBalance?: bigint;
+  },
+): Promise<PrepareExactInSwapForMintResult> {
+  const {
+    chainId,
+    fee,
+    token0,
+    token1,
+    tokenIn,
+    tokenOut,
+    amountInRequested,
+    amount0Desired,
+    amount1Desired,
+    recipient,
+    swapRouter02,
+    quoterV2,
+    slippageBps,
+    overrideTokenInBalance,
+  } = params;
+
+  if (!isAddress(tokenIn) || !isAddress(tokenOut)) {
+    return { ok: false, error: "bad_swap_addresses" };
+  }
+  const tokenInAddr = tokenIn as `0x${string}`;
+  const tokenOutAddr = tokenOut as `0x${string}`;
+  const isValidPairDirection =
+    (tokenInAddr.toLowerCase() === token0.toLowerCase() && tokenOutAddr.toLowerCase() === token1.toLowerCase()) ||
+    (tokenInAddr.toLowerCase() === token1.toLowerCase() && tokenOutAddr.toLowerCase() === token0.toLowerCase());
+  if (!isValidPairDirection) {
+    return { ok: false, error: "bad_swap_pair" };
+  }
+
+  let balanceIn: bigint;
+  if (overrideTokenInBalance !== undefined) {
+    balanceIn = overrideTokenInBalance;
+  } else {
+    try {
+      balanceIn = await publicClient.readContract({
+        address: tokenInAddr,
+        abi: erc20Abi,
+        functionName: "balanceOf",
+        args: [recipient],
+      });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      return { ok: false, error: "swap_balance_read_failed", detail: msg };
+    }
+  }
+
+  const tokenInIsToken0 = tokenInAddr.toLowerCase() === token0.toLowerCase();
+  const mintLegTokenIn = tokenInIsToken0 ? amount0Desired : amount1Desired;
+  const spendableIn = balanceIn > mintLegTokenIn ? balanceIn - mintLegTokenIn : 0n;
+
+  if (amountInRequested > spendableIn) {
+    return {
+      ok: false,
+      error: "swap_insufficient_spendable",
+      detail:
+        "Not enough tokenIn balance after reserving the mint amounts. Reduce a mint amount, add tokenIn, or top up the other token.",
+    };
+  }
+
+  let amountOutQuoted: bigint;
+  try {
+    const quoteResult = await publicClient.readContract({
+      address: quoterV2,
+      abi: quoterV2Abi,
+      functionName: "quoteExactInputSingle",
+      args: [
+        {
+          tokenIn: tokenInAddr,
+          tokenOut: tokenOutAddr,
+          amountIn: amountInRequested,
+          fee,
+          sqrtPriceLimitX96: 0n,
+        },
+      ],
+    });
+    amountOutQuoted = quoteResult[0];
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return { ok: false, error: "swap_quote_failed", detail: msg };
+  }
+
+  if (amountOutQuoted <= 0n) {
+    return { ok: false, error: "swap_quote_zero" };
+  }
+
+  const amountOutMin = (amountOutQuoted * BigInt(10_000 - slippageBps)) / 10_000n;
+  if (amountOutMin <= 0n) {
+    return { ok: false, error: "bad_swap_min_out" };
+  }
+
+  const approveIn = encodeApproveCalldata(tokenInAddr, swapRouter02, amountInRequested);
+  const swapCall = encodeExactInputSingleCalldata(
+    chainId,
+    swapRouter02,
+    tokenInAddr,
+    tokenOutAddr,
+    fee,
+    recipient,
+    amountInRequested,
+    amountOutMin,
+  );
+
+  return {
+    ok: true,
+    calls: [
+      { chainId, to: approveIn.to, data: approveIn.data, value: approveIn.value },
+      { chainId, to: swapCall.to, data: swapCall.data, value: swapCall.value },
+    ],
+    amountIn: amountInRequested,
+    amountOutMin,
+    quoterQuotedAmountOut: amountOutQuoted.toString(),
+  };
+}

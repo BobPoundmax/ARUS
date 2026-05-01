@@ -1,0 +1,111 @@
+import {
+  getAmountsForLiquidity,
+  getLiquidityForAmounts,
+  getSqrtRatioAtTick,
+  MAX_TICK,
+  MIN_TICK,
+} from "./uniswapV3.js";
+
+const UINT256_MAX = (1n << 256n) - 1n;
+/** Ignore sub-wei-level drift between counterparty helpers and liquidity round-trips. */
+const RATIO_DUST_WEI = 3n;
+
+export type RebalancePreMintSwapPlan = {
+  /** When true, swap sells token0 for token1; when false, sells token1 for token0. */
+  tokenInIsToken0: boolean;
+  amountIn: bigint;
+  amount0Desired: bigint;
+  amount1Desired: bigint;
+};
+
+export type PlanRebalancePreMintSwapParams = {
+  total0: bigint;
+  total1: bigint;
+  tickLower: number;
+  tickUpper: number;
+  sqrtPriceX96: bigint;
+  ticksBelow: number;
+  ticksAbove: number;
+};
+
+function amount1ForAmount0(
+  sqrtP: bigint,
+  sqrtL: bigint,
+  sqrtU: bigint,
+  tickLower: number,
+  tickUpper: number,
+  amount0: bigint,
+): bigint {
+  const L = getLiquidityForAmounts(sqrtP, sqrtL, sqrtU, amount0, UINT256_MAX);
+  const { amount1 } = getAmountsForLiquidity(sqrtP, tickLower, tickUpper, L);
+  return amount1;
+}
+
+function amount0ForAmount1(
+  sqrtP: bigint,
+  sqrtL: bigint,
+  sqrtU: bigint,
+  tickLower: number,
+  tickUpper: number,
+  amount1: bigint,
+): bigint {
+  const L = getLiquidityForAmounts(sqrtP, sqrtL, sqrtU, UINT256_MAX, amount1);
+  const { amount0 } = getAmountsForLiquidity(sqrtP, tickLower, tickUpper, L);
+  return amount0;
+}
+
+/**
+ * Plan an exact-in swap + mint amounts for rebalance, using the same tick-share heuristic as
+ * the create-position pre-mint swap (ticks below / (below + above) when selling the surplus leg).
+ */
+export function planRebalancePreMintSwap(p: PlanRebalancePreMintSwapParams): RebalancePreMintSwapPlan | null {
+  const { total0, total1, tickLower, tickUpper, sqrtPriceX96, ticksBelow, ticksAbove } = p;
+  if (!Number.isInteger(tickLower) || !Number.isInteger(tickUpper) || tickLower >= tickUpper) return null;
+  if (tickLower < MIN_TICK || tickUpper > MAX_TICK) return null;
+
+  const od = Math.max(0, Math.trunc(ticksBelow));
+  const ou = Math.max(0, Math.trunc(ticksAbove));
+  const denom = od + ou;
+  if (denom <= 0) return null;
+
+  if (sqrtPriceX96 <= 0n) return null;
+
+  const sqrtL = getSqrtRatioAtTick(tickLower);
+  const sqrtU = getSqrtRatioAtTick(tickUpper);
+  const sqrtP = sqrtPriceX96;
+
+  const need1 = amount1ForAmount0(sqrtP, sqrtL, sqrtU, tickLower, tickUpper, total0);
+  const need0 = amount0ForAmount1(sqrtP, sqrtL, sqrtU, tickLower, tickUpper, total1);
+
+  if (total1 > need1 + RATIO_DUST_WEI) {
+    const swapIn = (total1 * BigInt(od)) / BigInt(denom);
+    if (swapIn <= 0n) return null;
+    const mint1 = total1 - swapIn;
+    if (mint1 <= 0n) return null;
+    const mint0 = amount0ForAmount1(sqrtP, sqrtL, sqrtU, tickLower, tickUpper, mint1);
+    if (mint0 <= 0n && mint1 <= 0n) return null;
+    return {
+      tokenInIsToken0: false,
+      amountIn: swapIn,
+      amount0Desired: mint0,
+      amount1Desired: mint1,
+    };
+  }
+
+  if (total0 > need0 + RATIO_DUST_WEI) {
+    const swapIn = (total0 * BigInt(ou)) / BigInt(denom);
+    if (swapIn <= 0n) return null;
+    const mint0 = total0 - swapIn;
+    if (mint0 <= 0n) return null;
+    const mint1 = amount1ForAmount0(sqrtP, sqrtL, sqrtU, tickLower, tickUpper, mint0);
+    if (mint0 <= 0n && mint1 <= 0n) return null;
+    return {
+      tokenInIsToken0: true,
+      amountIn: swapIn,
+      amount0Desired: mint0,
+      amount1Desired: mint1,
+    };
+  }
+
+  return null;
+}

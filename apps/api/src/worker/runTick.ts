@@ -1,26 +1,12 @@
 import { and, desc, eq, isNull, lte } from "drizzle-orm";
 import { privateKeyToAccount } from "viem/accounts";
-import { MAX_TICK, MIN_TICK } from "@arus/domain";
-import { getUniswapV3Addresses } from "@arus/contracts";
 import { jobs, positions, wallets } from "../db/schema.js";
 import type { Db } from "../db/client.js";
 import type { Env } from "../lib/env.js";
 import { decryptPrivateKey } from "../lib/pkCrypto.js";
 import { getChain, getPublicClient, getWalletClient } from "../lib/rpc.js";
-import {
-  encodeApproveCalldata,
-  encodeBurnCalldata,
-  encodeCollectCalldata,
-  encodeDecreaseLiquidityCalldata,
-  encodeMintCalldata,
-} from "../services/uniswap/calldata.js";
-import {
-  computeRebalanceMintDesiredAmounts,
-  computeAutoRebalanceTickRange,
-  parseAutoRebalanceSettings,
-  parseSyncSnapshot,
-  shouldTriggerAutoRebalance,
-} from "../services/uniswap/autoRebalance.js";
+import { parseAutoRebalanceSettings, parseSyncSnapshot, shouldTriggerAutoRebalance } from "../services/uniswap/autoRebalance.js";
+import { buildRebalanceTxCalls } from "../services/uniswap/rebalanceCalls.js";
 import { syncPositionFromChain } from "../services/uniswap/syncPosition.js";
 
 /** One cron or poll pass: claim pending jobs and run sync (on-chain read). */
@@ -121,16 +107,6 @@ export async function runWorkerTick(db: Db, env: Env): Promise<{ processed: numb
           processed += 1;
           continue;
         }
-        const targetRange = computeAutoRebalanceTickRange(sync, auto);
-        if (!targetRange) throw new Error("invalid_rebalance_tick_range");
-        if (targetRange.tickLower < MIN_TICK || targetRange.tickUpper > MAX_TICK) {
-          throw new Error("rebalance_tick_range_out_of_bounds");
-        }
-
-        const automation = p.automation && typeof p.automation === "object" ? (p.automation as Record<string, unknown>) : null;
-        const syncSnapshot =
-          automation?.syncSnapshot && typeof automation.syncSnapshot === "object" ? (automation.syncSnapshot as Record<string, unknown>) : null;
-        if (!syncSnapshot) throw new Error("missing_sync_snapshot");
 
         const pkHex = decryptPrivateKey(w.encPayload, env.PK_ENCRYPTION_KEY) as `0x${string}`;
         const account = privateKeyToAccount(pkHex);
@@ -144,35 +120,16 @@ export async function runWorkerTick(db: Db, env: Env): Promise<{ processed: numb
 
         const recipient = w.executorAddress as `0x${string}`;
         const tokenId = BigInt(p.nftTokenId);
-        const liquidity = BigInt(String(syncSnapshot.liquidity ?? "0"));
-        const token0 = syncSnapshot.token0 as `0x${string}`;
-        const token1 = syncSnapshot.token1 as `0x${string}`;
-        const fee = Number(syncSnapshot.fee ?? 0);
-        const { amount0Desired, amount1Desired } = computeRebalanceMintDesiredAmounts(syncSnapshot);
-        if (amount0Desired <= 0n && amount1Desired <= 0n) {
-          throw new Error("rebalance_no_amounts");
+        const built = await buildRebalanceTxCalls(publicClient, {
+          chainId: p.chainId,
+          recipient,
+          nftTokenId: tokenId,
+          automation: p.automation,
+        });
+        if (!("calls" in built)) {
+          throw new Error(built.detail ? `${built.error}:${built.detail}` : built.error);
         }
-        const { nonfungiblePositionManager } = getUniswapV3Addresses(p.chainId);
-        const txCalls = [
-          encodeDecreaseLiquidityCalldata(p.chainId, tokenId, liquidity, 0n, 0n),
-          encodeCollectCalldata(p.chainId, tokenId, recipient),
-          encodeBurnCalldata(p.chainId, tokenId),
-          encodeApproveCalldata(token0, nonfungiblePositionManager, amount0Desired),
-          encodeApproveCalldata(token1, nonfungiblePositionManager, amount1Desired),
-          encodeMintCalldata(
-            p.chainId,
-            token0,
-            token1,
-            fee,
-            targetRange.tickLower,
-            targetRange.tickUpper,
-            amount0Desired,
-            amount1Desired,
-            0n,
-            0n,
-            recipient,
-          ),
-        ];
+        const txCalls = built.calls;
         let nonce = await publicClient.getTransactionCount({
           address: account.address,
           blockTag: "latest",

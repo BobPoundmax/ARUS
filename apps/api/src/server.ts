@@ -24,7 +24,6 @@ import {
   getUniswapV3Addresses,
   type TokenSymbol,
 } from "@arus/contracts";
-import { MAX_TICK, MIN_TICK } from "@arus/domain";
 import { getChain, getPublicClient, getWalletClient } from "./lib/rpc.js";
 import { parseInitDataUser, validateTelegramInitData } from "./lib/telegram.js";
 import { makeAuthMiddleware } from "./middleware/auth.js";
@@ -38,13 +37,9 @@ import {
 } from "./services/uniswap/calldata.js";
 import { discoverNpmTokenIds } from "./services/uniswap/discover.js";
 import { collectMissingOwnedActivePositionIds } from "./services/uniswap/positionStatus.js";
-import {
-  computeRebalanceMintDesiredAmounts,
-  computeAutoRebalanceTickRange,
-  parseAutoRebalanceSettings,
-  parseSyncSnapshot,
-} from "./services/uniswap/autoRebalance.js";
 import { syncPositionFromChain } from "./services/uniswap/syncPosition.js";
+import { buildRebalanceTxCalls, type RebalanceEncodedCall } from "./services/uniswap/rebalanceCalls.js";
+import { prepareExactInSwapForMint } from "./services/uniswap/swapPrepare.js";
 import { runWorkerTick } from "./worker/runTick.js";
 import { runMigrations } from "./migrate.js";
 import { erc20Abi, factoryAbi, poolAbi, quoterV2Abi } from "./services/uniswap/abis.js";
@@ -904,58 +899,25 @@ app.post("/positions/:id/prepare", { preHandler: requireUser }, async (req, repl
       return { mode: "pk" as const, operation: "rebalance" as const, chainId: p.chainId };
     }
 
-    const liquidity = BigInt(String(syncSnapshot.liquidity ?? "0"));
-    const token0 = syncSnapshot.token0 as `0x${string}`;
-    const token1 = syncSnapshot.token1 as `0x${string}`;
-    const fee = Number(syncSnapshot.fee ?? 0);
-    const auto = parseAutoRebalanceSettings(p.automation);
-    const syncLike = parseSyncSnapshot(p.automation);
-    const computedRange = computeAutoRebalanceTickRange(syncLike, auto);
-    const fallbackTickLower = Number(syncSnapshot.tickLower ?? 0);
-    const fallbackTickUpper = Number(syncSnapshot.tickUpper ?? 0);
-    const tickLower = computedRange?.tickLower ?? fallbackTickLower;
-    const tickUpper = computedRange?.tickUpper ?? fallbackTickUpper;
-    if (!Number.isInteger(tickLower) || !Number.isInteger(tickUpper) || tickLower >= tickUpper) {
-      return reply.status(400).send({ error: "invalid_rebalance_tick_range" });
-    }
-    if (tickLower < MIN_TICK || tickUpper > MAX_TICK) {
-      return reply.status(400).send({ error: "rebalance_tick_range_out_of_bounds" });
-    }
-    const { amount0Desired, amount1Desired } = computeRebalanceMintDesiredAmounts(syncSnapshot);
-    if (amount0Desired <= 0n && amount1Desired <= 0n) {
-      return reply.status(400).send({ error: "rebalance_no_amounts" });
-    }
-
-    const { nonfungiblePositionManager } = getUniswapV3Addresses(p.chainId);
-    const decrease = encodeDecreaseLiquidityCalldata(p.chainId, tokenId, liquidity, 0n, 0n);
-    const collect = encodeCollectCalldata(p.chainId, tokenId, recipient);
-    const burn = encodeBurnCalldata(p.chainId, tokenId);
-    const approve0 = encodeApproveCalldata(token0, nonfungiblePositionManager, amount0Desired);
-    const approve1 = encodeApproveCalldata(token1, nonfungiblePositionManager, amount1Desired);
-    const mint = encodeMintCalldata(
-      p.chainId,
-      token0,
-      token1,
-      fee,
-      tickLower,
-      tickUpper,
-      amount0Desired,
-      amount1Desired,
-      0n,
-      0n,
+    const publicClient = getPublicClient(p.chainId, env);
+    const built = await buildRebalanceTxCalls(publicClient, {
+      chainId: p.chainId,
       recipient,
-    );
+      nftTokenId: tokenId,
+      automation: p.automation,
+    });
+    if (!("calls" in built)) {
+      return reply.status(400).send({ error: built.error, detail: built.detail });
+    }
 
     return {
       mode: "wc" as const,
-      calls: [
-        { chainId: decrease.chainId, to: decrease.to, data: decrease.data, value: decrease.value.toString() },
-        { chainId: collect.chainId, to: collect.to, data: collect.data, value: collect.value.toString() },
-        { chainId: burn.chainId, to: burn.to, data: burn.data, value: burn.value.toString() },
-        { chainId: p.chainId, to: approve0.to, data: approve0.data, value: approve0.value.toString() },
-        { chainId: p.chainId, to: approve1.to, data: approve1.data, value: approve1.value.toString() },
-        { chainId: mint.chainId, to: mint.to, data: mint.data, value: mint.value.toString() },
-      ],
+      calls: built.calls.map((c) => ({
+        chainId: c.chainId,
+        to: c.to,
+        data: c.data,
+        value: c.value.toString(),
+      })),
     };
   }
 
@@ -1029,60 +991,25 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
       automation?.syncSnapshot && typeof automation.syncSnapshot === "object" ? (automation.syncSnapshot as Record<string, unknown>) : null;
     if (!syncSnapshot) return reply.status(400).send({ error: "missing_sync_snapshot" });
 
-    const txCalls =
-      body.data.operation === "close"
-        ? [
-            encodeDecreaseLiquidityCalldata(p.chainId, tokenId, BigInt(String(syncSnapshot.liquidity ?? "0")), 0n, 0n),
-            encodeCollectCalldata(p.chainId, tokenId, recipient),
-            encodeBurnCalldata(p.chainId, tokenId),
-          ]
-        : [
-            (() => {
-              const { nonfungiblePositionManager } = getUniswapV3Addresses(p.chainId);
-              const liquidity = BigInt(String(syncSnapshot.liquidity ?? "0"));
-              const token0 = syncSnapshot.token0 as `0x${string}`;
-              const token1 = syncSnapshot.token1 as `0x${string}`;
-              const fee = Number(syncSnapshot.fee ?? 0);
-              const auto = parseAutoRebalanceSettings(p.automation);
-              const syncLike = parseSyncSnapshot(p.automation);
-              const computedRange = computeAutoRebalanceTickRange(syncLike, auto);
-              const fallbackTickLower = Number(syncSnapshot.tickLower ?? 0);
-              const fallbackTickUpper = Number(syncSnapshot.tickUpper ?? 0);
-              const tickLower = computedRange?.tickLower ?? fallbackTickLower;
-              const tickUpper = computedRange?.tickUpper ?? fallbackTickUpper;
-              if (!Number.isInteger(tickLower) || !Number.isInteger(tickUpper) || tickLower >= tickUpper) {
-                throw new Error("invalid_rebalance_tick_range");
-              }
-              if (tickLower < MIN_TICK || tickUpper > MAX_TICK) {
-                throw new Error("rebalance_tick_range_out_of_bounds");
-              }
-              const { amount0Desired, amount1Desired } = computeRebalanceMintDesiredAmounts(syncSnapshot);
-              if (amount0Desired <= 0n && amount1Desired <= 0n) {
-                throw new Error("rebalance_no_amounts");
-              }
-
-              return [
-                encodeDecreaseLiquidityCalldata(p.chainId, tokenId, liquidity, 0n, 0n),
-                encodeCollectCalldata(p.chainId, tokenId, recipient),
-                encodeBurnCalldata(p.chainId, tokenId),
-                encodeApproveCalldata(token0, nonfungiblePositionManager, amount0Desired),
-                encodeApproveCalldata(token1, nonfungiblePositionManager, amount1Desired),
-                encodeMintCalldata(
-                  p.chainId,
-                  token0,
-                  token1,
-                  fee,
-                  tickLower,
-                  tickUpper,
-                  amount0Desired,
-                  amount1Desired,
-                  0n,
-                  0n,
-                  recipient,
-                ),
-              ];
-            })(),
-          ].flat();
+    let txCalls: RebalanceEncodedCall[];
+    if (body.data.operation === "close") {
+      txCalls = [
+        encodeDecreaseLiquidityCalldata(p.chainId, tokenId, BigInt(String(syncSnapshot.liquidity ?? "0")), 0n, 0n),
+        encodeCollectCalldata(p.chainId, tokenId, recipient),
+        encodeBurnCalldata(p.chainId, tokenId),
+      ];
+    } else {
+      const built = await buildRebalanceTxCalls(publicClient, {
+        chainId: p.chainId,
+        recipient,
+        nftTokenId: tokenId,
+        automation: p.automation,
+      });
+      if (!("calls" in built)) {
+        return reply.status(400).send({ error: built.error, detail: built.detail });
+      }
+      txCalls = built.calls;
+    }
 
     const txHashes: string[] = [];
     let nonce = await publicClient.getTransactionCount({
@@ -1209,70 +1136,93 @@ app.post("/positions/mint/prepare", { preHandler: requireUser }, async (req, rep
       return reply.status(400).send({ error: "bad_swap_pair" });
     }
     const swapMode = b.swap.swapMode ?? "exact_out";
-
     const publicClient = getPublicClient(b.chainId, env);
-    let balanceIn: bigint;
-    try {
-      balanceIn = await publicClient.readContract({
-        address: tokenInAddr,
-        abi: erc20Abi,
-        functionName: "balanceOf",
-        args: [recipient],
-      });
-    } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      return reply.status(400).send({ error: "swap_balance_read_failed", detail: msg });
-    }
-
-    const tokenInIsToken0 = tokenInAddr.toLowerCase() === token0.toLowerCase();
-    const mintLegTokenIn = tokenInIsToken0 ? b.amount0Desired : b.amount1Desired;
-    const spendableIn = balanceIn > mintLegTokenIn ? balanceIn - mintLegTokenIn : 0n;
-
-    let amountIn: bigint;
-    let amountOutMin: bigint;
-    let quoterQuotedAmountOut: string | null = null;
-    let quoterQuotedAmountIn: string | null = null;
 
     if (swapMode === "exact_in") {
-      const amountInRequested = b.swap.amountIn!;
-      if (amountInRequested > spendableIn) {
-        return reply.status(400).send({
-          error: "swap_insufficient_spendable",
-          detail:
-            "Not enough tokenIn balance after reserving the mint amounts. Reduce a mint amount, add tokenIn, or top up the other token.",
+      const swapPrepared = await prepareExactInSwapForMint(publicClient, {
+        chainId: b.chainId,
+        fee: b.fee,
+        token0,
+        token1,
+        tokenIn: tokenInAddr,
+        tokenOut: tokenOutAddr,
+        amountInRequested: b.swap.amountIn!,
+        amount0Desired: b.amount0Desired,
+        amount1Desired: b.amount1Desired,
+        recipient,
+        swapRouter02,
+        quoterV2,
+        slippageBps,
+      });
+      if (!swapPrepared.ok) {
+        return reply.status(400).send({ error: swapPrepared.error, detail: swapPrepared.detail });
+      }
+      for (const c of swapPrepared.calls) {
+        calls.push({
+          chainId: c.chainId,
+          to: c.to,
+          data: c.data,
+          value: c.value.toString(),
         });
       }
-      let amountOutQuoted: bigint;
+      let balanceInLog = 0n;
       try {
-        const quoteResult = await publicClient.readContract({
-          address: quoterV2,
-          abi: quoterV2Abi,
-          functionName: "quoteExactInputSingle",
-          args: [
-            {
-              tokenIn: tokenInAddr,
-              tokenOut: tokenOutAddr,
-              amountIn: amountInRequested,
-              fee: b.fee,
-              sqrtPriceLimitX96: 0n,
-            },
-          ],
+        balanceInLog = await publicClient.readContract({
+          address: tokenInAddr,
+          abi: erc20Abi,
+          functionName: "balanceOf",
+          args: [recipient],
         });
-        amountOutQuoted = quoteResult[0];
+      } catch {
+        /* log-only */
+      }
+      const tokenInIsToken0 = tokenInAddr.toLowerCase() === token0.toLowerCase();
+      const mintLegTokenIn = tokenInIsToken0 ? b.amount0Desired : b.amount1Desired;
+      const spendableIn = balanceInLog > mintLegTokenIn ? balanceInLog - mintLegTokenIn : 0n;
+      app.log.info(
+        {
+          scope: "swap_prepare",
+          chainId: b.chainId,
+          fee: b.fee,
+          swapMode,
+          slippageBps,
+          quoterQuotedAmountOut: swapPrepared.quoterQuotedAmountOut,
+          quoterQuotedAmountIn: null,
+          callsEmitted: swapPrepared.calls.map((c) => ({
+            to: c.to,
+            selector: c.data.slice(0, 10).toLowerCase(),
+            value: c.value.toString(),
+          })),
+          tokenIn: tokenInAddr,
+          tokenOut: tokenOutAddr,
+          balanceIn: balanceInLog.toString(),
+          mintLegTokenIn: mintLegTokenIn.toString(),
+          spendableIn: spendableIn.toString(),
+          amountIn: swapPrepared.amountIn.toString(),
+          amountOutMin: swapPrepared.amountOutMin.toString(),
+          recipient,
+          router: swapRouter02,
+        },
+        "prepared pre-mint swap call",
+      );
+    } else {
+      let balanceIn: bigint;
+      try {
+        balanceIn = await publicClient.readContract({
+          address: tokenInAddr,
+          abi: erc20Abi,
+          functionName: "balanceOf",
+          args: [recipient],
+        });
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
-        return reply.status(400).send({ error: "swap_quote_failed", detail: msg });
+        return reply.status(400).send({ error: "swap_balance_read_failed", detail: msg });
       }
-      if (amountOutQuoted <= 0n) {
-        return reply.status(400).send({ error: "swap_quote_zero" });
-      }
-      amountIn = amountInRequested;
-      amountOutMin = (amountOutQuoted * BigInt(10_000 - slippageBps)) / 10_000n;
-      if (amountOutMin <= 0n) {
-        return reply.status(400).send({ error: "bad_swap_min_out" });
-      }
-      quoterQuotedAmountOut = amountOutQuoted.toString();
-    } else {
+
+      const tokenInIsToken0 = tokenInAddr.toLowerCase() === token0.toLowerCase();
+      const mintLegTokenIn = tokenInIsToken0 ? b.amount0Desired : b.amount1Desired;
+      const spendableIn = balanceIn > mintLegTokenIn ? balanceIn - mintLegTokenIn : 0n;
+
       const amountOutQuote = b.swap.amountOutQuote!;
       if (amountOutQuote <= 0n) {
         return reply.status(400).send({ error: "bad_swap_amount" });
@@ -1310,63 +1260,64 @@ app.post("/positions/mint/prepare", { preHandler: requireUser }, async (req, rep
         });
       }
 
-      amountIn = amountInQuoted;
-      amountOutMin = (amountOutQuote * BigInt(10_000 - slippageBps)) / 10_000n;
+      const amountIn = amountInQuoted;
+      const amountOutMin = (amountOutQuote * BigInt(10_000 - slippageBps)) / 10_000n;
       if (amountOutMin <= 0n) {
         return reply.status(400).send({ error: "bad_swap_min_out" });
       }
-      quoterQuotedAmountIn = amountInQuoted.toString();
-    }
-    const approveIn = encodeApproveCalldata(tokenInAddr, swapRouter02, amountIn);
-    calls.push({
-      chainId: b.chainId,
-      to: approveIn.to,
-      data: approveIn.data,
-      value: approveIn.value.toString(),
-    });
-    const swapCall = encodeExactInputSingleCalldata(
-      b.chainId,
-      swapRouter02,
-      tokenInAddr,
-      tokenOutAddr,
-      b.fee,
-      recipient,
-      amountIn,
-      amountOutMin,
-    );
-    calls.push({
-      chainId: swapCall.chainId,
-      to: swapCall.to,
-      data: swapCall.data,
-      value: swapCall.value.toString(),
-    });
+      const quoterQuotedAmountIn = amountInQuoted.toString();
 
-    app.log.info(
-      {
-        scope: "swap_prepare",
+      const approveIn = encodeApproveCalldata(tokenInAddr, swapRouter02, amountIn);
+      calls.push({
         chainId: b.chainId,
-        fee: b.fee,
-        swapMode,
-        slippageBps,
-        quoterQuotedAmountOut,
-        quoterQuotedAmountIn,
-        callsEmitted: calls.map((c) => ({
-          to: c.to,
-          selector: c.data.slice(0, 10).toLowerCase(),
-          value: c.value,
-        })),
-        tokenIn: tokenInAddr,
-        tokenOut: tokenOutAddr,
-        balanceIn: balanceIn.toString(),
-        mintLegTokenIn: mintLegTokenIn.toString(),
-        spendableIn: spendableIn.toString(),
-        amountIn: amountIn.toString(),
-        amountOutMin: amountOutMin.toString(),
+        to: approveIn.to,
+        data: approveIn.data,
+        value: approveIn.value.toString(),
+      });
+      const swapCall = encodeExactInputSingleCalldata(
+        b.chainId,
+        swapRouter02,
+        tokenInAddr,
+        tokenOutAddr,
+        b.fee,
         recipient,
-        router: swapRouter02,
-      },
-      "prepared pre-mint swap call",
-    );
+        amountIn,
+        amountOutMin,
+      );
+      calls.push({
+        chainId: swapCall.chainId,
+        to: swapCall.to,
+        data: swapCall.data,
+        value: swapCall.value.toString(),
+      });
+
+      app.log.info(
+        {
+          scope: "swap_prepare",
+          chainId: b.chainId,
+          fee: b.fee,
+          swapMode,
+          slippageBps,
+          quoterQuotedAmountOut: null,
+          quoterQuotedAmountIn,
+          callsEmitted: calls.map((c) => ({
+            to: c.to,
+            selector: c.data.slice(0, 10).toLowerCase(),
+            value: c.value,
+          })),
+          tokenIn: tokenInAddr,
+          tokenOut: tokenOutAddr,
+          balanceIn: balanceIn.toString(),
+          mintLegTokenIn: mintLegTokenIn.toString(),
+          spendableIn: spendableIn.toString(),
+          amountIn: amountIn.toString(),
+          amountOutMin: amountOutMin.toString(),
+          recipient,
+          router: swapRouter02,
+        },
+        "prepared pre-mint swap call",
+      );
+    }
   }
 
   if (b.mint !== false) {
