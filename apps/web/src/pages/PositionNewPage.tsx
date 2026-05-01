@@ -411,59 +411,34 @@ export function PositionNewPage() {
     return { parseOk: true, shortA, shortB };
   }, [amountADesired, amountBDesired, balancesApi, tokenAInfo, tokenBInfo]);
 
+  /** Pre-mint swap hint: deficit + direction only; `amountIn` is computed on the API via QuoterV2. */
   const autoSwap = useMemo(() => {
-    if (!tokenAInfo || !tokenBInfo || !derivedTicks || !poolState || !deficitLines.parseOk) return null;
-    const sqrtP = BigInt(poolState.sqrtPriceX96);
-    const { tickLower, tickUpper } = derivedTicks;
+    if (!tokenAInfo || !tokenBInfo || !deficitLines.parseOk) return null;
     const shortA = deficitLines.shortA;
     const shortB = deficitLines.shortB;
     if (shortA !== null && shortB !== null) return null;
     if (shortA !== null && shortA > 0n) {
-      const amountInWei = computeCounterpartyWeiForRange(
-        "A",
-        shortA,
-        tokenAInfo,
-        tokenBInfo,
-        tickLower,
-        tickUpper,
-        sqrtP,
-      );
-      if (amountInWei === null || amountInWei <= 0n) return null;
       return {
         tokenIn: tokenBInfo.address,
         tokenOut: tokenAInfo.address,
-        amountInWei,
         amountOutQuoteWei: shortA,
         tokenInSymbol: tokenDisplayLabel(tokenBInfo),
         tokenOutSymbol: tokenDisplayLabel(tokenAInfo),
-        tokenInDecimals: tokenBInfo.decimals,
         tokenOutDecimals: tokenAInfo.decimals,
       };
     }
     if (shortB !== null && shortB > 0n) {
-      const amountInWei = computeCounterpartyWeiForRange(
-        "B",
-        shortB,
-        tokenAInfo,
-        tokenBInfo,
-        tickLower,
-        tickUpper,
-        sqrtP,
-      );
-      if (amountInWei === null || amountInWei <= 0n) return null;
       return {
         tokenIn: tokenAInfo.address,
         tokenOut: tokenBInfo.address,
-        amountInWei,
         amountOutQuoteWei: shortB,
         tokenInSymbol: tokenDisplayLabel(tokenAInfo),
         tokenOutSymbol: tokenDisplayLabel(tokenBInfo),
-        tokenInDecimals: tokenAInfo.decimals,
         tokenOutDecimals: tokenBInfo.decimals,
       };
     }
     return null;
-  }, [tokenAInfo, tokenBInfo, derivedTicks, poolState, deficitLines]);
+  }, [tokenAInfo, tokenBInfo, deficitLines]);
 
   useEffect(() => {
     if (!tokenAInfo || !tokenBInfo || !derivedTicks || !poolState) return;
@@ -584,56 +559,20 @@ export function PositionNewPage() {
     setBusy(true);
     setActionMsg(null);
     try {
-      // #region agent log
-      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "671329" },
-        body: JSON.stringify({
-          sessionId: "671329",
-          runId: "run1",
-          hypothesisId: "H1_H2",
-          location: "PositionNewPage.tsx:submitSwap:start",
-          message: "submitSwap start state",
-          data: {
-            hasTokenA: Boolean(tokenAInfo),
-            hasTokenB: Boolean(tokenBInfo),
-            fee,
-            hasDerivedTicks: Boolean(derivedTicks),
-            hasAutoSwap: Boolean(autoSwap),
-          },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
       if (!tokenAInfo || !tokenBInfo || fee === null || !derivedTicks || !autoSwap) {
         setActionMsg(t("positions.new.swapUnavailable"));
         return;
       }
-      // #region agent log
-      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "671329" },
-        body: JSON.stringify({
-          sessionId: "671329",
-          runId: "run1",
-          hypothesisId: "H1_H3",
-          location: "PositionNewPage.tsx:submitSwap:payload",
-          message: "swap payload before prepare",
-          data: {
-            fee,
-            tickLower: derivedTicks.tickLower,
-            tickUpper: derivedTicks.tickUpper,
-            tokenIn: autoSwap.tokenIn,
-            tokenOut: autoSwap.tokenOut,
-            amountIn: autoSwap.amountInWei.toString(),
-            amountOutQuote: autoSwap.amountOutQuoteWei.toString(),
-            slippageBps: SWAP_SLIPPAGE_BPS,
-          },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
+      const weiA = parseDecimalToWei(amountADesired, tokenAInfo.decimals);
+      const weiB = parseDecimalToWei(amountBDesired, tokenBInfo.decimals);
+      if (weiA === null || weiB === null) {
+        setActionMsg(t("positions.new.amountInvalid"));
+        return;
+      }
       const [token0, token1] = sortTokensLowercase(tokenAInfo.address, tokenBInfo.address);
+      const aIsToken0 = token0.toLowerCase() === tokenAInfo.address.toLowerCase();
+      const amount0Desired = (aIsToken0 ? weiA : weiB).toString();
+      const amount1Desired = (aIsToken0 ? weiB : weiA).toString();
       const prep = await apiFetch("/positions/mint/prepare", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -644,22 +583,39 @@ export function PositionNewPage() {
           fee,
           tickLower: derivedTicks.tickLower,
           tickUpper: derivedTicks.tickUpper,
-          amount0Desired: "0",
-          amount1Desired: "0",
+          amount0Desired,
+          amount1Desired,
           amount0Min: "0",
           amount1Min: "0",
           mint: false,
           swap: {
             tokenIn: autoSwap.tokenIn,
             tokenOut: autoSwap.tokenOut,
-            amountIn: autoSwap.amountInWei.toString(),
             amountOutQuote: autoSwap.amountOutQuoteWei.toString(),
             slippageBps: SWAP_SLIPPAGE_BPS,
           },
         }),
       });
       if (!prep.ok) {
-        setActionMsg(await readApiErrorBody(prep));
+        const errText = await prep.text();
+        try {
+          const j = JSON.parse(errText) as { error?: string; detail?: string };
+          if (j.error === "swap_insufficient_spendable") {
+            setActionMsg(t("positions.new.swapInsufficientSpendable"));
+            return;
+          }
+          if (j.error && j.detail) {
+            setActionMsg(`${j.error}: ${j.detail}`);
+            return;
+          }
+          if (j.error) {
+            setActionMsg(j.error);
+            return;
+          }
+        } catch {
+          /* not JSON */
+        }
+        setActionMsg(errText || prep.statusText);
         return;
       }
       const plan = (await prep.json()) as
@@ -674,39 +630,9 @@ export function PositionNewPage() {
             calls: Array<{ chainId: number; to: string; data: string; value: string }>;
           };
       const txHashes = await runPlanCalls(plan);
-      // #region agent log
-      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "671329" },
-        body: JSON.stringify({
-          sessionId: "671329",
-          runId: "run1",
-          hypothesisId: "H4",
-          location: "PositionNewPage.tsx:submitSwap:txSuccess",
-          message: "swap tx send success",
-          data: { txCount: txHashes.length, lastTxHash: txHashes[txHashes.length - 1] ?? null },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
       await refreshPairBalances();
       setActionMsg(`${t("positions.detail.txSent")}: ${txHashes[txHashes.length - 1] ?? "unknown"}`);
     } catch (e) {
-      // #region agent log
-      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "671329" },
-        body: JSON.stringify({
-          sessionId: "671329",
-          runId: "run1",
-          hypothesisId: "H1_H2_H3_H4",
-          location: "PositionNewPage.tsx:submitSwap:catch",
-          message: "submitSwap caught error",
-          data: { error: e instanceof Error ? e.message : String(e) },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
       setActionMsg(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(false);
@@ -1035,7 +961,6 @@ export function PositionNewPage() {
           <div className="card stack" style={{ marginTop: "0.5rem" }}>
             <p className="muted" style={{ margin: 0 }}>
               {t("positions.new.swapHint", {
-                amountIn: formatWeiToDecimal(autoSwap.amountInWei, autoSwap.tokenInDecimals),
                 tokenIn: autoSwap.tokenInSymbol,
                 amountOut: formatWeiToDecimal(autoSwap.amountOutQuoteWei, autoSwap.tokenOutDecimals),
                 tokenOut: autoSwap.tokenOutSymbol,

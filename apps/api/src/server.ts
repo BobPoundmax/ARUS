@@ -47,7 +47,7 @@ import {
 import { syncPositionFromChain } from "./services/uniswap/syncPosition.js";
 import { runWorkerTick } from "./worker/runTick.js";
 import { runMigrations } from "./migrate.js";
-import { erc20Abi, factoryAbi, poolAbi } from "./services/uniswap/abis.js";
+import { erc20Abi, factoryAbi, poolAbi, quoterV2Abi } from "./services/uniswap/abis.js";
 
 const env = loadEnv();
 if (process.env.RUN_MIGRATIONS === "1") {
@@ -1145,7 +1145,8 @@ app.post("/positions/mint/prepare", { preHandler: requireUser }, async (req, rep
         .object({
           tokenIn: z.string().optional(),
           tokenOut: z.string().optional(),
-          amountIn: z.coerce.bigint(),
+          /** Ignored; server sizes `amountIn` via QuoterV2 `quoteExactOutputSingle`. */
+          amountIn: z.coerce.bigint().optional(),
           amountOutQuote: z.coerce.bigint(),
           slippageBps: z.number().int().min(0).max(10_000),
         })
@@ -1172,7 +1173,7 @@ app.post("/positions/mint/prepare", { preHandler: requireUser }, async (req, rep
   const recipient = w.executorAddress as `0x${string}`;
   const token0 = b.token0 as `0x${string}`;
   const token1 = b.token1 as `0x${string}`;
-  const { nonfungiblePositionManager, swapRouter02 } = getUniswapV3Addresses(b.chainId);
+  const { nonfungiblePositionManager, swapRouter02, quoterV2 } = getUniswapV3Addresses(b.chainId);
 
   const amount0Min = b.amount0Min ?? 0n;
   const amount1Min = b.amount1Min ?? 0n;
@@ -1182,7 +1183,7 @@ app.post("/positions/mint/prepare", { preHandler: requireUser }, async (req, rep
   if (b.swap) {
     const tokenIn = b.swap.tokenIn ?? token0;
     const tokenOut = b.swap.tokenOut ?? token1;
-    const { amountIn, amountOutQuote, slippageBps } = b.swap;
+    const { amountOutQuote, slippageBps } = b.swap;
     if (!isAddress(tokenIn) || !isAddress(tokenOut)) {
       return reply.status(400).send({ error: "bad_swap_addresses" });
     }
@@ -1194,9 +1195,62 @@ app.post("/positions/mint/prepare", { preHandler: requireUser }, async (req, rep
     if (!isValidPairDirection) {
       return reply.status(400).send({ error: "bad_swap_pair" });
     }
-    if (amountIn <= 0n || amountOutQuote <= 0n) {
+    if (amountOutQuote <= 0n) {
       return reply.status(400).send({ error: "bad_swap_amount" });
     }
+
+    const publicClient = getPublicClient(b.chainId, env);
+    let balanceIn: bigint;
+    try {
+      balanceIn = await publicClient.readContract({
+        address: tokenInAddr,
+        abi: erc20Abi,
+        functionName: "balanceOf",
+        args: [recipient],
+      });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      return reply.status(400).send({ error: "swap_balance_read_failed", detail: msg });
+    }
+
+    const tokenInIsToken0 = tokenInAddr.toLowerCase() === token0.toLowerCase();
+    const mintLegTokenIn = tokenInIsToken0 ? b.amount0Desired : b.amount1Desired;
+    const spendableIn = balanceIn > mintLegTokenIn ? balanceIn - mintLegTokenIn : 0n;
+
+    let amountInQuoted: bigint;
+    try {
+      const quoteResult = await publicClient.readContract({
+        address: quoterV2,
+        abi: quoterV2Abi,
+        functionName: "quoteExactOutputSingle",
+        args: [
+          {
+            tokenIn: tokenInAddr,
+            tokenOut: tokenOutAddr,
+            amount: amountOutQuote,
+            fee: b.fee,
+            sqrtPriceLimitX96: 0n,
+          },
+        ],
+      });
+      amountInQuoted = quoteResult[0];
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      return reply.status(400).send({ error: "swap_quote_failed", detail: msg });
+    }
+
+    if (amountInQuoted <= 0n) {
+      return reply.status(400).send({ error: "swap_quote_zero" });
+    }
+    if (amountInQuoted > spendableIn) {
+      return reply.status(400).send({
+        error: "swap_insufficient_spendable",
+        detail:
+          "Not enough tokenIn balance after reserving the mint amounts. Reduce a mint amount, add tokenIn, or top up the other token.",
+      });
+    }
+
+    const amountIn = amountInQuoted;
     const amountOutMin = (amountOutQuote * BigInt(10_000 - slippageBps)) / 10_000n;
     if (amountOutMin <= 0n) {
       return reply.status(400).send({ error: "bad_swap_min_out" });
@@ -1224,31 +1278,6 @@ app.post("/positions/mint/prepare", { preHandler: requireUser }, async (req, rep
       data: swapCall.data,
       value: swapCall.value.toString(),
     });
-    // #region agent log
-    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "671329" },
-      body: JSON.stringify({
-        sessionId: "671329",
-        runId: "run1",
-        hypothesisId: "H1_H2_H3",
-        location: "server.ts:/positions/mint/prepare:swapCallBuilt",
-        message: "prepared swap call inputs",
-        data: {
-          chainId: b.chainId,
-          fee: b.fee,
-          tokenIn: tokenInAddr,
-          tokenOut: tokenOutAddr,
-          amountIn: amountIn.toString(),
-          amountOutQuote: amountOutQuote.toString(),
-          slippageBps,
-          amountOutMin: amountOutMin.toString(),
-          router: swapRouter02,
-        },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-    // #endregion
   }
 
   if (b.mint !== false) {
@@ -1350,30 +1379,6 @@ app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, rep
         value,
         nonce: nextNonce,
       });
-      // #region agent log
-      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "671329" },
-        body: JSON.stringify({
-          sessionId: "671329",
-          runId: "run1",
-          hypothesisId: "H4_H5",
-          location: "server.ts:/positions/mint/execute:beforeSend",
-          message: "sending prepared call",
-          data: {
-            callChainId: call.chainId,
-            to: call.to,
-            value: call.value,
-            dataPrefix: call.data.slice(0, 10),
-            nonce: nextNonce,
-            gas: gas.toString(),
-            maxFeePerGas: (fees.maxFeePerGas ?? 0n).toString(),
-            maxPriorityFeePerGas: (fees.maxPriorityFeePerGas ?? 0n).toString(),
-          },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
       const hash = await sendPkTxWithExplicitNonce(walletClient, derived, chain, {
         to: call.to as `0x${string}`,
         data: call.data as `0x${string}`,
@@ -1397,21 +1402,6 @@ app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, rep
     return { txHashes, chainId: firstCall.chainId };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    // #region agent log
-    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "671329" },
-      body: JSON.stringify({
-        sessionId: "671329",
-        runId: "run1",
-        hypothesisId: "H1_H2_H3_H4_H5",
-        location: "server.ts:/positions/mint/execute:catch",
-        message: "mint execute failed",
-        data: { error: msg },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-    // #endregion
     return reply.status(502).send({ error: "tx_send_failed", detail: msg });
   }
 });

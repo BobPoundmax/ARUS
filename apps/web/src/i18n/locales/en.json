@@ -99,7 +99,8 @@
       "sufficientBalance": "Balances cover the entered amounts.",
       "swap": "SWAP",
       "swapBusy": "Swapping...",
-      "swapHint": "Suggested swap: {{amountIn}} {{tokenIn}} -> ~{{amountOut}} {{tokenOut}} for selected ticks.",
+      "swapHint": "Suggested swap: trade {{tokenIn}} for about {{amountOut}} {{tokenOut}} to cover the shortfall for the selected tick range (exact size is quoted on-chain).",
+      "swapInsufficientSpendable": "Not enough of the input token left after reserving your mint amounts. Lower a mint amount, add that token, or deposit the other token first.",
       "swapUnavailable": "Swap is unavailable for the current range and balances."
     },
     "detail": {
