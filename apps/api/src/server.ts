@@ -837,7 +837,7 @@ app.post("/positions/:id/sync", { preHandler: requireUser }, async (req, reply) 
 /** Build calldata; response shape depends on active wallet mode (WC vs PK). */
 app.post("/positions/:id/prepare", { preHandler: requireUser }, async (req, reply) => {
   const id = (req.params as { id: string }).id;
-  const body = z.object({ operation: z.enum(["collect", "close", "rebalance"]) }).safeParse(req.body);
+  const body = z.object({ operation: z.enum(["collect", "close", "rebalance", "burn"]) }).safeParse(req.body);
   if (!body.success) return reply.status(400).send({ error: "invalid_body" });
   const [p] = await db
     .select()
@@ -921,13 +921,30 @@ app.post("/positions/:id/prepare", { preHandler: requireUser }, async (req, repl
     };
   }
 
+  if (body.data.operation === "burn") {
+    const liquidity = BigInt(String(syncSnapshot.liquidity ?? "0"));
+    const owed0 = BigInt(String(syncSnapshot.tokensOwed0 ?? "0"));
+    const owed1 = BigInt(String(syncSnapshot.tokensOwed1 ?? "0"));
+    if (liquidity > 0n || owed0 > 0n || owed1 > 0n) {
+      return reply.status(400).send({ error: "burn_not_cleared" });
+    }
+    if (w.mode === "pk") {
+      return { mode: "pk" as const, operation: "burn" as const, chainId: p.chainId };
+    }
+    const burn = encodeBurnCalldata(p.chainId, tokenId);
+    return {
+      mode: "wc" as const,
+      calls: [{ chainId: burn.chainId, to: burn.to, data: burn.data, value: burn.value.toString() }],
+    };
+  }
+
   return reply.status(400).send({ error: "unsupported_operation" });
 });
 
 /** PK mode: decrypt, sign, and broadcast (user-initiated only). */
 app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, reply) => {
   const id = (req.params as { id: string }).id;
-  const body = z.object({ operation: z.enum(["collect", "close", "rebalance"]) }).safeParse(req.body);
+  const body = z.object({ operation: z.enum(["collect", "close", "rebalance", "burn"]) }).safeParse(req.body);
   if (!body.success) return reply.status(400).send({ error: "invalid_body" });
   const [p] = await db
     .select()
@@ -990,6 +1007,46 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
     const syncSnapshot =
       automation?.syncSnapshot && typeof automation.syncSnapshot === "object" ? (automation.syncSnapshot as Record<string, unknown>) : null;
     if (!syncSnapshot) return reply.status(400).send({ error: "missing_sync_snapshot" });
+
+    if (body.data.operation === "burn") {
+      const liquidity = BigInt(String(syncSnapshot.liquidity ?? "0"));
+      const owed0 = BigInt(String(syncSnapshot.tokensOwed0 ?? "0"));
+      const owed1 = BigInt(String(syncSnapshot.tokensOwed1 ?? "0"));
+      if (liquidity > 0n || owed0 > 0n || owed1 > 0n) {
+        return reply.status(400).send({ error: "burn_not_cleared" });
+      }
+      const burnCall = encodeBurnCalldata(p.chainId, tokenId);
+      const fees = await publicClient.estimateFeesPerGas();
+      let nonce = await publicClient.getTransactionCount({
+        address: derived.address,
+        blockTag: "latest",
+      });
+      const gas = await publicClient.estimateGas({
+        account: derived.address,
+        to: burnCall.to,
+        data: burnCall.data,
+        value: burnCall.value,
+        nonce,
+      });
+      const hash = await sendPkTxWithExplicitNonce(walletClient, derived, chain, {
+        to: burnCall.to,
+        data: burnCall.data,
+        value: burnCall.value,
+        nonce,
+        gas,
+        maxFeePerGas: fees.maxFeePerGas ?? 0n,
+        maxPriorityFeePerGas: fees.maxPriorityFeePerGas ?? 0n,
+      });
+      const receipt = await publicClient.waitForTransactionReceipt({
+        hash,
+        pollingInterval: 2_000,
+        timeout: 600_000,
+      });
+      if (receipt.status !== "success") {
+        throw new Error(`chain_tx_reverted:${hash}`);
+      }
+      return { txHashes: [hash], chainId: p.chainId, operation: body.data.operation };
+    }
 
     let txCalls: RebalanceEncodedCall[];
     if (body.data.operation === "close") {

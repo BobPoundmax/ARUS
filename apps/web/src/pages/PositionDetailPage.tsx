@@ -22,7 +22,7 @@ type PrepareWc = {
   mode: "wc";
   calls: Array<{ chainId: number; to: string; data: string; value: string }>;
 };
-type PreparePk = { mode: "pk"; operation: "collect" | "close" | "rebalance"; chainId: number };
+type PreparePk = { mode: "pk"; operation: "collect" | "close" | "rebalance" | "burn"; chainId: number };
 type PrepareRes = PrepareWc | PreparePk;
 
 type PositionKind = "active" | "empty" | "closed" | "unsynced";

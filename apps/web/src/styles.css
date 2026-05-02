@@ -254,6 +254,89 @@ button:not(.primary) {
   background: #dc2626;
 }
 
+.position-list-toolbar {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.6rem;
+  margin-bottom: 0.75rem;
+}
+
+.position-list-toolbar-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.position-list-toolbar-title {
+  margin: 0;
+  margin-right: 0.25rem;
+}
+
+.position-list-status-row {
+  position: relative;
+  align-self: flex-start;
+}
+
+.position-status-dropdown {
+  position: relative;
+}
+
+.position-status-dropdown-trigger {
+  font-size: 0.9rem;
+}
+
+.position-status-dropdown-panel {
+  position: absolute;
+  left: 0;
+  top: 100%;
+  margin-top: 0.25rem;
+  z-index: 20;
+  min-width: 12rem;
+  padding: 0.5rem 0.65rem;
+  border-radius: 0.4rem;
+  border: 1px solid var(--arus-border);
+  background: var(--arus-bg, #1a1a1e);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.position-status-checkbox {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  cursor: pointer;
+  font-size: 0.9rem;
+}
+
+.position-status-checkbox input {
+  flex-shrink: 0;
+}
+
+.position-row-expand {
+  margin-left: 0.25rem;
+  padding: 0.1rem 0.35rem;
+  font-size: 0.75rem;
+  line-height: 1;
+  border-radius: 0.25rem;
+  border: 1px solid var(--arus-border);
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+}
+
+.position-closed-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  padding: 0.5rem 0 0;
+  border-top: 1px solid var(--arus-border);
+  margin-top: 0.5rem;
+}
+
 .position-actions {
   display: flex;
   flex-wrap: wrap;

@@ -30,8 +30,16 @@ type PrepareWc = {
   mode: "wc";
   calls: Array<{ chainId: number; to: string; data: string; value: string }>;
 };
-type PreparePk = { mode: "pk"; operation: "collect" | "close" | "rebalance"; chainId: number };
+type PreparePk = { mode: "pk"; operation: "collect" | "close" | "rebalance" | "burn"; chainId: number };
 type PrepareRes = PrepareWc | PreparePk;
+
+type DisplayBucket = "inRange" | "outOfRange" | "closed" | "unsynced";
+
+type StatusFilterState = {
+  inRange: boolean;
+  outOfRange: boolean;
+  closed: boolean;
+};
 
 type DotStatus = "green" | "orange" | "red";
 
@@ -275,6 +283,66 @@ function derivePositionKind(position: ApiPosition): PositionKind {
   return "active";
 }
 
+function deriveDisplayBucket(position: ApiPosition): DisplayBucket {
+  const kind = derivePositionKind(position);
+  if (kind === "empty" || kind === "closed") return "closed";
+  if (kind === "unsynced") return "unsynced";
+  const sync = parseSyncSnapshot(position.automation);
+  const auto = parseAutoRebalanceSettings(position.automation);
+  return deriveDotStatus(sync, auto) === "green" ? "inRange" : "outOfRange";
+}
+
+function rowMatchesStatusFilter(bucket: DisplayBucket, filter: StatusFilterState): boolean {
+  if (bucket === "closed") return filter.closed;
+  if (bucket === "unsynced") return filter.inRange || filter.outOfRange;
+  if (bucket === "inRange") return filter.inRange;
+  return filter.outOfRange;
+}
+
+function sortKeyForPosition(p: ApiPosition): number {
+  const kind = derivePositionKind(p);
+  if (kind === "unsynced") return 0;
+  const bucket = deriveDisplayBucket(p);
+  if (bucket === "inRange") return 1;
+  if (bucket === "outOfRange") return 2;
+  if (bucket === "closed") return 3;
+  return 4;
+}
+
+function comparePositionsStable(a: ApiPosition, b: ApiPosition): number {
+  const ka = sortKeyForPosition(a);
+  const kb = sortKeyForPosition(b);
+  if (ka !== kb) return ka - kb;
+  try {
+    const da = BigInt(a.nftTokenId);
+    const db = BigInt(b.nftTokenId);
+    return da < db ? -1 : da > db ? 1 : 0;
+  } catch {
+    return 0;
+  }
+}
+
+function isClosedStyleRow(position: ApiPosition): boolean {
+  const kind = derivePositionKind(position);
+  return kind === "empty" || kind === "closed";
+}
+
+function snapshotOwed0(sync: SyncSnapshot): bigint {
+  return sync.tokensOwed0 ?? 0n;
+}
+
+function snapshotOwed1(sync: SyncSnapshot): bigint {
+  return sync.tokensOwed1 ?? 0n;
+}
+
+function snapshotFeeOrOwed0(sync: SyncSnapshot): bigint {
+  return sync.uncollectedFees0 ?? sync.tokensOwed0 ?? 0n;
+}
+
+function snapshotFeeOrOwed1(sync: SyncSnapshot): bigint {
+  return sync.uncollectedFees1 ?? sync.tokensOwed1 ?? 0n;
+}
+
 function isStalePosition(position: ApiPosition, nowMs: number): boolean {
   if (isClosedStatus(position.status)) return false;
   const sync = parseSyncSnapshot(position.automation);
@@ -326,6 +394,14 @@ export function PositionsListPage() {
   const [settingsDraftById, setSettingsDraftById] = useState<
     Record<string, { bufferTicks: string; ticksBelowPrice: string; ticksAbovePrice: string }>
   >({});
+  const [statusFilter, setStatusFilter] = useState<StatusFilterState>({
+    inRange: true,
+    outOfRange: true,
+    closed: false,
+  });
+  const [statusFilterOpen, setStatusFilterOpen] = useState(false);
+  const statusFilterRef = useRef<HTMLDivElement | null>(null);
+  const [expandedClosedIds, setExpandedClosedIds] = useState<Record<string, boolean>>({});
   const autoSyncStateRef = useRef<{ chainId: number | null; at: number }>({
     chainId: null,
     at: 0,
@@ -374,17 +450,23 @@ export function PositionsListPage() {
   );
 
   const visiblePositions = useMemo(() => {
-    const kindOrder: Record<PositionKind, number> = {
-      unsynced: 0,
-      active: 1,
-      empty: 2,
-      closed: 3,
+    const source = chainPositions.filter((p) => rowMatchesStatusFilter(deriveDisplayBucket(p), statusFilter));
+    return [...source].sort(comparePositionsStable);
+  }, [chainPositions, statusFilter]);
+
+  useEffect(() => {
+    if (!statusFilterOpen) return;
+    function handlePointerDown(event: MouseEvent) {
+      const el = statusFilterRef.current;
+      if (el && !el.contains(event.target as Node)) {
+        setStatusFilterOpen(false);
+      }
+    }
+    document.addEventListener("mousedown", handlePointerDown);
+    return () => {
+      document.removeEventListener("mousedown", handlePointerDown);
     };
-    const source = chainPositions.filter((p) => derivePositionKind(p) === "active");
-    return [...source].sort(
-      (a, b) => kindOrder[derivePositionKind(a)] - kindOrder[derivePositionKind(b)],
-    );
-  }, [chainPositions]);
+  }, [statusFilterOpen]);
 
   // Auto-sync stale rows for the selected chain so the list converges to the
   // Uniswap-side truth without forcing the user to click Refresh.
@@ -536,6 +618,90 @@ export function PositionsListPage() {
       setRefreshing(false);
     }
   }, [chainId, fetchPositions, queueSyncForSelectedNetwork, t]);
+
+  const runPrepareSingleTx = useCallback(
+    async (position: ApiPosition, operation: "collect" | "burn") => {
+      const positionId = position.id;
+      setRowBusy((prev) => ({ ...prev, [positionId]: true }));
+      setRowMessages((prev) => ({ ...prev, [positionId]: null }));
+      try {
+        const prep = await apiFetch(`/positions/${positionId}/prepare`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ operation }),
+        });
+        if (!prep.ok) {
+          const prepErr = await readApiErrorBody(prep);
+          setRowMessages((prev) => ({ ...prev, [positionId]: prepErr }));
+          return;
+        }
+        const plan = (await prep.json()) as PrepareRes;
+        if (plan.mode === "wc") {
+          if (plan.calls.length === 0) {
+            setRowMessages((prev) => ({ ...prev, [positionId]: t("positions.detail.actionError") }));
+            return;
+          }
+          const call = plan.calls[0];
+          const txHash = await sendWcTransaction(call);
+          const notify = await apiFetch("/tx/notify", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ txHash, chainId: call.chainId }),
+          });
+          if (!notify.ok) {
+            setRowMessages((prev) => ({
+              ...prev,
+              [positionId]: `${t("positions.detail.txSent")}: ${txHash}`,
+            }));
+            void fetchPositions()
+              .then(setPositions)
+              .catch(() => undefined);
+            return;
+          }
+          setRowMessages((prev) => ({
+            ...prev,
+            [positionId]: `${t("positions.detail.txSent")}: ${txHash}`,
+          }));
+          void fetchPositions()
+            .then(setPositions)
+            .catch(() => undefined);
+          return;
+        }
+        const exec = await apiFetch(`/positions/${positionId}/execute`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ operation }),
+        });
+        if (!exec.ok) {
+          const execErr = await readApiErrorBody(exec);
+          setRowMessages((prev) => ({ ...prev, [positionId]: execErr }));
+          return;
+        }
+        const out = (await exec.json()) as { txHash?: string; txHashes?: string[] };
+        const lastHash =
+          Array.isArray(out.txHashes) && out.txHashes.length > 0
+            ? out.txHashes[out.txHashes.length - 1]
+            : out.txHash ?? "unknown";
+        setRowMessages((prev) => ({
+          ...prev,
+          [positionId]: `${t("positions.detail.txSent")}: ${lastHash}`,
+        }));
+        void fetchPositions()
+          .then(setPositions)
+          .catch(() => undefined);
+      } catch (error) {
+        const message = error instanceof Error && error.message ? error.message : t("errors.generic");
+        setRowMessages((prev) => ({ ...prev, [positionId]: message }));
+      } finally {
+        setRowBusy((prev) => ({ ...prev, [positionId]: false }));
+      }
+    },
+    [fetchPositions, t],
+  );
+
+  function toggleClosedRowExpanded(positionId: string) {
+    setExpandedClosedIds((prev) => ({ ...prev, [positionId]: !prev[positionId] }));
+  }
 
   const persistAutoRebalance = useCallback(
     async (
@@ -718,9 +884,9 @@ export function PositionsListPage() {
 
   return (
     <div>
-      <div className="row" style={{ marginBottom: "0.75rem" }}>
-        <h2 style={{ margin: 0 }}>{t("positions.list.title")}</h2>
-        <div className="position-list-top-actions">
+      <div className="position-list-toolbar">
+        <div className="position-list-toolbar-row">
+          <h2 className="position-list-toolbar-title">{t("positions.list.title")}</h2>
           <button
             type="button"
             disabled={refreshing || loading}
@@ -734,6 +900,53 @@ export function PositionsListPage() {
             </button>
           </Link>
         </div>
+        <div className="position-list-status-row" ref={statusFilterRef}>
+          <div className={`position-status-dropdown ${statusFilterOpen ? "is-open" : ""}`}>
+            <button
+              type="button"
+              className="position-status-dropdown-trigger"
+              disabled={loading}
+              aria-expanded={statusFilterOpen}
+              onClick={() => setStatusFilterOpen((o) => !o)}
+            >
+              {t("positions.list.statusFilterLabel")}
+            </button>
+            {statusFilterOpen ? (
+              <div className="position-status-dropdown-panel" role="group">
+                <label className="position-status-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={statusFilter.inRange}
+                    onChange={(e) =>
+                      setStatusFilter((s) => ({ ...s, inRange: e.target.checked }))
+                    }
+                  />
+                  <span>{t("positions.list.statusInRange")}</span>
+                </label>
+                <label className="position-status-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={statusFilter.outOfRange}
+                    onChange={(e) =>
+                      setStatusFilter((s) => ({ ...s, outOfRange: e.target.checked }))
+                    }
+                  />
+                  <span>{t("positions.list.statusOutOfRange")}</span>
+                </label>
+                <label className="position-status-checkbox">
+                  <input
+                    type="checkbox"
+                    checked={statusFilter.closed}
+                    onChange={(e) =>
+                      setStatusFilter((s) => ({ ...s, closed: e.target.checked }))
+                    }
+                  />
+                  <span>{t("positions.list.statusClosed")}</span>
+                </label>
+              </div>
+            ) : null}
+          </div>
+        </div>
       </div>
       {listMessage ? <p className="muted">{listMessage}</p> : null}
       {loading ? (
@@ -743,7 +956,11 @@ export function PositionsListPage() {
           {t("positions.list.loadError")}: {loadError}
         </p>
       ) : visiblePositions.length === 0 ? (
-        <p className="muted">{t("positions.list.emptyActiveForNetwork", { chainId })}</p>
+        <p className="muted">
+          {chainPositions.length === 0
+            ? t("positions.list.emptyForNetwork", { chainId })
+            : t("positions.list.emptyFilterResult")}
+        </p>
       ) : (
         <ul className="stack position-list" style={{ listStyle: "none", padding: 0, margin: 0 }}>
           {visiblePositions.map((p) => {
@@ -835,6 +1052,17 @@ export function PositionsListPage() {
                 : t("positions.list.syncErrorGeneric")
               : null;
 
+            const isClosedRow = isClosedStyleRow(p);
+            const liq = sync.liquidity ?? 0n;
+            const owed0 = snapshotOwed0(sync);
+            const owed1 = snapshotOwed1(sync);
+            const feeLike0 = snapshotFeeOrOwed0(sync);
+            const feeLike1 = snapshotFeeOrOwed1(sync);
+            const canCollectFees = liq > 0n && (feeLike0 > 0n || feeLike1 > 0n);
+            const canCollectOwed = liq === 0n && (owed0 > 0n || owed1 > 0n);
+            const canBurn = liq === 0n && owed0 === 0n && owed1 === 0n;
+            const closedExpanded = Boolean(expandedClosedIds[p.id]);
+
             return (
             <li key={p.id}>
               <div className="card position-row">
@@ -850,11 +1078,23 @@ export function PositionsListPage() {
                         <Link
                           to={`/positions/${p.id}`}
                           className="position-title-link"
+                          onClick={(e) => e.stopPropagation()}
                         >
                           NFT #{p.nftTokenId}
                         </Link>
                         <span className="pill">{t("positions.list.v3Badge")}</span>
                         <span className={`pill pill-kind-${kind}`}>{kindLabel}</span>
+                        {isClosedRow ? (
+                          <button
+                            type="button"
+                            className="position-row-expand"
+                            aria-expanded={closedExpanded}
+                            disabled={isBusy}
+                            onClick={() => toggleClosedRowExpanded(p.id)}
+                          >
+                            {closedExpanded ? "▼" : "▶"}
+                          </button>
+                        ) : null}
                       </div>
                       <div className="position-summary muted">
                         <span className="position-summary-item">{chainName}</span>
@@ -921,41 +1161,86 @@ export function PositionsListPage() {
                     </div>
                   </div>
                   <div className="position-actions">
-                    <button
-                      type="button"
-                      className={autoEnabled ? "rebalance-toggle-enabled" : "rebalance-toggle-disabled"}
-                      disabled={isBusy}
-                      title={
-                        autoEnabled
-                          ? t("positions.list.disableAutoRebalanceHint")
-                          : t("positions.list.enableAutoRebalanceHint")
-                      }
-                      onClick={() => void toggleAutoRebalance(p)}
-                    >
-                      {autoEnabled
-                        ? t("positions.list.disableAutoRebalance")
-                        : t("positions.list.enableAutoRebalance")}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      title={t("positions.list.manualRebalanceHint")}
-                      onClick={() => void runManualRebalance(p)}
-                    >
-                      {t("positions.list.manualRebalance")}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={isBusy}
-                      title={t("positions.list.autoRebalanceSettingsHint")}
-                      onClick={() => toggleSettingsEditor(p)}
-                    >
-                      {t("positions.list.autoRebalanceSettings")}
-                    </button>
+                    {isClosedRow ? null : (
+                      <>
+                        <button
+                          type="button"
+                          className={autoEnabled ? "rebalance-toggle-enabled" : "rebalance-toggle-disabled"}
+                          disabled={isBusy}
+                          title={
+                            autoEnabled
+                              ? t("positions.list.disableAutoRebalanceHint")
+                              : t("positions.list.enableAutoRebalanceHint")
+                          }
+                          onClick={() => void toggleAutoRebalance(p)}
+                        >
+                          {autoEnabled
+                            ? t("positions.list.disableAutoRebalance")
+                            : t("positions.list.enableAutoRebalance")}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          title={t("positions.list.manualRebalanceHint")}
+                          onClick={() => void runManualRebalance(p)}
+                        >
+                          {t("positions.list.manualRebalance")}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={isBusy}
+                          title={t("positions.list.autoRebalanceSettingsHint")}
+                          onClick={() => toggleSettingsEditor(p)}
+                        >
+                          {t("positions.list.autoRebalanceSettings")}
+                        </button>
+                      </>
+                    )}
                   </div>
                 </div>
 
-                {isSettingsOpen ? (
+                {isClosedRow && closedExpanded ? (
+                  <div className="position-closed-actions">
+                    <button
+                      type="button"
+                      disabled={isBusy || !canCollectFees}
+                      title={
+                        canCollectFees
+                          ? t("positions.list.collectFeesHint")
+                          : t("positions.list.collectFeesDisabledHint")
+                      }
+                      onClick={() => void runPrepareSingleTx(p, "collect")}
+                    >
+                      {t("positions.list.collectFeesButton")}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy || !canCollectOwed}
+                      title={
+                        canCollectOwed
+                          ? t("positions.list.collectOwedHint")
+                          : t("positions.list.collectOwedDisabledHint")
+                      }
+                      onClick={() => void runPrepareSingleTx(p, "collect")}
+                    >
+                      {t("positions.list.collectOwedButton")}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isBusy || !canBurn}
+                      title={
+                        canBurn
+                          ? t("positions.list.burnHint")
+                          : t("positions.list.burnDisabledHint")
+                      }
+                      onClick={() => void runPrepareSingleTx(p, "burn")}
+                    >
+                      {t("positions.list.burnButton")}
+                    </button>
+                  </div>
+                ) : null}
+
+                {isSettingsOpen && !isClosedRow ? (
                   <div className="position-settings">
                     <label className="position-settings-field">
                       <span className="muted">{t("positions.list.ticksBelowPrice")}</span>
