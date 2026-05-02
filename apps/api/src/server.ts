@@ -1016,7 +1016,7 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
       address: derived.address,
       blockTag: "latest",
     });
-    for (const call of txCalls) {
+    for (let call of txCalls) {
       if (body.data.operation === "rebalance" && call.data.startsWith("0x88316456")) {
         try {
           const decoded = decodeFunctionData({ abi: npmAbi, data: call.data });
@@ -1024,8 +1024,14 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
             const m = decoded.args[0] as {
               token0: `0x${string}`;
               token1: `0x${string}`;
+              fee: number;
+              tickLower: number;
+              tickUpper: number;
               amount0Desired: bigint;
               amount1Desired: bigint;
+              amount0Min: bigint;
+              amount1Min: bigint;
+              recipient: `0x${string}`;
             };
             const npmAddr = getUniswapV3Addresses(p.chainId).nonfungiblePositionManager;
             const [bal0, bal1, alw0, alw1] = await Promise.all([
@@ -1058,21 +1064,57 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
             const def1 = m.amount1Desired > bal1 ? (m.amount1Desired - bal1).toString() : "0";
             const shortAlw0 = m.amount0Desired > alw0 ? (m.amount0Desired - alw0).toString() : "0";
             const shortAlw1 = m.amount1Desired > alw1 ? (m.amount1Desired - alw1).toString() : "0";
+
+            const capped0 = bal0 < m.amount0Desired ? bal0 : m.amount0Desired;
+            const capped1 = bal1 < m.amount1Desired ? bal1 : m.amount1Desired;
+            if (capped0 === 0n && capped1 === 0n) {
+              return reply.status(400).send({
+                error: "rebalance_mint_no_tokens",
+                detail: "No token0/token1 balance left for mint after exit and swap; sync the position and retry.",
+              });
+            }
+            if (capped0 !== m.amount0Desired || capped1 !== m.amount1Desired) {
+              const remint = encodeMintCalldata(
+                p.chainId,
+                m.token0,
+                m.token1,
+                Number(m.fee),
+                Number(m.tickLower),
+                Number(m.tickUpper),
+                capped0,
+                capped1,
+                0n,
+                0n,
+                m.recipient,
+              );
+              call = {
+                chainId: remint.chainId,
+                to: remint.to,
+                data: remint.data,
+                value: remint.value,
+              };
+            }
+
             // #region agent log
             fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
               method: "POST",
               headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "e76683" },
               body: JSON.stringify({
                 sessionId: "e76683",
-                runId: "pre-fix",
+                runId: capped0 !== m.amount0Desired || capped1 !== m.amount1Desired ? "post-fix" : "post-fix-uncapped",
                 hypothesisId: "H1_H2_H4",
                 location: "server.ts:execute:beforeMintTx",
-                message: "on-chain balance vs mint args",
+                message:
+                  capped0 !== m.amount0Desired || capped1 !== m.amount1Desired
+                    ? "mint_capped_to_balance"
+                    : "on-chain balance vs mint args",
                 data: {
                   bal0: bal0.toString(),
                   bal1: bal1.toString(),
                   amount0Desired: m.amount0Desired.toString(),
                   amount1Desired: m.amount1Desired.toString(),
+                  appliedAmount0: capped0.toString(),
+                  appliedAmount1: capped1.toString(),
                   balanceShortfall0: def0,
                   balanceShortfall1: def1,
                   allowance0: alw0.toString(),
