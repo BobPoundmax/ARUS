@@ -24,3 +24,11 @@ export {
   type RebalanceMintAmountsForBalances,
   type RebalancePreMintSwapPlan,
 } from "./rebalancePreMintSwap.js";
+export {
+  AUTO_REBALANCE_FALLBACK_BUFFER_TICKS,
+  AUTO_REBALANCE_FALLBACK_TICKS_ABOVE,
+  AUTO_REBALANCE_FALLBACK_TICKS_BELOW,
+  parseArusMintAutoDefaults,
+  resolveSuggestedAutoRebalanceTicks,
+  type ArusMintAutoDefaults,
+} from "./autoRebalanceDefaults.js";

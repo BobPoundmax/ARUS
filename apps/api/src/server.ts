@@ -10,7 +10,7 @@ import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import { and, desc, eq, inArray, isNull, ne } from "drizzle-orm";
 import { privateKeyToAccount } from "viem/accounts";
-import { decodeFunctionData, isAddress, type Chain, type WalletClient } from "viem";
+import { decodeFunctionData, isAddress, type Chain, type Hex, type WalletClient } from "viem";
 import { z } from "zod";
 import { jobs, positions, profiles, users, walletNativeBalances, wallets } from "./db/schema.js";
 import { createDb } from "./db/client.js";
@@ -24,6 +24,7 @@ import {
   getUniswapV3Addresses,
   type TokenSymbol,
 } from "@arus/contracts";
+import { AUTO_REBALANCE_FALLBACK_BUFFER_TICKS } from "@arus/domain";
 import { getChain, getPublicClient, getWalletClient } from "./lib/rpc.js";
 import { parseInitDataUser, validateTelegramInitData } from "./lib/telegram.js";
 import { makeAuthMiddleware } from "./middleware/auth.js";
@@ -36,7 +37,9 @@ import {
   encodeMintCalldata,
 } from "./services/uniswap/calldata.js";
 import { discoverNpmTokenIds } from "./services/uniswap/discover.js";
+import { extractMintedNpmTokenId } from "./services/uniswap/mintFromReceipt.js";
 import { collectMissingOwnedActivePositionIds } from "./services/uniswap/positionStatus.js";
+import { readPositionSnapshot } from "./services/uniswap/readPosition.js";
 import { syncPositionFromChain } from "./services/uniswap/syncPosition.js";
 import { buildRebalanceTxCalls, type RebalanceEncodedCall } from "./services/uniswap/rebalanceCalls.js";
 import { prepareExactInSwapForMint } from "./services/uniswap/swapPrepare.js";
@@ -631,7 +634,13 @@ app.get("/positions", { preHandler: requireUser }, async (req, reply) => {
 });
 
 app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) => {
-  const body = z.object({ chainId: z.number(), address: z.string() }).safeParse(req.body);
+  const body = z
+    .object({
+      chainId: z.number(),
+      address: z.string(),
+      lastMintTxHash: z.string().regex(/^0x[a-fA-F0-9]{64}$/).optional(),
+    })
+    .safeParse(req.body);
   if (!body.success) return reply.status(400).send({ error: "invalid_body" });
   if (!isAddress(body.data.address)) return reply.status(400).send({ error: "bad_address" });
   if (!(SUPPORTED_CHAIN_IDS as readonly number[]).includes(body.data.chainId)) {
@@ -649,6 +658,20 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
   const client = getPublicClient(body.data.chainId, env);
   const addr = body.data.address as `0x${string}`;
   const balance = await client.getBalance({ address: addr });
+  let mintedTokenId: bigint | null = null;
+  if (body.data.lastMintTxHash) {
+    try {
+      mintedTokenId = await extractMintedNpmTokenId(
+        client,
+        body.data.chainId,
+        body.data.lastMintTxHash as Hex,
+        addr,
+      );
+    } catch {
+      mintedTokenId = null;
+    }
+  }
+  const mintedTokenIdStr = mintedTokenId !== null ? mintedTokenId.toString() : null;
   let tokenIds: bigint[];
   try {
     tokenIds = await discoverNpmTokenIds(client, body.data.chainId, addr);
@@ -693,11 +716,29 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
       )
       .limit(1);
     if (existing[0]) continue;
+    let automation: Record<string, unknown> | undefined;
+    if (mintedTokenIdStr !== null && nftTokenId === mintedTokenIdStr) {
+      try {
+        const snap = await readPositionSnapshot(client, body.data.chainId, tid);
+        if (snap.poolTick !== null) {
+          automation = {
+            arusMintAutoDefaults: {
+              ticksBelowPrice: Math.max(0, snap.poolTick - snap.tickLower),
+              ticksAbovePrice: Math.max(0, snap.tickUpper - snap.poolTick),
+              bufferTicks: AUTO_REBALANCE_FALLBACK_BUFFER_TICKS,
+            },
+          };
+        }
+      } catch {
+        /* insert without mint defaults */
+      }
+    }
     await db.insert(positions).values({
       userId: req.userId!,
       chainId: body.data.chainId,
       nftTokenId,
       label: "",
+      ...(automation ? { automation } : {}),
     });
     inserted += 1;
   }

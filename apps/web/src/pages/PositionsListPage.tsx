@@ -1,5 +1,5 @@
 import { CHAIN_REGISTRY, TOKENS_BY_CHAIN } from "@arus/contracts";
-import { priceDisplayAtTick } from "@arus/domain";
+import { priceDisplayAtTick, resolveSuggestedAutoRebalanceTicks } from "@arus/domain";
 import { Link, useOutletContext } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -245,16 +245,20 @@ function formatPriceAmountString(valueStr: string, language: string): string {
   return new Intl.NumberFormat(loc, { maximumFractionDigits: maxFrac }).format(n);
 }
 
-function deriveDotStatus(sync: SyncSnapshot, auto: AutoRebalanceSettings): DotStatus {
+function deriveDotStatus(
+  sync: SyncSnapshot,
+  auto: AutoRebalanceSettings,
+  automationRaw: unknown,
+): DotStatus {
   if (sync.poolTick === null || sync.tickLower === null || sync.tickUpper === null) return "red";
   const inRange =
     sync.poolTick >= sync.tickLower && sync.poolTick <= sync.tickUpper;
   if (inRange) return "green";
 
-  const hasRebalanceSettings = auto.enabled && auto.bufferTicks !== null;
-  if (!hasRebalanceSettings) return "red";
+  if (!auto.enabled) return "red";
 
-  const buffer = auto.bufferTicks!;
+  const suggested = resolveSuggestedAutoRebalanceTicks(automationRaw);
+  const buffer = auto.bufferTicks ?? suggested.bufferTicks;
   const distanceToRange =
     sync.poolTick < sync.tickLower
       ? sync.tickLower - sync.poolTick
@@ -297,7 +301,7 @@ function deriveDisplayBucket(position: ApiPosition): DisplayBucket {
   if (kind === "unsynced") return "unsynced";
   const sync = parseSyncSnapshot(position.automation);
   const auto = parseAutoRebalanceSettings(position.automation);
-  return deriveDotStatus(sync, auto) === "green" ? "inRange" : "outOfRange";
+  return deriveDotStatus(sync, auto, position.automation) === "green" ? "inRange" : "outOfRange";
 }
 
 function rowMatchesStatusFilter(bucket: DisplayBucket, filter: StatusFilterState): boolean {
@@ -747,12 +751,13 @@ export function PositionsListPage() {
     setRowMessages((prev) => ({ ...prev, [positionId]: null }));
     try {
       const auto = parseAutoRebalanceSettings(position.automation);
+      const suggested = resolveSuggestedAutoRebalanceTicks(position.automation);
       const nextEnabled = !auto.enabled;
       await persistAutoRebalance(position, {
         enabled: nextEnabled,
-        bufferTicks: auto.bufferTicks ?? 0,
-        ticksBelowPrice: auto.ticksBelowPrice ?? 0,
-        ticksAbovePrice: auto.ticksAbovePrice ?? 0,
+        bufferTicks: auto.bufferTicks ?? suggested.bufferTicks,
+        ticksBelowPrice: auto.ticksBelowPrice ?? suggested.ticksBelowPrice,
+        ticksAbovePrice: auto.ticksAbovePrice ?? suggested.ticksAbovePrice,
         preMintSwapMode: auto.preMintSwapMode,
       });
       setRowMessages((prev) => ({
@@ -821,12 +826,16 @@ export function PositionsListPage() {
       return;
     }
     const auto = parseAutoRebalanceSettings(position.automation);
+    const suggested = resolveSuggestedAutoRebalanceTicks(position.automation);
     setSettingsDraftById((prev) => ({
       ...prev,
       [position.id]: {
-        bufferTicks: auto.bufferTicks !== null ? String(auto.bufferTicks) : "0",
-        ticksBelowPrice: auto.ticksBelowPrice !== null ? String(auto.ticksBelowPrice) : "0",
-        ticksAbovePrice: auto.ticksAbovePrice !== null ? String(auto.ticksAbovePrice) : "0",
+        bufferTicks:
+          auto.bufferTicks !== null ? String(auto.bufferTicks) : String(suggested.bufferTicks),
+        ticksBelowPrice:
+          auto.ticksBelowPrice !== null ? String(auto.ticksBelowPrice) : String(suggested.ticksBelowPrice),
+        ticksAbovePrice:
+          auto.ticksAbovePrice !== null ? String(auto.ticksAbovePrice) : String(suggested.ticksAbovePrice),
         preMintSwapMode: auto.preMintSwapMode,
       },
     }));
@@ -994,7 +1003,7 @@ export function PositionsListPage() {
           {visiblePositions.map((p) => {
             const sync = parseSyncSnapshot(p.automation);
             const auto = parseAutoRebalanceSettings(p.automation);
-            const dotStatus = deriveDotStatus(sync, auto);
+            const dotStatus = deriveDotStatus(sync, auto, p.automation);
             const kind = derivePositionKind(p);
             const kindLabel =
               kind === "active"

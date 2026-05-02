@@ -741,10 +741,15 @@ export function PositionNewPage() {
 
       await new Promise((r) => setTimeout(r, 10_000));
 
+      const lastMintTxHash = txHashes.length > 0 ? txHashes[txHashes.length - 1] : undefined;
       const disc = await apiFetch("/positions/discover", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ chainId: meChainId, address: executorAddress }),
+        body: JSON.stringify({
+          chainId: meChainId,
+          address: executorAddress,
+          ...(lastMintTxHash ? { lastMintTxHash } : {}),
+        }),
       });
       if (!disc.ok) {
         setActionMsg(
