@@ -1589,6 +1589,44 @@ app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, rep
       const fees = await publicClient.estimateFeesPerGas();
 
       const selector = call.data.slice(0, 10).toLowerCase();
+      const tokenIdHex = call.data.length >= 74 ? call.data.slice(10, 74) : "";
+      let tokenIdFromCall: bigint | null = null;
+      if (/^[0-9a-fA-F]{64}$/.test(tokenIdHex)) {
+        try {
+          tokenIdFromCall = BigInt(`0x${tokenIdHex}`);
+        } catch {
+          tokenIdFromCall = null;
+        }
+      }
+      const isDecrease = selector === "0x0c49ccbe";
+      const isCollect = selector === "0xfc6f7865";
+      const isBurn = selector === "0x42966c68";
+      if ((isDecrease || isCollect || isBurn) && tokenIdFromCall !== null) {
+        try {
+          const pos = (await publicClient.readContract({
+            address: call.to as `0x${string}`,
+            abi: npmAbi,
+            functionName: "positions",
+            args: [tokenIdFromCall],
+          })) as readonly unknown[];
+          const liquidity = typeof pos[7] === "bigint" ? pos[7] : 0n;
+          const tokensOwed0 = typeof pos[10] === "bigint" ? pos[10] : 0n;
+          const tokensOwed1 = typeof pos[11] === "bigint" ? pos[11] : 0n;
+          app.log.info(
+            {
+              scope: "execute_npm_position_pre",
+              index: i,
+              selector,
+              tokenId: tokenIdFromCall.toString(),
+              liquidity: liquidity.toString(),
+              tokensOwed0: tokensOwed0.toString(),
+              tokensOwed1: tokensOwed1.toString(),
+              nonce: nextNonce.toString(),
+            },
+            "NPM position snapshot before rebalance step estimate",
+          );
+        } catch {}
+      }
       app.log.info(
         {
           scope: "execute_call_pre",
@@ -1729,6 +1767,33 @@ app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, rep
         pollingInterval: 2_000,
         timeout: 600_000,
       });
+      if ((isDecrease || isCollect || isBurn) && tokenIdFromCall !== null) {
+        try {
+          const posAfter = (await publicClient.readContract({
+            address: call.to as `0x${string}`,
+            abi: npmAbi,
+            functionName: "positions",
+            args: [tokenIdFromCall],
+          })) as readonly unknown[];
+          const liquidityAfter = typeof posAfter[7] === "bigint" ? posAfter[7] : 0n;
+          const tokensOwed0After = typeof posAfter[10] === "bigint" ? posAfter[10] : 0n;
+          const tokensOwed1After = typeof posAfter[11] === "bigint" ? posAfter[11] : 0n;
+          app.log.info(
+            {
+              scope: "execute_npm_position_post",
+              index: i,
+              selector,
+              tokenId: tokenIdFromCall.toString(),
+              txHash: hash,
+              receiptStatus: receipt.status,
+              liquidity: liquidityAfter.toString(),
+              tokensOwed0: tokensOwed0After.toString(),
+              tokensOwed1: tokensOwed1After.toString(),
+            },
+            "NPM position snapshot after rebalance step receipt",
+          );
+        } catch {}
+      }
       if (receipt.status !== "success") {
         throw new Error(`chain_tx_reverted:${hash}`);
       }

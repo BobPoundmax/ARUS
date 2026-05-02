@@ -323,42 +323,5 @@ export async function buildRebalanceTxCalls(
     ),
   );
 
-  // #region agent log
-  fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "e76683" },
-    body: JSON.stringify({
-      sessionId: "e76683",
-      runId: "pre-fix",
-      hypothesisId: "H1_H3_H5",
-      location: "rebalanceCalls.ts:buildRebalanceTxCalls",
-      message: "rebalance mint plan",
-      data: {
-        chainId,
-        liquidity: liquidity.toString(),
-        total0: total0.toString(),
-        total1: total1.toString(),
-        swapPlan:
-          swapPlan === null
-            ? null
-            : {
-                tokenInIsToken0: swapPlan.tokenInIsToken0,
-                amountIn: swapPlan.amountIn.toString(),
-              },
-        preMintSwapMode: auto.preMintSwapMode,
-        finalAmount0Desired: amount0Desired.toString(),
-        finalAmount1Desired: amount1Desired.toString(),
-        finalAmount0Min: amount0Min.toString(),
-        finalAmount1Min: amount1Min.toString(),
-        tickLower,
-        tickUpper,
-        fee,
-        sqrtP: sqrtP?.toString() ?? null,
-      },
-      timestamp: Date.now(),
-    }),
-  }).catch(() => {});
-  // #endregion
-
   return { calls };
 }
