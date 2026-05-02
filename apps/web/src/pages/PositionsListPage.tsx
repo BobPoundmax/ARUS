@@ -4,6 +4,7 @@ import { Link, useOutletContext } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { apiFetch, readApiErrorBody } from "../lib/api";
+import { syncPositionWithRetry } from "../lib/positionSync";
 import { sendWcTransaction } from "../lib/walletconnect";
 
 type LastSyncJob = {
@@ -624,6 +625,21 @@ export function PositionsListPage() {
       const positionId = position.id;
       setRowBusy((prev) => ({ ...prev, [positionId]: true }));
       setRowMessages((prev) => ({ ...prev, [positionId]: null }));
+      const afterTxSuccess = async (presumeMined: boolean, txLine: string) => {
+        setRowMessages((prev) => ({ ...prev, [positionId]: txLine }));
+        const syncResult = await syncPositionWithRetry(positionId, { presumeMined });
+        try {
+          setPositions(await fetchPositions());
+        } catch {
+          /* keep existing list */
+        }
+        if (!syncResult.ok) {
+          setRowMessages((prev) => ({
+            ...prev,
+            [positionId]: `${txLine} — ${t("positions.detail.syncAfterTxFailed")}`,
+          }));
+        }
+      };
       try {
         const prep = await apiFetch(`/positions/${positionId}/prepare`, {
           method: "POST",
@@ -643,28 +659,12 @@ export function PositionsListPage() {
           }
           const call = plan.calls[0];
           const txHash = await sendWcTransaction(call);
-          const notify = await apiFetch("/tx/notify", {
+          await apiFetch("/tx/notify", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ txHash, chainId: call.chainId }),
           });
-          if (!notify.ok) {
-            setRowMessages((prev) => ({
-              ...prev,
-              [positionId]: `${t("positions.detail.txSent")}: ${txHash}`,
-            }));
-            void fetchPositions()
-              .then(setPositions)
-              .catch(() => undefined);
-            return;
-          }
-          setRowMessages((prev) => ({
-            ...prev,
-            [positionId]: `${t("positions.detail.txSent")}: ${txHash}`,
-          }));
-          void fetchPositions()
-            .then(setPositions)
-            .catch(() => undefined);
+          await afterTxSuccess(false, `${t("positions.detail.txSent")}: ${txHash}`);
           return;
         }
         const exec = await apiFetch(`/positions/${positionId}/execute`, {
@@ -682,13 +682,7 @@ export function PositionsListPage() {
           Array.isArray(out.txHashes) && out.txHashes.length > 0
             ? out.txHashes[out.txHashes.length - 1]
             : out.txHash ?? "unknown";
-        setRowMessages((prev) => ({
-          ...prev,
-          [positionId]: `${t("positions.detail.txSent")}: ${lastHash}`,
-        }));
-        void fetchPositions()
-          .then(setPositions)
-          .catch(() => undefined);
+        await afterTxSuccess(operation === "burn", `${t("positions.detail.txSent")}: ${lastHash}`);
       } catch (error) {
         const message = error instanceof Error && error.message ? error.message : t("errors.generic");
         setRowMessages((prev) => ({ ...prev, [positionId]: message }));
@@ -823,6 +817,21 @@ export function PositionsListPage() {
     const positionId = position.id;
     setRowBusy((prev) => ({ ...prev, [positionId]: true }));
     setRowMessages((prev) => ({ ...prev, [positionId]: null }));
+    const afterTxSuccess = async (presumeMined: boolean, txLine: string) => {
+      setRowMessages((prev) => ({ ...prev, [positionId]: txLine }));
+      const syncResult = await syncPositionWithRetry(positionId, { presumeMined });
+      try {
+        setPositions(await fetchPositions());
+      } catch {
+        /* keep existing list */
+      }
+      if (!syncResult.ok) {
+        setRowMessages((prev) => ({
+          ...prev,
+          [positionId]: `${txLine} — ${t("positions.detail.syncAfterTxFailed")}`,
+        }));
+      }
+    };
     try {
       const prep = await apiFetch(`/positions/${positionId}/prepare`, {
         method: "POST",
@@ -844,17 +853,16 @@ export function PositionsListPage() {
         for (const call of plan.calls) {
           const txHash = await sendWcTransaction(call);
           txHashes.push(txHash);
-          const notify = await apiFetch("/tx/notify", {
+          await apiFetch("/tx/notify", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ txHash, chainId: call.chainId }),
           });
-          if (!notify.ok) break;
         }
-        setRowMessages((prev) => ({
-          ...prev,
-          [positionId]: `${t("positions.detail.txSent")}: ${txHashes[txHashes.length - 1] ?? "unknown"}`,
-        }));
+        await afterTxSuccess(
+          false,
+          `${t("positions.detail.txSent")}: ${txHashes[txHashes.length - 1] ?? "unknown"}`,
+        );
         return;
       }
 
@@ -870,10 +878,10 @@ export function PositionsListPage() {
       }
       const out = (await exec.json()) as { txHashes?: string[] };
       const txHashes = Array.isArray(out.txHashes) ? out.txHashes : [];
-      setRowMessages((prev) => ({
-        ...prev,
-        [positionId]: `${t("positions.detail.txSent")}: ${txHashes[txHashes.length - 1] ?? "unknown"}`,
-      }));
+      await afterTxSuccess(
+        true,
+        `${t("positions.detail.txSent")}: ${txHashes[txHashes.length - 1] ?? "unknown"}`,
+      );
     } catch (error) {
       const message = error instanceof Error && error.message ? error.message : t("errors.generic");
       setRowMessages((prev) => ({ ...prev, [positionId]: message }));

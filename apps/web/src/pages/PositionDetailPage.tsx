@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { apiFetch, readApiErrorBody } from "../lib/api";
+import { syncPositionWithRetry } from "../lib/positionSync";
 import { sendWcTransaction } from "../lib/walletconnect";
 
 type ApiPosition = {
@@ -204,6 +205,20 @@ export function PositionDetailPage() {
     navigate("/positions");
   }, [navigate]);
 
+  const refreshAfterTx = useCallback(
+    async (presumeMined: boolean, txLine: string) => {
+      if (!id) return;
+      const syncResult = await syncPositionWithRetry(id, { presumeMined });
+      await load();
+      if (!syncResult.ok) {
+        setActionMsg(`${txLine}. ${t("positions.detail.syncAfterTxFailed")}`);
+      } else {
+        setActionMsg(txLine);
+      }
+    },
+    [id, load, t],
+  );
+
   async function collect() {
     if (!id) return;
     setBusy(true);
@@ -227,18 +242,13 @@ export function PositionDetailPage() {
         const call = plan.calls[0];
         const txHash = await sendWcTransaction(call);
 
-        const notify = await apiFetch("/tx/notify", {
+        await apiFetch("/tx/notify", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ txHash, chainId: call.chainId }),
         });
-        if (!notify.ok) {
-          // Even if notification fails, the user transaction was already submitted.
-          setActionMsg(`${t("positions.detail.txSent")}: ${txHash}`);
-          return;
-        }
-
-        setActionMsg(`${t("positions.detail.txSent")}: ${txHash}`);
+        const txLine = `${t("positions.detail.txSent")}: ${txHash}`;
+        await refreshAfterTx(false, txLine);
         return;
       }
       const exec = await apiFetch(`/positions/${id}/execute`, {
@@ -251,7 +261,7 @@ export function PositionDetailPage() {
         return;
       }
       const out = (await exec.json()) as { txHash: string };
-      setActionMsg(`${t("positions.detail.txSent")}: ${out.txHash}`);
+      await refreshAfterTx(false, `${t("positions.detail.txSent")}: ${out.txHash}`);
     } finally {
       setBusy(false);
     }
@@ -277,14 +287,14 @@ export function PositionDetailPage() {
         for (const call of plan.calls) {
           const txHash = await sendWcTransaction(call);
           txHashes.push(txHash);
-          const notify = await apiFetch("/tx/notify", {
+          await apiFetch("/tx/notify", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ txHash, chainId: call.chainId }),
           });
-          if (!notify.ok) break;
         }
-        setActionMsg(`${t("positions.detail.txSent")}: ${txHashes[txHashes.length - 1] ?? "unknown"}`);
+        const lastHash = txHashes[txHashes.length - 1] ?? "unknown";
+        await refreshAfterTx(false, `${t("positions.detail.txSent")}: ${lastHash}`);
         return;
       }
 
@@ -298,7 +308,8 @@ export function PositionDetailPage() {
         return;
       }
       const out = (await exec.json()) as { txHashes: string[] };
-      setActionMsg(`${t("positions.detail.txSent")}: ${out.txHashes[out.txHashes.length - 1] ?? "unknown"}`);
+      const lastHash = out.txHashes[out.txHashes.length - 1] ?? "unknown";
+      await refreshAfterTx(true, `${t("positions.detail.txSent")}: ${lastHash}`);
     } finally {
       setBusy(false);
     }

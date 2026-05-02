@@ -131,7 +131,8 @@
       "txSent": "Transaction sent",
       "txHash": "Tx hash",
       "actionError": "Action failed",
-      "syncQueued": "Sync job queued"
+      "syncQueued": "Sync job queued",
+      "syncAfterTxFailed": "Could not refresh on-chain data yet; it may update in a moment — try Refresh or reload the page."
     }
   },
   "settings": {
