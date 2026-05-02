@@ -150,6 +150,31 @@ export async function prepareExactInSwapForMint(
     amountOutMin,
   );
 
+  // #region agent log
+  fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "e76683" },
+    body: JSON.stringify({
+      sessionId: "e76683",
+      runId: "pre-fix",
+      hypothesisId: "H3",
+      location: "swapPrepare.ts:prepareExactInSwapForMint",
+      message: "pre-mint swap prepared",
+      data: {
+        balanceIn: balanceIn.toString(),
+        spendableIn: spendableIn.toString(),
+        amountInRequested: amountInRequested.toString(),
+        amount0Desired: amount0Desired.toString(),
+        amount1Desired: amount1Desired.toString(),
+        amountOutMin: amountOutMin.toString(),
+        quoterOut: amountOutQuoted.toString(),
+        usedOverride: overrideTokenInBalance !== undefined,
+      },
+      timestamp: Date.now(),
+    }),
+  }).catch(() => {});
+  // #endregion
+
   return {
     ok: true,
     calls: [

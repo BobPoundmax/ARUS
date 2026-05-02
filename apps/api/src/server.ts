@@ -10,7 +10,7 @@ import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import { and, desc, eq, inArray, isNull, ne } from "drizzle-orm";
 import { privateKeyToAccount } from "viem/accounts";
-import { isAddress, type Chain, type WalletClient } from "viem";
+import { decodeFunctionData, isAddress, type Chain, type WalletClient } from "viem";
 import { z } from "zod";
 import { jobs, positions, profiles, users, walletNativeBalances, wallets } from "./db/schema.js";
 import { createDb } from "./db/client.js";
@@ -42,7 +42,7 @@ import { buildRebalanceTxCalls, type RebalanceEncodedCall } from "./services/uni
 import { prepareExactInSwapForMint } from "./services/uniswap/swapPrepare.js";
 import { runWorkerTick } from "./worker/runTick.js";
 import { runMigrations } from "./migrate.js";
-import { erc20Abi, factoryAbi, poolAbi, quoterV2Abi } from "./services/uniswap/abis.js";
+import { erc20Abi, factoryAbi, npmAbi, poolAbi, quoterV2Abi } from "./services/uniswap/abis.js";
 
 const env = loadEnv();
 if (process.env.RUN_MIGRATIONS === "1") {
@@ -1017,6 +1017,78 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
       blockTag: "latest",
     });
     for (const call of txCalls) {
+      if (body.data.operation === "rebalance" && call.data.startsWith("0x88316456")) {
+        try {
+          const decoded = decodeFunctionData({ abi: npmAbi, data: call.data });
+          if (decoded.functionName === "mint") {
+            const m = decoded.args[0] as {
+              token0: `0x${string}`;
+              token1: `0x${string}`;
+              amount0Desired: bigint;
+              amount1Desired: bigint;
+            };
+            const npmAddr = getUniswapV3Addresses(p.chainId).nonfungiblePositionManager;
+            const [bal0, bal1, alw0, alw1] = await Promise.all([
+              publicClient.readContract({
+                address: m.token0,
+                abi: erc20Abi,
+                functionName: "balanceOf",
+                args: [recipient],
+              }),
+              publicClient.readContract({
+                address: m.token1,
+                abi: erc20Abi,
+                functionName: "balanceOf",
+                args: [recipient],
+              }),
+              publicClient.readContract({
+                address: m.token0,
+                abi: erc20Abi,
+                functionName: "allowance",
+                args: [recipient, npmAddr],
+              }),
+              publicClient.readContract({
+                address: m.token1,
+                abi: erc20Abi,
+                functionName: "allowance",
+                args: [recipient, npmAddr],
+              }),
+            ]);
+            const def0 = m.amount0Desired > bal0 ? (m.amount0Desired - bal0).toString() : "0";
+            const def1 = m.amount1Desired > bal1 ? (m.amount1Desired - bal1).toString() : "0";
+            const shortAlw0 = m.amount0Desired > alw0 ? (m.amount0Desired - alw0).toString() : "0";
+            const shortAlw1 = m.amount1Desired > alw1 ? (m.amount1Desired - alw1).toString() : "0";
+            // #region agent log
+            fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+              method: "POST",
+              headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "e76683" },
+              body: JSON.stringify({
+                sessionId: "e76683",
+                runId: "pre-fix",
+                hypothesisId: "H1_H2_H4",
+                location: "server.ts:execute:beforeMintTx",
+                message: "on-chain balance vs mint args",
+                data: {
+                  bal0: bal0.toString(),
+                  bal1: bal1.toString(),
+                  amount0Desired: m.amount0Desired.toString(),
+                  amount1Desired: m.amount1Desired.toString(),
+                  balanceShortfall0: def0,
+                  balanceShortfall1: def1,
+                  allowance0: alw0.toString(),
+                  allowance1: alw1.toString(),
+                  allowanceShortfall0: shortAlw0,
+                  allowanceShortfall1: shortAlw1,
+                },
+                timestamp: Date.now(),
+              }),
+            }).catch(() => {});
+            // #endregion
+          }
+        } catch {
+          /* ignore decode/read errors for debug path */
+        }
+      }
       const fees = await publicClient.estimateFeesPerGas();
       const gas = await publicClient.estimateGas({
         account: derived.address,
