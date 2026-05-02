@@ -21,11 +21,31 @@ test("parseAutoRebalanceSettings normalizes missing and invalid values", () => {
     bufferTicks: 7,
     ticksBelowPrice: 25,
     ticksAbovePrice: 0,
+    preMintSwapMode: "heuristic",
   });
 });
 
+test("parseAutoRebalanceSettings accepts exact pre-mint mode", () => {
+  const parsed = parseAutoRebalanceSettings({
+    autoRebalance: {
+      enabled: true,
+      bufferTicks: 4,
+      ticksBelowPrice: 100,
+      ticksAbovePrice: 200,
+      preMintSwapMode: "exact",
+    },
+  });
+  assert.equal(parsed.preMintSwapMode, "exact");
+});
+
 test("shouldTriggerAutoRebalance respects buffer and out-of-range distance", () => {
-  const auto = { enabled: true, bufferTicks: 10, ticksBelowPrice: 60, ticksAbovePrice: 60 };
+  const auto = {
+    enabled: true,
+    bufferTicks: 10,
+    ticksBelowPrice: 60,
+    ticksAbovePrice: 60,
+    preMintSwapMode: "heuristic" as const,
+  };
   assert.equal(
     shouldTriggerAutoRebalance(auto, { tickLower: 100, tickUpper: 200, poolTick: 205, tickSpacing: 5 }),
     false,
@@ -37,7 +57,13 @@ test("shouldTriggerAutoRebalance respects buffer and out-of-range distance", () 
 });
 
 test("computeAutoRebalanceTickRange aligns to tick spacing", () => {
-  const auto = { enabled: true, bufferTicks: 0, ticksBelowPrice: 63, ticksAbovePrice: 67 };
+  const auto = {
+    enabled: true,
+    bufferTicks: 0,
+    ticksBelowPrice: 63,
+    ticksAbovePrice: 67,
+    preMintSwapMode: "heuristic" as const,
+  };
   const range = computeAutoRebalanceTickRange(
     { tickLower: 0, tickUpper: 0, poolTick: 105, tickSpacing: 10 },
     auto,

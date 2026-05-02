@@ -22,6 +22,38 @@ export type PrepareExactInSwapForMintResult =
     }
   | { ok: false; error: string; detail?: string };
 
+export async function quoteExactInputSingleAmountOut(
+  publicClient: PublicClient,
+  params: {
+    quoterV2: `0x${string}`;
+    tokenIn: `0x${string}`;
+    tokenOut: `0x${string}`;
+    amountIn: bigint;
+    fee: number;
+  },
+): Promise<{ ok: true; amountOut: bigint } | { ok: false; error: string; detail?: string }> {
+  try {
+    const quoteResult = await publicClient.readContract({
+      address: params.quoterV2,
+      abi: quoterV2Abi,
+      functionName: "quoteExactInputSingle",
+      args: [
+        {
+          tokenIn: params.tokenIn,
+          tokenOut: params.tokenOut,
+          amountIn: params.amountIn,
+          fee: params.fee,
+          sqrtPriceLimitX96: 0n,
+        },
+      ],
+    });
+    return { ok: true, amountOut: quoteResult[0] };
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    return { ok: false, error: "swap_quote_failed", detail: msg };
+  }
+}
+
 /**
  * Quote and encode approve + exactInputSingle for a pre-mint swap (exact-in), reusing the same
  * spendable balance rule as /positions/mint/prepare.
@@ -46,6 +78,10 @@ export async function prepareExactInSwapForMint(
      * When set, skip `balanceOf` and use this value (e.g. rebalance: tokenIn balance after exit, from sync snapshot).
      */
     overrideTokenInBalance?: bigint;
+    /**
+     * Optional explicit reserve for the tokenIn mint leg; when omitted, derived from amount0Desired/amount1Desired.
+     */
+    reserveTokenInForMint?: bigint;
   },
 ): Promise<PrepareExactInSwapForMintResult> {
   const {
@@ -63,6 +99,7 @@ export async function prepareExactInSwapForMint(
     quoterV2,
     slippageBps,
     overrideTokenInBalance,
+    reserveTokenInForMint,
   } = params;
 
   if (!isAddress(tokenIn) || !isAddress(tokenOut)) {
@@ -95,7 +132,8 @@ export async function prepareExactInSwapForMint(
   }
 
   const tokenInIsToken0 = tokenInAddr.toLowerCase() === token0.toLowerCase();
-  const mintLegTokenIn = tokenInIsToken0 ? amount0Desired : amount1Desired;
+  const mintLegTokenIn =
+    reserveTokenInForMint !== undefined ? reserveTokenInForMint : tokenInIsToken0 ? amount0Desired : amount1Desired;
   const spendableIn = balanceIn > mintLegTokenIn ? balanceIn - mintLegTokenIn : 0n;
 
   if (amountInRequested > spendableIn) {
@@ -107,27 +145,15 @@ export async function prepareExactInSwapForMint(
     };
   }
 
-  let amountOutQuoted: bigint;
-  try {
-    const quoteResult = await publicClient.readContract({
-      address: quoterV2,
-      abi: quoterV2Abi,
-      functionName: "quoteExactInputSingle",
-      args: [
-        {
-          tokenIn: tokenInAddr,
-          tokenOut: tokenOutAddr,
-          amountIn: amountInRequested,
-          fee,
-          sqrtPriceLimitX96: 0n,
-        },
-      ],
-    });
-    amountOutQuoted = quoteResult[0];
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    return { ok: false, error: "swap_quote_failed", detail: msg };
-  }
+  const quote = await quoteExactInputSingleAmountOut(publicClient, {
+    quoterV2,
+    tokenIn: tokenInAddr,
+    tokenOut: tokenOutAddr,
+    amountIn: amountInRequested,
+    fee,
+  });
+  if (!quote.ok) return quote;
+  const amountOutQuoted = quote.amountOut;
 
   if (amountOutQuoted <= 0n) {
     return { ok: false, error: "swap_quote_zero" };

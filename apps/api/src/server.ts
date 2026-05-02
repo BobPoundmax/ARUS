@@ -750,6 +750,7 @@ app.patch("/positions/:id", { preHandler: requireUser }, async (req, reply) => {
       bufferTicks: z.number().int().min(0).optional(),
       ticksBelowPrice: z.number().int().min(0).optional(),
       ticksAbovePrice: z.number().int().min(0).optional(),
+      preMintSwapMode: z.enum(["heuristic", "exact"]).optional(),
     })
     .passthrough();
   const automationSchema = z

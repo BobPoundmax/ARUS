@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { getAmountsForLiquidity, getSqrtRatioAtTick } from "./uniswapV3.js";
-import { planRebalancePreMintSwap } from "./rebalancePreMintSwap.js";
+import {
+  deriveMintAmountsForBalances,
+  planRebalancePreMintSwap,
+  requiredAmount0ForAmount1,
+  requiredAmount1ForAmount0,
+} from "./rebalancePreMintSwap.js";
 
 describe("planRebalancePreMintSwap", () => {
   const tickLower = -12_000;
@@ -71,5 +76,24 @@ describe("planRebalancePreMintSwap", () => {
     expect(plan).not.toBeNull();
     expect(plan!.tokenInIsToken0).toBe(true);
     expect(plan!.amountIn).toBeGreaterThan(0n);
+  });
+
+  it("returns counterpart amount helpers for valid inputs", () => {
+    const liquidity = 10n ** 16n;
+    const { amount0, amount1 } = getAmountsForLiquidity(sqrtP, tickLower, tickUpper, liquidity);
+    const need1 = requiredAmount1ForAmount0(sqrtP, tickLower, tickUpper, amount0);
+    const need0 = requiredAmount0ForAmount1(sqrtP, tickLower, tickUpper, amount1);
+    expect(need1).not.toBeNull();
+    expect(need0).not.toBeNull();
+    expect(need1!).toBeGreaterThan(0n);
+    expect(need0!).toBeGreaterThan(0n);
+  });
+
+  it("derives mint amounts that never exceed balances", () => {
+    const derived = deriveMintAmountsForBalances(sqrtP, tickLower, tickUpper, 5_000_000n, 9_000_000n);
+    expect(derived).not.toBeNull();
+    expect(derived!.amount0Desired).toBeLessThanOrEqual(5_000_000n);
+    expect(derived!.amount1Desired).toBeLessThanOrEqual(9_000_000n);
+    expect(derived!.liquidity).toBeGreaterThan(0n);
   });
 });

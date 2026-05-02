@@ -28,6 +28,12 @@ export type PlanRebalancePreMintSwapParams = {
   ticksAbove: number;
 };
 
+export type RebalanceMintAmountsForBalances = {
+  amount0Desired: bigint;
+  amount1Desired: bigint;
+  liquidity: bigint;
+};
+
 function amount1ForAmount0(
   sqrtP: bigint,
   sqrtL: bigint,
@@ -52,6 +58,51 @@ function amount0ForAmount1(
   const L = getLiquidityForAmounts(sqrtP, sqrtL, sqrtU, UINT256_MAX, amount1);
   const { amount0 } = getAmountsForLiquidity(sqrtP, tickLower, tickUpper, L);
   return amount0;
+}
+
+export function requiredAmount1ForAmount0(
+  sqrtP: bigint,
+  tickLower: number,
+  tickUpper: number,
+  amount0: bigint,
+): bigint | null {
+  if (!Number.isInteger(tickLower) || !Number.isInteger(tickUpper) || tickLower >= tickUpper) return null;
+  if (tickLower < MIN_TICK || tickUpper > MAX_TICK) return null;
+  if (sqrtP <= 0n || amount0 < 0n) return null;
+  const sqrtL = getSqrtRatioAtTick(tickLower);
+  const sqrtU = getSqrtRatioAtTick(tickUpper);
+  return amount1ForAmount0(sqrtP, sqrtL, sqrtU, tickLower, tickUpper, amount0);
+}
+
+export function requiredAmount0ForAmount1(
+  sqrtP: bigint,
+  tickLower: number,
+  tickUpper: number,
+  amount1: bigint,
+): bigint | null {
+  if (!Number.isInteger(tickLower) || !Number.isInteger(tickUpper) || tickLower >= tickUpper) return null;
+  if (tickLower < MIN_TICK || tickUpper > MAX_TICK) return null;
+  if (sqrtP <= 0n || amount1 < 0n) return null;
+  const sqrtL = getSqrtRatioAtTick(tickLower);
+  const sqrtU = getSqrtRatioAtTick(tickUpper);
+  return amount0ForAmount1(sqrtP, sqrtL, sqrtU, tickLower, tickUpper, amount1);
+}
+
+export function deriveMintAmountsForBalances(
+  sqrtP: bigint,
+  tickLower: number,
+  tickUpper: number,
+  balance0: bigint,
+  balance1: bigint,
+): RebalanceMintAmountsForBalances | null {
+  if (!Number.isInteger(tickLower) || !Number.isInteger(tickUpper) || tickLower >= tickUpper) return null;
+  if (tickLower < MIN_TICK || tickUpper > MAX_TICK) return null;
+  if (sqrtP <= 0n || balance0 < 0n || balance1 < 0n) return null;
+  const sqrtL = getSqrtRatioAtTick(tickLower);
+  const sqrtU = getSqrtRatioAtTick(tickUpper);
+  const liquidity = getLiquidityForAmounts(sqrtP, sqrtL, sqrtU, balance0, balance1);
+  const { amount0, amount1 } = getAmountsForLiquidity(sqrtP, tickLower, tickUpper, liquidity);
+  return { amount0Desired: amount0, amount1Desired: amount1, liquidity };
 }
 
 /**

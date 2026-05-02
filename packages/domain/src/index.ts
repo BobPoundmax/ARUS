@@ -15,4 +15,12 @@ export {
   MIN_TICK,
   priceDisplayAtTick,
 } from "./uniswapV3.js";
-export { planRebalancePreMintSwap, type RebalancePreMintSwapPlan, type PlanRebalancePreMintSwapParams } from "./rebalancePreMintSwap.js";
+export {
+  deriveMintAmountsForBalances,
+  planRebalancePreMintSwap,
+  requiredAmount0ForAmount1,
+  requiredAmount1ForAmount0,
+  type PlanRebalancePreMintSwapParams,
+  type RebalanceMintAmountsForBalances,
+  type RebalancePreMintSwapPlan,
+} from "./rebalancePreMintSwap.js";

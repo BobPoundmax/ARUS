@@ -391,6 +391,10 @@ Extract to `packages/domain` + `apps/api` as `TxPlanner`:
 ### 6.4 “Ideal” stable share
 
 - Compute from v3 geometry (asset mix in range at current price) — pure functions + unit tests (acceptance: “critical math”).
+- Rebalance pre-mint swap should support two modes:
+  - **`heuristic` (default):** tick-share split (`ticksBelow / (ticksBelow + ticksAbove)`) for low RPC overhead.
+  - **`exact` (optional):** binary-search `amountIn` with QuoterV2 to reduce residual imbalance and dust.
+- Before emitting mint calldata, re-check feasibility with conservative post-swap balances and set non-zero `amount0Min/amount1Min` from a configured slippage budget.
 
 ---
 

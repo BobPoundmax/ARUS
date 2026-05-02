@@ -73,6 +73,7 @@ type AutoRebalanceSettings = {
   bufferTicks: number | null;
   ticksBelowPrice: number | null;
   ticksAbovePrice: number | null;
+  preMintSwapMode: "heuristic" | "exact";
 };
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -159,7 +160,11 @@ function parseAutoRebalanceSettings(automation: unknown): AutoRebalanceSettings 
     rawTicksAbove !== null && Number.isFinite(rawTicksAbove)
       ? Math.max(0, Math.trunc(rawTicksAbove))
       : null;
-  return { enabled, bufferTicks, ticksBelowPrice, ticksAbovePrice };
+  const preMintSwapMode =
+    auto?.preMintSwapMode === "exact" || auto?.preMintSwapMode === "heuristic"
+      ? auto.preMintSwapMode
+      : "heuristic";
+  return { enabled, bufferTicks, ticksBelowPrice, ticksAbovePrice, preMintSwapMode };
 }
 
 function buildNextAutomation(
@@ -169,6 +174,7 @@ function buildNextAutomation(
     bufferTicks: number;
     ticksBelowPrice: number;
     ticksAbovePrice: number;
+    preMintSwapMode: "heuristic" | "exact";
   }>,
 ): Record<string, unknown> {
   const automationObj = asRecord(automation) ?? {};
@@ -178,6 +184,7 @@ function buildNextAutomation(
   if (patch.bufferTicks !== undefined) nextAuto.bufferTicks = patch.bufferTicks;
   if (patch.ticksBelowPrice !== undefined) nextAuto.ticksBelowPrice = patch.ticksBelowPrice;
   if (patch.ticksAbovePrice !== undefined) nextAuto.ticksAbovePrice = patch.ticksAbovePrice;
+  if (patch.preMintSwapMode !== undefined) nextAuto.preMintSwapMode = patch.preMintSwapMode;
   return {
     ...automationObj,
     autoRebalance: nextAuto,
@@ -393,7 +400,15 @@ export function PositionsListPage() {
   const [rowMessages, setRowMessages] = useState<Record<string, string | null>>({});
   const [settingsOpenId, setSettingsOpenId] = useState<string | null>(null);
   const [settingsDraftById, setSettingsDraftById] = useState<
-    Record<string, { bufferTicks: string; ticksBelowPrice: string; ticksAbovePrice: string }>
+    Record<
+      string,
+      {
+        bufferTicks: string;
+        ticksBelowPrice: string;
+        ticksAbovePrice: string;
+        preMintSwapMode: "heuristic" | "exact";
+      }
+    >
   >({});
   const [statusFilter, setStatusFilter] = useState<StatusFilterState>({
     inRange: true,
@@ -705,6 +720,7 @@ export function PositionsListPage() {
         bufferTicks: number;
         ticksBelowPrice: number;
         ticksAbovePrice: number;
+        preMintSwapMode: "heuristic" | "exact";
       }>,
     ): Promise<void> => {
       const nextAutomation = buildNextAutomation(position.automation, patch);
@@ -737,6 +753,7 @@ export function PositionsListPage() {
         bufferTicks: auto.bufferTicks ?? 0,
         ticksBelowPrice: auto.ticksBelowPrice ?? 0,
         ticksAbovePrice: auto.ticksAbovePrice ?? 0,
+        preMintSwapMode: auto.preMintSwapMode,
       });
       setRowMessages((prev) => ({
         ...prev,
@@ -758,6 +775,7 @@ export function PositionsListPage() {
       bufferTicks: "",
       ticksBelowPrice: "",
       ticksAbovePrice: "",
+      preMintSwapMode: "heuristic",
     };
     const rawBuffer = draft.bufferTicks.trim();
     const rawTicksBelow = draft.ticksBelowPrice.trim();
@@ -785,6 +803,7 @@ export function PositionsListPage() {
         bufferTicks: parsedBuffer,
         ticksBelowPrice: parsedTicksBelow,
         ticksAbovePrice: parsedTicksAbove,
+        preMintSwapMode: draft.preMintSwapMode,
       });
       setSettingsOpenId(null);
       setRowMessages((prev) => ({ ...prev, [positionId]: t("positions.list.autoSettingsSaved") }));
@@ -808,6 +827,7 @@ export function PositionsListPage() {
         bufferTicks: auto.bufferTicks !== null ? String(auto.bufferTicks) : "0",
         ticksBelowPrice: auto.ticksBelowPrice !== null ? String(auto.ticksBelowPrice) : "0",
         ticksAbovePrice: auto.ticksAbovePrice !== null ? String(auto.ticksAbovePrice) : "0",
+        preMintSwapMode: auto.preMintSwapMode,
       },
     }));
     setSettingsOpenId(position.id);
@@ -1262,6 +1282,7 @@ export function PositionsListPage() {
                               bufferTicks: prev[p.id]?.bufferTicks ?? "",
                               ticksBelowPrice: event.target.value,
                               ticksAbovePrice: prev[p.id]?.ticksAbovePrice ?? "",
+                              preMintSwapMode: prev[p.id]?.preMintSwapMode ?? "heuristic",
                             },
                           }))
                         }
@@ -1280,6 +1301,7 @@ export function PositionsListPage() {
                               bufferTicks: prev[p.id]?.bufferTicks ?? "",
                               ticksBelowPrice: prev[p.id]?.ticksBelowPrice ?? "",
                               ticksAbovePrice: event.target.value,
+                              preMintSwapMode: prev[p.id]?.preMintSwapMode ?? "heuristic",
                             },
                           }))
                         }
@@ -1298,11 +1320,33 @@ export function PositionsListPage() {
                               bufferTicks: event.target.value,
                               ticksBelowPrice: prev[p.id]?.ticksBelowPrice ?? "",
                               ticksAbovePrice: prev[p.id]?.ticksAbovePrice ?? "",
+                              preMintSwapMode: prev[p.id]?.preMintSwapMode ?? "heuristic",
                             },
                           }))
                         }
                         placeholder="0"
                       />
+                    </label>
+                    <label className="position-settings-field">
+                      <span className="muted">{t("positions.list.preMintSwapMode")}</span>
+                      <select
+                        value={settingsDraftById[p.id]?.preMintSwapMode ?? "heuristic"}
+                        onChange={(event) => {
+                          const value = event.target.value === "exact" ? "exact" : "heuristic";
+                          setSettingsDraftById((prev) => ({
+                            ...prev,
+                            [p.id]: {
+                              bufferTicks: prev[p.id]?.bufferTicks ?? "",
+                              ticksBelowPrice: prev[p.id]?.ticksBelowPrice ?? "",
+                              ticksAbovePrice: prev[p.id]?.ticksAbovePrice ?? "",
+                              preMintSwapMode: value,
+                            },
+                          }));
+                        }}
+                      >
+                        <option value="heuristic">{t("positions.list.preMintSwapModeHeuristic")}</option>
+                        <option value="exact">{t("positions.list.preMintSwapModeExact")}</option>
+                      </select>
                     </label>
                     <button
                       type="button"

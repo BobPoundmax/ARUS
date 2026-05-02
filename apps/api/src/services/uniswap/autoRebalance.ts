@@ -3,6 +3,7 @@ export type AutoRebalanceSettings = {
   bufferTicks: number;
   ticksBelowPrice: number;
   ticksAbovePrice: number;
+  preMintSwapMode: "heuristic" | "exact";
 };
 
 export type SyncSnapshotLike = {
@@ -55,11 +56,16 @@ function asBigIntOrZero(value: unknown): bigint {
 export function parseAutoRebalanceSettings(automation: unknown): AutoRebalanceSettings {
   const automationObj = asRecord(automation);
   const auto = asRecord(automationObj?.autoRebalance);
+  const mode =
+    auto?.preMintSwapMode === "exact" || auto?.preMintSwapMode === "heuristic"
+      ? auto.preMintSwapMode
+      : "heuristic";
   return {
     enabled: typeof auto?.enabled === "boolean" ? auto.enabled : false,
     bufferTicks: asNonNegativeInt(auto?.bufferTicks) ?? 0,
     ticksBelowPrice: asNonNegativeInt(auto?.ticksBelowPrice) ?? 0,
     ticksAbovePrice: asNonNegativeInt(auto?.ticksAbovePrice) ?? 0,
+    preMintSwapMode: mode,
   };
 }
 
