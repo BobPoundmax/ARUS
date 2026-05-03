@@ -108,6 +108,8 @@ async function getActiveWalletForUser(userId: string) {
 }
 
 const TOKEN_SYMBOLS = ["WETH", "WBTC", "USDC", "USDT"] as const satisfies readonly TokenSymbol[];
+const EXECUTE_GAS_BUFFER_BPS = 2_500n; // +25%
+const EXECUTE_GAS_BUFFER_FLOOR = 25_000n;
 
 function isTokenSymbol(s: string): s is TokenSymbol {
   return (TOKEN_SYMBOLS as readonly string[]).includes(s);
@@ -1792,13 +1794,14 @@ app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, rep
         );
         throw estimateErr;
       }
+      const gasBuffered = gas + (gas * EXECUTE_GAS_BUFFER_BPS) / 10_000n + EXECUTE_GAS_BUFFER_FLOOR;
 
       const hash = await sendPkTxWithExplicitNonce(walletClient, derived, chain, {
         to: call.to as `0x${string}`,
         data: call.data as `0x${string}`,
         value,
         nonce: nextNonce,
-        gas,
+        gas: gasBuffered,
         maxFeePerGas: fees.maxFeePerGas ?? 0n,
         maxPriorityFeePerGas: fees.maxPriorityFeePerGas ?? 0n,
       });
