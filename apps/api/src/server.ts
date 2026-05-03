@@ -1072,12 +1072,13 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
         value: burnCall.value,
         nonce,
       });
+      const gasBuffered = gas + (gas * EXECUTE_GAS_BUFFER_BPS) / 10_000n + EXECUTE_GAS_BUFFER_FLOOR;
       const hash = await sendPkTxWithExplicitNonce(walletClient, derived, chain, {
         to: burnCall.to,
         data: burnCall.data,
         value: burnCall.value,
         nonce,
-        gas,
+        gas: gasBuffered,
         maxFeePerGas: fees.maxFeePerGas ?? 0n,
         maxPriorityFeePerGas: fees.maxPriorityFeePerGas ?? 0n,
       });
@@ -1240,12 +1241,14 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
         value: call.value,
         nonce,
       });
+      const gasBuffered = gas + (gas * EXECUTE_GAS_BUFFER_BPS) / 10_000n + EXECUTE_GAS_BUFFER_FLOOR;
+
       const hash = await sendPkTxWithExplicitNonce(walletClient, derived, chain, {
         to: call.to,
         data: call.data,
         value: call.value,
         nonce,
-        gas,
+        gas: gasBuffered,
         maxFeePerGas: fees.maxFeePerGas ?? 0n,
         maxPriorityFeePerGas: fees.maxPriorityFeePerGas ?? 0n,
       });
