@@ -16,7 +16,6 @@ import {
 } from "./autoRebalance.js";
 import {
   encodeApproveCalldata,
-  encodeBurnCalldata,
   encodeCollectCalldata,
   encodeDecreaseLiquidityCalldata,
   encodeMintCalldata,
@@ -257,7 +256,6 @@ export async function buildRebalanceTxCalls(
   const calls: RebalanceEncodedCall[] = [
     encodeDecreaseLiquidityCalldata(chainId, nftTokenId, liquidity, 0n, 0n),
     encodeCollectCalldata(chainId, nftTokenId, recipient),
-    encodeBurnCalldata(chainId, nftTokenId),
   ];
 
   if (swapPlan !== null) {
