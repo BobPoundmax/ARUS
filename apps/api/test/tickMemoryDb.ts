@@ -1,0 +1,240 @@
+import { randomUUID } from "node:crypto";
+import { jobs, positions, wallets } from "../src/db/schema.js";
+import type { Db } from "../src/db/client.js";
+import { collectParamValuesFromSqlCondition } from "../src/worker/runTick.js";
+
+export type MemJob = {
+  id: string;
+  type: string;
+  positionId: string | null;
+  userId: string | null;
+  status: string;
+  runAfter: Date;
+  attempts: number;
+  maxAttempts: number;
+  lastError: string | null;
+  payload: Record<string, unknown> | null;
+  createdAt: Date;
+  updatedAt: Date;
+};
+
+export type MemPos = {
+  id: string;
+  userId: string;
+  chainId: number;
+  nftTokenId: string;
+  status: string;
+  automation: Record<string, unknown> | null;
+  poolAddress?: string | null;
+  label?: string | null;
+  createdAt?: Date;
+};
+
+export type MemWallet = {
+  id: string;
+  userId: string;
+  mode: string;
+  executorAddress: string;
+  encPayload: string | null;
+  revokedAt: Date | null;
+  createdAt: Date;
+};
+
+const uuidRe = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Bounded scan for UUID strings (Drizzle SQL graphs may be cyclic). */
+function extractUuidsFromUnknown(cond: unknown): string[] {
+  const out = new Set<string>();
+  const seen = new Set<unknown>();
+  const queue: unknown[] = [cond];
+  let budget = 800;
+  while (queue.length > 0 && budget-- > 0) {
+    const v = queue.shift();
+    if (v === null || v === undefined) continue;
+    if (typeof v === "string") {
+      if (uuidRe.test(v)) out.add(v);
+      continue;
+    }
+    if (typeof v !== "object") continue;
+    if (seen.has(v)) continue;
+    seen.add(v);
+    if (Array.isArray(v)) {
+      for (const x of v) queue.push(x);
+      continue;
+    }
+    const o = v as Record<string, unknown>;
+    for (const k of Object.keys(o)) {
+      queue.push(o[k]);
+    }
+  }
+  return [...out];
+}
+
+function jobsLimit1Rows(
+  state: { jobs: MemJob[]; positions: MemPos[] },
+  cond: unknown,
+): Array<{ id: string }> {
+  const params = collectParamValuesFromSqlCondition(cond).filter((p): p is string => typeof p === "string");
+  const uuids = extractUuidsFromUnknown(cond);
+  const pid =
+    uuids.find((u) => state.positions.some((p) => p.id === u)) ?? uuids.find((u) => uuidRe.test(u));
+  if (!pid) return [];
+
+  const wantsSync = params.includes("sync") && params.includes("pending");
+  const wantsRebalance = params.includes("rebalance") && params.includes("pending");
+  if (wantsSync) {
+    const hit = state.jobs
+      .filter((j) => j.type === "sync" && j.status === "pending" && j.positionId === pid)
+      .slice(0, 1)
+      .map((j) => ({ id: j.id }));
+    if (hit.length) return hit;
+  }
+  if (wantsRebalance) {
+    const hit = state.jobs
+      .filter((j) => j.type === "rebalance" && j.status === "pending" && j.positionId === pid)
+      .slice(0, 1)
+      .map((j) => ({ id: j.id }));
+    if (hit.length) return hit;
+  }
+  // Fallback when Param values are not visible: infer by pending jobs for this position.
+  const syncDup = state.jobs
+    .filter((j) => j.type === "sync" && j.status === "pending" && j.positionId === pid)
+    .slice(0, 1)
+    .map((j) => ({ id: j.id }));
+  if (syncDup.length) return syncDup;
+  return state.jobs
+    .filter((j) => j.type === "rebalance" && j.status === "pending" && j.positionId === pid)
+    .slice(0, 1)
+    .map((j) => ({ id: j.id }));
+}
+
+function updateJobByCond(state: { jobs: MemJob[] }, cond: unknown, vals: Partial<MemJob>): void {
+  let ids = collectParamValuesFromSqlCondition(cond).filter((p): p is string => typeof p === "string" && uuidRe.test(p));
+  if (ids.length === 0) {
+    ids = extractUuidsFromUnknown(cond);
+  }
+  const jobId = ids.find((id) => state.jobs.some((j) => j.id === id));
+  if (!jobId) return;
+  const j = state.jobs.find((x) => x.id === jobId);
+  if (j) Object.assign(j, vals, { updatedAt: new Date() });
+}
+
+/**
+ * Minimal in-memory DB for worker tick tests (same table references as Drizzle schema).
+ */
+export function createTickMemoryDb(init: {
+  positions: MemPos[];
+  jobs: MemJob[];
+  wallets?: MemWallet[];
+}): Db {
+  const state = {
+    positions: init.positions.map((p) => ({ ...p })),
+    jobs: init.jobs.map((j) => ({ ...j })),
+    wallets: (init.wallets ?? []).map((w) => ({ ...w })),
+  };
+
+  const api = {
+    _state: state,
+    select(_fields?: unknown) {
+      return {
+        from(table: unknown) {
+          if (table === positions) {
+            return {
+              where(_cond?: unknown) {
+                return {
+                  limit: async (n: number) => {
+                    const run = state.jobs.find((j) => j.status === "running");
+                    if (!run?.positionId) return [];
+                    return state.positions.filter((p) => p.id === run.positionId).slice(0, n);
+                  },
+                  then(onFulfilled?: (v: MemPos[]) => unknown, onRejected?: (e: unknown) => unknown) {
+                    return Promise.resolve(state.positions.filter((p) => p.status === "active")).then(
+                      onFulfilled ?? ((x: MemPos[]) => x),
+                      onRejected,
+                    );
+                  },
+                };
+              },
+            };
+          }
+          if (table === jobs) {
+            return {
+              where(cond?: unknown) {
+                return {
+                  limit: async (n: number) => {
+                    if (n === 1) {
+                      return jobsLimit1Rows(state, cond);
+                    }
+                    const now = new Date();
+                    let list = state.jobs.filter((j) => j.status === "pending" && j.runAfter <= now);
+                    const params = collectParamValuesFromSqlCondition(cond);
+                    if (params.includes("rebalance")) {
+                      list = list.filter((j) => j.type === "rebalance");
+                    }
+                    return list.slice(0, n);
+                  },
+                };
+              },
+            };
+          }
+          if (table === wallets) {
+            return {
+              where(_cond?: unknown) {
+                return {
+                  orderBy(_ob?: unknown) {
+                    return {
+                      limit: async (_n: number) => {
+                        const run = state.jobs.find((j) => j.status === "running");
+                        if (!run?.userId) return [];
+                        return state.wallets
+                          .filter((w) => w.userId === run.userId && !w.revokedAt && w.mode === "pk")
+                          .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+                          .slice(0, 1);
+                      },
+                    };
+                  },
+                };
+              },
+            };
+          }
+          throw new Error(`tickMemoryDb: unsupported from table`);
+        },
+      };
+    },
+    insert(table: unknown) {
+      if (table !== jobs) throw new Error("tickMemoryDb: insert only jobs");
+      return {
+        values: (vals: Partial<MemJob>) => {
+          const row: MemJob = {
+            id: randomUUID(),
+            type: vals.type ?? "sync",
+            positionId: vals.positionId ?? null,
+            userId: vals.userId ?? null,
+            status: vals.status ?? "pending",
+            runAfter: vals.runAfter ?? new Date(),
+            attempts: vals.attempts ?? 0,
+            maxAttempts: vals.maxAttempts ?? 5,
+            lastError: vals.lastError ?? null,
+            payload: vals.payload ?? null,
+            createdAt: new Date(),
+            updatedAt: new Date(),
+          };
+          state.jobs.push(row);
+          return Promise.resolve();
+        },
+      };
+    },
+    update(table: unknown) {
+      if (table !== jobs) throw new Error("tickMemoryDb: update only jobs");
+      return {
+        set: (vals: Partial<MemJob>) => ({
+          where: async (cond: unknown) => {
+            updateJobByCond(state, cond, vals);
+          },
+        }),
+      };
+    },
+  };
+
+  return api as unknown as Db;
+}

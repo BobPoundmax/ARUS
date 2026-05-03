@@ -307,33 +307,6 @@ export async function buildRebalanceTxCalls(
   const amount0Min = computeAmountMin(amount0Desired, REBALANCE_MINT_SLIPPAGE_BPS);
   const amount1Min = computeAmountMin(amount1Desired, REBALANCE_MINT_SLIPPAGE_BPS);
 
-  // #region agent log
-  fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "d3a275" },
-    body: JSON.stringify({
-      sessionId: "d3a275",
-      runId: "post-fix-mint-v3-normalize",
-      hypothesisId: "H1_mint_amounts_not_v3_normalized",
-      location: "rebalanceCalls.ts:buildRebalanceTxCalls:mintAmounts",
-      message: "v3-normalized mint amounts via deriveMintAmountsForBalances",
-      data: {
-        hadSwap: swapPlan !== null,
-        sqrtPNull: sqrtP === null,
-        tickLower,
-        tickUpper,
-        sourceAmount0: amount0Source.toString(),
-        sourceAmount1: amount1Source.toString(),
-        normalizedAmount0Desired: amount0Desired.toString(),
-        normalizedAmount1Desired: amount1Desired.toString(),
-        amount0Min: amount0Min.toString(),
-        amount1Min: amount1Min.toString(),
-      },
-      timestamp: Date.now(),
-    }),
-  }).catch(() => {});
-  // #endregion
-
   const ap0 = encodeApproveCalldata(token0, nonfungiblePositionManager, amount0Desired);
   const ap1 = encodeApproveCalldata(token1, nonfungiblePositionManager, amount1Desired);
   calls.push(

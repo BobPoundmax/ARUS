@@ -35,7 +35,6 @@ export function AppLayout() {
   const { user } = useTelegram();
   const [chainId, setChainId] = useState(DEFAULT_CHAIN_ID);
   const [nativeWei, setNativeWei] = useState<string | null>(null);
-  const [walletMode, setWalletMode] = useState<string | null>(null);
   const [executorAddress, setExecutorAddress] = useState<string | null>(null);
   const [balanceState, setBalanceState] = useState<"loading" | "ready" | "no_wallet" | "error">(
     "loading",
@@ -65,22 +64,6 @@ export function AppLayout() {
         if (!meRes.ok) {
           const cachedWallet = readCachedPkWallet();
           if (cachedWallet) {
-            // #region agent log
-            fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-              method: "POST",
-              headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "8ce5fa" },
-              body: JSON.stringify({
-                sessionId: "8ce5fa",
-                runId: "pre-fix",
-                hypothesisId: "H4",
-                location: "apps/web/src/layout/AppLayout.tsx:67",
-                message: "Using cached wallet fallback when /me is unavailable",
-                data: { mode: cachedWallet.mode, hasExecutor: Boolean(cachedWallet.executorAddress) },
-                timestamp: Date.now(),
-              }),
-            }).catch(() => {});
-            // #endregion
-            setWalletMode(cachedWallet.mode);
             setExecutorAddress(cachedWallet.executorAddress);
             if (lastKnownNativeWeiRef.current !== null) {
               applyNativeWei(lastKnownNativeWeiRef.current);
@@ -102,24 +85,8 @@ export function AppLayout() {
           : DEFAULT_CHAIN_ID;
         setChainId(selectedChainId);
         if (!me.wallet) {
-          // #region agent log
-          fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "8ce5fa" },
-            body: JSON.stringify({
-              sessionId: "8ce5fa",
-              runId: "pre-fix",
-              hypothesisId: "H2",
-              location: "apps/web/src/layout/AppLayout.tsx:89",
-              message: "Wallet absent in /me response",
-              data: { hasWallet: false },
-              timestamp: Date.now(),
-            }),
-          }).catch(() => {});
-          // #endregion
           writeCachedPkWallet(null);
           clearNativeWei();
-          setWalletMode(null);
           setExecutorAddress(null);
           setBalanceState("no_wallet");
           return;
@@ -129,23 +96,7 @@ export function AppLayout() {
         } else {
           writeCachedPkWallet(null);
         }
-        setWalletMode(me.wallet.mode);
         setExecutorAddress(me.wallet.executorAddress);
-        // #region agent log
-        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "8ce5fa" },
-          body: JSON.stringify({
-            sessionId: "8ce5fa",
-            runId: "pre-fix",
-            hypothesisId: "H1",
-            location: "apps/web/src/layout/AppLayout.tsx:102",
-            message: "Wallet mode received from backend",
-            data: { mode: me.wallet.mode, hasExecutor: Boolean(me.wallet.executorAddress) },
-            timestamp: Date.now(),
-          }),
-        }).catch(() => {});
-        // #endregion
 
         try {
           const balance = opts?.forceRefresh
@@ -240,24 +191,6 @@ export function AppLayout() {
     window.addEventListener(SESSION_READY_EVENT, handler);
     return () => window.removeEventListener(SESSION_READY_EVENT, handler);
   }, [loadBalance]);
-
-  useEffect(() => {
-    // #region agent log
-    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "8ce5fa" },
-      body: JSON.stringify({
-        sessionId: "8ce5fa",
-        runId: "pre-fix",
-        hypothesisId: "H3",
-        location: "apps/web/src/layout/AppLayout.tsx:199",
-        message: "Render state for wallet banner",
-        data: { walletMode, hasExecutor: Boolean(executorAddress), hasUser: Boolean(user) },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-    // #endregion
-  }, [walletMode, executorAddress, user]);
 
   return (
     <div className="app-shell">

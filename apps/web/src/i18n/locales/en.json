@@ -84,7 +84,8 @@
       "saveAutoSettings": "Save settings",
       "cancel": "Cancel",
       "autoSettingsInvalid": "Ticks below price, ticks above price, and buffer must be non-negative integers.",
-      "autoSettingsSaved": "Auto-rebalance settings saved."
+      "autoSettingsSaved": "Auto-rebalance settings saved.",
+      "autoRebalancePkRequired": "Auto-rebalance requires an imported private-key wallet. Connect a PK wallet in Settings, then try again."
     },
     "new": {
       "title": "Create position",

@@ -437,6 +437,16 @@ export function PositionsListPage() {
     return Array.isArray(data.positions) ? data.positions : [];
   }, [chainId]);
 
+  const getAutoRebalancePatchErrorMessage = useCallback(
+    (error: unknown) => {
+      if (error instanceof Error && error.message === "auto_rebalance_requires_pk_wallet") {
+        return t("positions.list.autoRebalancePkRequired");
+      }
+      return error instanceof Error && error.message ? error.message : t("errors.generic");
+    },
+    [t],
+  );
+
   useEffect(() => {
     let cancelled = false;
     setLoading(true);
@@ -767,8 +777,7 @@ export function PositionsListPage() {
           : t("positions.list.autoDisabled"),
       }));
     } catch (error) {
-      const message = error instanceof Error && error.message ? error.message : t("errors.generic");
-      setRowMessages((prev) => ({ ...prev, [positionId]: message }));
+      setRowMessages((prev) => ({ ...prev, [positionId]: getAutoRebalancePatchErrorMessage(error) }));
     } finally {
       setRowBusy((prev) => ({ ...prev, [positionId]: false }));
     }
@@ -813,8 +822,7 @@ export function PositionsListPage() {
       setSettingsOpenId(null);
       setRowMessages((prev) => ({ ...prev, [positionId]: t("positions.list.autoSettingsSaved") }));
     } catch (error) {
-      const message = error instanceof Error && error.message ? error.message : t("errors.generic");
-      setRowMessages((prev) => ({ ...prev, [positionId]: message }));
+      setRowMessages((prev) => ({ ...prev, [positionId]: getAutoRebalancePatchErrorMessage(error) }));
     } finally {
       setRowBusy((prev) => ({ ...prev, [positionId]: false }));
     }

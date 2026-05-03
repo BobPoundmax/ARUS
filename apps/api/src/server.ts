@@ -43,6 +43,7 @@ import { readPositionSnapshot } from "./services/uniswap/readPosition.js";
 import { syncPositionFromChain } from "./services/uniswap/syncPosition.js";
 import { buildRebalanceTxCalls, type RebalanceEncodedCall } from "./services/uniswap/rebalanceCalls.js";
 import { prepareExactInSwapForMint } from "./services/uniswap/swapPrepare.js";
+import { userHasActivePkWallet } from "./lib/autoRebalancePolicy.js";
 import { runWorkerTick } from "./worker/runTick.js";
 import { runMigrations } from "./migrate.js";
 import { erc20Abi, factoryAbi, npmAbi, poolAbi, quoterV2Abi } from "./services/uniswap/abis.js";
@@ -817,6 +818,14 @@ app.patch("/positions/:id", { preHandler: requireUser }, async (req, reply) => {
   if (body.data.label !== undefined) upd.label = body.data.label;
   if (body.data.automation !== undefined) upd.automation = body.data.automation;
   if (Object.keys(upd).length === 0) return { ok: true };
+  if (upd.automation !== undefined) {
+    const ar = upd.automation.autoRebalance;
+    if (ar && typeof ar === "object" && (ar as { enabled?: boolean }).enabled === true) {
+      if (!(await userHasActivePkWallet(db, req.userId!))) {
+        return reply.status(400).send({ error: "auto_rebalance_requires_pk_wallet" });
+      }
+    }
+  }
   await db
     .update(positions)
     .set(upd)
@@ -1135,8 +1144,7 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
               amount1Min: bigint;
               recipient: `0x${string}`;
             };
-            const npmAddr = getUniswapV3Addresses(p.chainId).nonfungiblePositionManager;
-            const [bal0, bal1, alw0, alw1] = await Promise.all([
+            const [bal0, bal1] = await Promise.all([
               publicClient.readContract({
                 address: m.token0,
                 abi: erc20Abi,
@@ -1148,25 +1156,8 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
                 abi: erc20Abi,
                 functionName: "balanceOf",
                 args: [recipient],
-              }),
-              publicClient.readContract({
-                address: m.token0,
-                abi: erc20Abi,
-                functionName: "allowance",
-                args: [recipient, npmAddr],
-              }),
-              publicClient.readContract({
-                address: m.token1,
-                abi: erc20Abi,
-                functionName: "allowance",
-                args: [recipient, npmAddr],
               }),
             ]);
-            const def0 = m.amount0Desired > bal0 ? (m.amount0Desired - bal0).toString() : "0";
-            const def1 = m.amount1Desired > bal1 ? (m.amount1Desired - bal1).toString() : "0";
-            const shortAlw0 = m.amount0Desired > alw0 ? (m.amount0Desired - alw0).toString() : "0";
-            const shortAlw1 = m.amount1Desired > alw1 ? (m.amount1Desired - alw1).toString() : "0";
-
             const capped0 = bal0 < m.amount0Desired ? bal0 : m.amount0Desired;
             const capped1 = bal1 < m.amount1Desired ? bal1 : m.amount1Desired;
             if (capped0 === 0n && capped1 === 0n) {
@@ -1196,41 +1187,9 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
                 value: remint.value,
               };
             }
-
-            // #region agent log
-            fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-              method: "POST",
-              headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "e76683" },
-              body: JSON.stringify({
-                sessionId: "e76683",
-                runId: capped0 !== m.amount0Desired || capped1 !== m.amount1Desired ? "post-fix" : "post-fix-uncapped",
-                hypothesisId: "H1_H2_H4",
-                location: "server.ts:execute:beforeMintTx",
-                message:
-                  capped0 !== m.amount0Desired || capped1 !== m.amount1Desired
-                    ? "mint_capped_to_balance"
-                    : "on-chain balance vs mint args",
-                data: {
-                  bal0: bal0.toString(),
-                  bal1: bal1.toString(),
-                  amount0Desired: m.amount0Desired.toString(),
-                  amount1Desired: m.amount1Desired.toString(),
-                  appliedAmount0: capped0.toString(),
-                  appliedAmount1: capped1.toString(),
-                  balanceShortfall0: def0,
-                  balanceShortfall1: def1,
-                  allowance0: alw0.toString(),
-                  allowance1: alw1.toString(),
-                  allowanceShortfall0: shortAlw0,
-                  allowanceShortfall1: shortAlw1,
-                },
-                timestamp: Date.now(),
-              }),
-            }).catch(() => {});
-            // #endregion
           }
         } catch {
-          /* ignore decode/read errors for debug path */
+          /* ignore decode/read errors */
         }
       }
       const fees = await publicClient.estimateFeesPerGas();
@@ -1634,169 +1593,13 @@ app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, rep
       const value = BigInt(call.value);
       const fees = await publicClient.estimateFeesPerGas();
 
-      const selector = call.data.slice(0, 10).toLowerCase();
-      const tokenIdHex = call.data.length >= 74 ? call.data.slice(10, 74) : "";
-      let tokenIdFromCall: bigint | null = null;
-      if (/^[0-9a-fA-F]{64}$/.test(tokenIdHex)) {
-        try {
-          tokenIdFromCall = BigInt(`0x${tokenIdHex}`);
-        } catch {
-          tokenIdFromCall = null;
-        }
-      }
-      const isDecrease = selector === "0x0c49ccbe";
-      const isCollect = selector === "0xfc6f7865";
-      const isBurn = selector === "0x42966c68";
-      if ((isDecrease || isCollect || isBurn) && tokenIdFromCall !== null) {
-        try {
-          const pos = (await publicClient.readContract({
-            address: call.to as `0x${string}`,
-            abi: npmAbi,
-            functionName: "positions",
-            args: [tokenIdFromCall],
-          })) as readonly unknown[];
-          const liquidity = typeof pos[7] === "bigint" ? pos[7] : 0n;
-          const tokensOwed0 = typeof pos[10] === "bigint" ? pos[10] : 0n;
-          const tokensOwed1 = typeof pos[11] === "bigint" ? pos[11] : 0n;
-          app.log.info(
-            {
-              scope: "execute_npm_position_pre",
-              index: i,
-              selector,
-              tokenId: tokenIdFromCall.toString(),
-              liquidity: liquidity.toString(),
-              tokensOwed0: tokensOwed0.toString(),
-              tokensOwed1: tokensOwed1.toString(),
-              nonce: nextNonce.toString(),
-            },
-            "NPM position snapshot before rebalance step estimate",
-          );
-        } catch {}
-      }
-      app.log.info(
-        {
-          scope: "execute_call_pre",
-          index: i,
-          to: call.to,
-          selector,
-          value: call.value,
-          nonce: nextNonce,
-          chainId: call.chainId,
-        },
-        "about to estimate gas",
-      );
-
-      try {
-        const isSwap = selector === "0x414bf389";
-        const isApprove = selector === "0x095ea7b3";
-        const tokenInFromCalldata = isSwap
-          ? (`0x${call.data.slice(34, 74)}` as `0x${string}`)
-          : null;
-        const approveSpenderFromCalldata = isApprove
-          ? (`0x${call.data.slice(34, 74)}` as `0x${string}`)
-          : null;
-        const approveAmountFromCalldata = isApprove
-          ? BigInt(`0x${call.data.slice(74, 138)}`)
-          : null;
-        const nativeBalance = await publicClient.getBalance({ address: derived.address });
-        let tokenInBalance: string | null = null;
-        let tokenInAllowance: string | null = null;
-        if (isSwap && tokenInFromCalldata) {
-          try {
-            const bal = (await publicClient.readContract({
-              address: tokenInFromCalldata,
-              abi: erc20Abi,
-              functionName: "balanceOf",
-              args: [derived.address],
-            })) as bigint;
-            tokenInBalance = bal.toString();
-          } catch (e) {
-            tokenInBalance = `read_failed:${e instanceof Error ? e.message : String(e)}`;
-          }
-          try {
-            const allow = (await publicClient.readContract({
-              address: tokenInFromCalldata,
-              abi: erc20Abi,
-              functionName: "allowance",
-              args: [derived.address, call.to as `0x${string}`],
-            })) as bigint;
-            tokenInAllowance = allow.toString();
-          } catch (e) {
-            tokenInAllowance = `read_failed:${e instanceof Error ? e.message : String(e)}`;
-          }
-        }
-        app.log.info(
-          {
-            scope: "execute_call_chain_state",
-            index: i,
-            totalCalls: calls.length,
-            to: call.to,
-            selector,
-            value: call.value,
-            nonce: nextNonce,
-            chainId: call.chainId,
-            executor: derived.address,
-            isSwap,
-            isApprove,
-            tokenInFromCalldata,
-            approveSpenderFromCalldata,
-            approveAmountFromCalldata: approveAmountFromCalldata?.toString() ?? null,
-            nativeBalance: nativeBalance.toString(),
-            tokenInBalance,
-            tokenInAllowance,
-            allCallsSummary: calls.map((c, idx) => ({
-              idx,
-              to: c.to,
-              selector: c.data.slice(0, 10).toLowerCase(),
-              value: c.value,
-            })),
-          },
-          "on-chain state immediately before estimateGas",
-        );
-      } catch (logErr) {
-        app.log.warn(
-          { scope: "execute_call_chain_state_failed", err: logErr instanceof Error ? logErr.message : String(logErr) },
-          "failed to read chain state for diagnostics",
-        );
-      }
-
-      let gas: bigint;
-      try {
-        gas = await publicClient.estimateGas({
-          account: derived.address,
-          to: call.to as `0x${string}`,
-          data: call.data as `0x${string}`,
-          value,
-          nonce: nextNonce,
-        });
-      } catch (estimateErr) {
-        const baseMsg = estimateErr instanceof Error ? estimateErr.message : String(estimateErr);
-        let revertReason: string | null = null;
-        try {
-          await publicClient.call({
-            account: derived.address,
-            to: call.to as `0x${string}`,
-            data: call.data as `0x${string}`,
-            value,
-          });
-        } catch (callErr) {
-          revertReason = callErr instanceof Error ? callErr.message : String(callErr);
-        }
-        app.log.error(
-          {
-            scope: "execute_call_estimate_revert",
-            index: i,
-            to: call.to,
-            selector,
-            value: call.value,
-            chainId: call.chainId,
-            revertReason,
-            baseMsg,
-          },
-          "estimateGas reverted; eth_call revert reason captured",
-        );
-        throw estimateErr;
-      }
+      const gas = await publicClient.estimateGas({
+        account: derived.address,
+        to: call.to as `0x${string}`,
+        data: call.data as `0x${string}`,
+        value,
+        nonce: nextNonce,
+      });
       const gasBuffered = gas + (gas * EXECUTE_GAS_BUFFER_BPS) / 10_000n + EXECUTE_GAS_BUFFER_FLOOR;
 
       const hash = await sendPkTxWithExplicitNonce(walletClient, derived, chain, {
@@ -1814,33 +1617,6 @@ app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, rep
         pollingInterval: 2_000,
         timeout: 600_000,
       });
-      if ((isDecrease || isCollect || isBurn) && tokenIdFromCall !== null) {
-        try {
-          const posAfter = (await publicClient.readContract({
-            address: call.to as `0x${string}`,
-            abi: npmAbi,
-            functionName: "positions",
-            args: [tokenIdFromCall],
-          })) as readonly unknown[];
-          const liquidityAfter = typeof posAfter[7] === "bigint" ? posAfter[7] : 0n;
-          const tokensOwed0After = typeof posAfter[10] === "bigint" ? posAfter[10] : 0n;
-          const tokensOwed1After = typeof posAfter[11] === "bigint" ? posAfter[11] : 0n;
-          app.log.info(
-            {
-              scope: "execute_npm_position_post",
-              index: i,
-              selector,
-              tokenId: tokenIdFromCall.toString(),
-              txHash: hash,
-              receiptStatus: receipt.status,
-              liquidity: liquidityAfter.toString(),
-              tokensOwed0: tokensOwed0After.toString(),
-              tokensOwed1: tokensOwed1After.toString(),
-            },
-            "NPM position snapshot after rebalance step receipt",
-          );
-        } catch {}
-      }
       if (receipt.status !== "success") {
         throw new Error(`chain_tx_reverted:${hash}`);
       }
@@ -1849,14 +1625,6 @@ app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, rep
     return { txHashes, chainId: firstCall.chainId };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
-    app.log.error(
-      {
-        scope: "execute_failed",
-        errorMessage: msg,
-        lastCall,
-      },
-      "/positions/mint/execute failed",
-    );
     return reply.status(502).send({ error: "tx_send_failed", detail: msg });
   }
 });

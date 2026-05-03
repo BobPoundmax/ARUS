@@ -49,7 +49,14 @@ Set `CORS_ORIGIN=http://localhost:5173` in `.env` for cookie auth from the Vite 
 
 ### Render Cron (production)
 
-Create a **Cron Job** that `POST`s to `https://<your-api-host>/internal/worker/tick` with header `X-Internal-Token: <INTERNAL_WORKER_SECRET>`. Optionally set `WORKER_POLL_MS` on the API service for in-process polling (not reliable on sleeping free tiers — prefer Cron).
+Create a **Cron Job** that `POST`s to `https://<your-api-host>/internal/worker/tick` with header `X-Internal-Token: <INTERNAL_WORKER_SECRET>`. Use a **single** `https://` prefix in the URL (avoid `https://https://...`). Set the same `INTERNAL_WORKER_SECRET` value on both the **API Web Service** and the **Cron Job** environment. Example:
+
+```bash
+curl -sS -X POST "https://<your-api-host>/internal/worker/tick" \
+  -H "X-Internal-Token: $INTERNAL_WORKER_SECRET"
+```
+
+Optionally set `WORKER_POLL_MS` on the API service for in-process polling (not reliable on sleeping free tiers — prefer Cron). See [docs/RENDER_CRON.md](docs/RENDER_CRON.md) for the auto-rebalance worker flow.
 
 ### Legal checklist
 
