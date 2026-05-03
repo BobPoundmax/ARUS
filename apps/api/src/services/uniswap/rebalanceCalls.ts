@@ -248,10 +248,8 @@ export async function buildRebalanceTxCalls(
     }
   }
 
-  let amount0Desired = total0;
-  let amount1Desired = total1;
-  let amount0Min = computeAmountMin(amount0Desired, REBALANCE_MINT_SLIPPAGE_BPS);
-  let amount1Min = computeAmountMin(amount1Desired, REBALANCE_MINT_SLIPPAGE_BPS);
+  let amount0Source = total0;
+  let amount1Source = total1;
 
   const calls: RebalanceEncodedCall[] = [
     encodeDecreaseLiquidityCalldata(chainId, nftTokenId, liquidity, 0n, 0n),
@@ -282,24 +280,59 @@ export async function buildRebalanceTxCalls(
     if (!swapRes.ok) {
       return { error: swapRes.error, detail: swapRes.detail };
     }
-    if (sqrtP === null) return { error: "missing_sqrt_price" };
-
-    const conservative0 = swapPlan.tokenInIsToken0
+    amount0Source = swapPlan.tokenInIsToken0
       ? total0 - swapPlan.amountIn
       : total0 + swapRes.amountOutMin;
-    const conservative1 = swapPlan.tokenInIsToken0
+    amount1Source = swapPlan.tokenInIsToken0
       ? total1 + swapRes.amountOutMin
       : total1 - swapPlan.amountIn;
-    const mintPlan = deriveMintAmountsForBalances(sqrtP, tickLower, tickUpper, conservative0, conservative1);
+    calls.push(...swapRes.calls);
+  }
+
+  // v3-normalize mint amounts to the pool ratio at the current tick to avoid
+  // `Price slippage check` when desired amounts don't match the implied ratio.
+  let amount0Desired = amount0Source;
+  let amount1Desired = amount1Source;
+  if (sqrtP !== null) {
+    const mintPlan = deriveMintAmountsForBalances(sqrtP, tickLower, tickUpper, amount0Source, amount1Source);
     if (mintPlan === null || mintPlan.liquidity <= 0n) {
-      return { error: "rebalance_mint_unavailable_after_swap" };
+      return {
+        error: swapPlan !== null ? "rebalance_mint_unavailable_after_swap" : "rebalance_mint_unavailable",
+        detail: "deriveMintAmountsForBalances returned no mintable liquidity for current sqrtPrice and tick range",
+      };
     }
     amount0Desired = mintPlan.amount0Desired;
     amount1Desired = mintPlan.amount1Desired;
-    amount0Min = computeAmountMin(amount0Desired, REBALANCE_MINT_SLIPPAGE_BPS);
-    amount1Min = computeAmountMin(amount1Desired, REBALANCE_MINT_SLIPPAGE_BPS);
-    calls.push(...swapRes.calls);
   }
+  const amount0Min = computeAmountMin(amount0Desired, REBALANCE_MINT_SLIPPAGE_BPS);
+  const amount1Min = computeAmountMin(amount1Desired, REBALANCE_MINT_SLIPPAGE_BPS);
+
+  // #region agent log
+  fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "d3a275" },
+    body: JSON.stringify({
+      sessionId: "d3a275",
+      runId: "post-fix-mint-v3-normalize",
+      hypothesisId: "H1_mint_amounts_not_v3_normalized",
+      location: "rebalanceCalls.ts:buildRebalanceTxCalls:mintAmounts",
+      message: "v3-normalized mint amounts via deriveMintAmountsForBalances",
+      data: {
+        hadSwap: swapPlan !== null,
+        sqrtPNull: sqrtP === null,
+        tickLower,
+        tickUpper,
+        sourceAmount0: amount0Source.toString(),
+        sourceAmount1: amount1Source.toString(),
+        normalizedAmount0Desired: amount0Desired.toString(),
+        normalizedAmount1Desired: amount1Desired.toString(),
+        amount0Min: amount0Min.toString(),
+        amount1Min: amount1Min.toString(),
+      },
+      timestamp: Date.now(),
+    }),
+  }).catch(() => {});
+  // #endregion
 
   const ap0 = encodeApproveCalldata(token0, nonfungiblePositionManager, amount0Desired);
   const ap1 = encodeApproveCalldata(token1, nonfungiblePositionManager, amount1Desired);
