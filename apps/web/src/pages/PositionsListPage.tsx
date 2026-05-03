@@ -4,6 +4,7 @@ import { Link, useOutletContext } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { apiFetch, readApiErrorBody } from "../lib/api";
+import { useTelegram } from "../hooks/useTelegram";
 import { syncPositionWithRetry } from "../lib/positionSync";
 import { sendWcTransaction } from "../lib/walletconnect";
 
@@ -49,6 +50,7 @@ const REFRESH_MONITOR_INTERVAL_MS = 1_500;
 const SYNC_STALE_TTL_MS = 5 * 60 * 1000;
 const AUTO_SYNC_COOLDOWN_MS = 30_000;
 const AUTO_SYNC_REFRESH_DELAY_MS = 3_000;
+const TG_POSITIONS_BOOTSTRAP_KEY = "arus:tg-positions-bootstrap-v1";
 
 type SyncSnapshot = {
   token0: string | null;
@@ -322,6 +324,9 @@ function sortKeyForPosition(p: ApiPosition): number {
 }
 
 function comparePositionsStable(a: ApiPosition, b: ApiPosition): number {
+  const arA = parseAutoRebalanceSettings(a.automation).enabled ? 0 : 1;
+  const arB = parseAutoRebalanceSettings(b.automation).enabled ? 0 : 1;
+  if (arA !== arB) return arA - arB;
   const ka = sortKeyForPosition(a);
   const kb = sortKeyForPosition(b);
   if (ka !== kb) return ka - kb;
@@ -392,8 +397,134 @@ function countFreshSyncedPositions(
   return count;
 }
 
+type PositionsRefreshPipelineArgs = {
+  chainId: number;
+  silent: boolean;
+  fetchPositions: () => Promise<ApiPosition[]>;
+  queueSyncForSelectedNetwork: (list: ApiPosition[]) => Promise<string[]>;
+  setPositions: (list: ApiPosition[]) => void;
+  setListMessage: (msg: string | null) => void;
+  t: (key: string, options?: Record<string, string | number>) => string;
+  bumpAutoSyncCooldown?: () => void;
+};
+
+async function runPositionsRefreshPipeline(args: PositionsRefreshPipelineArgs): Promise<boolean> {
+  const {
+    chainId,
+    silent,
+    fetchPositions,
+    queueSyncForSelectedNetwork,
+    setPositions,
+    setListMessage,
+    t,
+    bumpAutoSyncCooldown,
+  } = args;
+  try {
+    const meRes = await apiFetch("/me");
+    if (!meRes.ok) {
+      setListMessage(`${t("positions.list.refreshFailed")}: ${await readApiErrorBody(meRes)}`);
+      return false;
+    }
+
+    const me = (await meRes.json()) as { wallet?: { executorAddress?: string } | null };
+    const executorAddress = me.wallet?.executorAddress;
+    if (!executorAddress) {
+      setListMessage(t("positions.list.refreshNoWallet"));
+      return false;
+    }
+
+    const discoverRes = await apiFetch("/positions/discover", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ chainId, address: executorAddress }),
+    });
+    if (!discoverRes.ok) {
+      setListMessage(`${t("positions.list.refreshFailed")}: ${await readApiErrorBody(discoverRes)}`);
+      return false;
+    }
+    const discover = (await discoverRes.json()) as {
+      positionsFound?: number;
+      positionsInserted?: number;
+    };
+
+    const refreshStartedAtMs = Date.now();
+    const latestPositions = await fetchPositions();
+    setPositions(latestPositions);
+
+    const selected = latestPositions.filter((position) => position.chainId === chainId);
+    bumpAutoSyncCooldown?.();
+    const queuedIds = await queueSyncForSelectedNetwork(latestPositions);
+    const queuedIdSet = new Set(queuedIds);
+    const queued = queuedIds.length;
+    const failed = Math.max(0, selected.length - queued);
+
+    let monitoredPositions = latestPositions;
+    let synced =
+      queued > 0 ? countFreshSyncedPositions(monitoredPositions, queuedIdSet, refreshStartedAtMs) : 0;
+
+    if (queued > 0) {
+      if (!silent) {
+        setListMessage(t("positions.list.monitoringSync", { synced, total: queued }));
+      }
+      const deadline = Date.now() + REFRESH_MONITOR_TIMEOUT_MS;
+      while (Date.now() < deadline && synced < queued) {
+        await wait(REFRESH_MONITOR_INTERVAL_MS);
+        try {
+          const polled = await fetchPositions();
+          monitoredPositions = polled;
+          setPositions(polled);
+          synced = countFreshSyncedPositions(polled, queuedIdSet, refreshStartedAtMs);
+          if (!silent) {
+            setListMessage(t("positions.list.monitoringSync", { synced, total: queued }));
+          }
+        } catch {
+          break;
+        }
+      }
+    }
+
+    const active = monitoredPositions.filter(
+      (position) =>
+        position.chainId === chainId && isOpenInPool(position, { minSyncedAtMs: refreshStartedAtMs }),
+    ).length;
+
+    if (!silent) {
+      if (queued > 0 && synced < queued) {
+        setListMessage(
+          t("positions.list.refreshPartial", {
+            found: Number(discover.positionsFound ?? 0),
+            inserted: Number(discover.positionsInserted ?? 0),
+            queued,
+            synced,
+            active,
+            failed,
+          }),
+        );
+      } else {
+        setListMessage(
+          t("positions.list.refreshResult", {
+            found: Number(discover.positionsFound ?? 0),
+            inserted: Number(discover.positionsInserted ?? 0),
+            queued,
+            synced,
+            active,
+            failed,
+          }),
+        );
+      }
+    }
+
+    return true;
+  } catch (error) {
+    const message = error instanceof Error && error.message ? error.message : t("errors.generic");
+    setListMessage(`${t("positions.list.refreshFailed")}: ${message}`);
+    return false;
+  }
+}
+
 export function PositionsListPage() {
   const { t, i18n } = useTranslation();
+  const { initData } = useTelegram();
   const { chainId } = useOutletContext<OutletContext>();
   const [positions, setPositions] = useState<ApiPosition[]>([]);
   const [loading, setLoading] = useState(true);
@@ -553,101 +684,51 @@ export function PositionsListPage() {
     setRefreshing(true);
     setListMessage(null);
     try {
-      const meRes = await apiFetch("/me");
-      if (!meRes.ok) {
-        setListMessage(`${t("positions.list.refreshFailed")}: ${await readApiErrorBody(meRes)}`);
-        return;
-      }
-
-      const me = (await meRes.json()) as { wallet?: { executorAddress?: string } | null };
-      const executorAddress = me.wallet?.executorAddress;
-      if (!executorAddress) {
-        setListMessage(t("positions.list.refreshNoWallet"));
-        return;
-      }
-
-      const discoverRes = await apiFetch("/positions/discover", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ chainId, address: executorAddress }),
+      await runPositionsRefreshPipeline({
+        chainId,
+        silent: false,
+        fetchPositions,
+        queueSyncForSelectedNetwork,
+        setPositions,
+        setListMessage,
+        t,
+        bumpAutoSyncCooldown: () => {
+          autoSyncStateRef.current = { chainId, at: Date.now() };
+        },
       });
-      if (!discoverRes.ok) {
-        setListMessage(`${t("positions.list.refreshFailed")}: ${await readApiErrorBody(discoverRes)}`);
-        return;
-      }
-      const discover = (await discoverRes.json()) as {
-        positionsFound?: number;
-        positionsInserted?: number;
-      };
-
-      const refreshStartedAtMs = Date.now();
-      const latestPositions = await fetchPositions();
-      setPositions(latestPositions);
-
-      const selected = latestPositions.filter((position) => position.chainId === chainId);
-      const queuedIds = await queueSyncForSelectedNetwork(latestPositions);
-      const queuedIdSet = new Set(queuedIds);
-      const queued = queuedIds.length;
-      const failed = Math.max(0, selected.length - queued);
-
-      let monitoredPositions = latestPositions;
-      let synced = queued > 0
-        ? countFreshSyncedPositions(monitoredPositions, queuedIdSet, refreshStartedAtMs)
-        : 0;
-
-      if (queued > 0) {
-        setListMessage(t("positions.list.monitoringSync", { synced, total: queued }));
-        const deadline = Date.now() + REFRESH_MONITOR_TIMEOUT_MS;
-        while (Date.now() < deadline && synced < queued) {
-          await wait(REFRESH_MONITOR_INTERVAL_MS);
-          try {
-            const polled = await fetchPositions();
-            monitoredPositions = polled;
-            setPositions(polled);
-            synced = countFreshSyncedPositions(polled, queuedIdSet, refreshStartedAtMs);
-            setListMessage(t("positions.list.monitoringSync", { synced, total: queued }));
-          } catch {
-            break;
-          }
-        }
-      }
-
-      const active = monitoredPositions.filter(
-        (position) =>
-          position.chainId === chainId &&
-          isOpenInPool(position, { minSyncedAtMs: refreshStartedAtMs }),
-      ).length;
-
-      if (queued > 0 && synced < queued) {
-        setListMessage(
-          t("positions.list.refreshPartial", {
-            found: Number(discover.positionsFound ?? 0),
-            inserted: Number(discover.positionsInserted ?? 0),
-            queued,
-            synced,
-            active,
-            failed,
-          }),
-        );
-      } else {
-        setListMessage(
-          t("positions.list.refreshResult", {
-            found: Number(discover.positionsFound ?? 0),
-            inserted: Number(discover.positionsInserted ?? 0),
-            queued,
-            synced,
-            active,
-            failed,
-          }),
-        );
-      }
-    } catch (error) {
-      const message = error instanceof Error && error.message ? error.message : t("errors.generic");
-      setListMessage(`${t("positions.list.refreshFailed")}: ${message}`);
     } finally {
       setRefreshing(false);
     }
   }, [chainId, fetchPositions, queueSyncForSelectedNetwork, t]);
+
+  useEffect(() => {
+    if (loading || loadError) return;
+    if (typeof sessionStorage === "undefined") return;
+    if (!initData || initData.length === 0) return;
+    if (sessionStorage.getItem(TG_POSITIONS_BOOTSTRAP_KEY) === "1") return;
+
+    let finished = false;
+    sessionStorage.setItem(TG_POSITIONS_BOOTSTRAP_KEY, "1");
+    void runPositionsRefreshPipeline({
+      chainId,
+      silent: true,
+      fetchPositions,
+      queueSyncForSelectedNetwork,
+      setPositions,
+      setListMessage,
+      t,
+      bumpAutoSyncCooldown: () => {
+        autoSyncStateRef.current = { chainId, at: Date.now() };
+      },
+    }).finally(() => {
+      finished = true;
+    });
+    return () => {
+      if (!finished) {
+        sessionStorage.removeItem(TG_POSITIONS_BOOTSTRAP_KEY);
+      }
+    };
+  }, [loading, loadError, chainId, initData, fetchPositions, queueSyncForSelectedNetwork, t]);
 
   const runPrepareSingleTx = useCallback(
     async (position: ApiPosition, operation: "collect" | "burn") => {
