@@ -100,7 +100,6 @@ export function encodeExactInputSingleCalldata(
   amountIn: bigint,
   amountOutMinimum: bigint,
 ): { chainId: number; to: `0x${string}`; data: `0x${string}`; value: 0n } {
-  const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
   const data = encodeFunctionData({
     abi: swapRouter02Abi,
     functionName: "exactInputSingle",
@@ -110,13 +109,36 @@ export function encodeExactInputSingleCalldata(
         tokenOut,
         fee,
         recipient,
-        deadline,
         amountIn,
         amountOutMinimum,
         sqrtPriceLimitX96: 0n,
       },
     ],
   });
+  // #region agent log
+  fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "b8b977" },
+    body: JSON.stringify({
+      sessionId: "b8b977",
+      hypothesisId: "H2",
+      location: "apps/api/src/services/uniswap/calldata.ts:encodeExactInputSingleCalldata",
+      message: "swap_calldata_built",
+      data: {
+        chainId,
+        router,
+        selector: data.slice(0, 10),
+        tokenIn,
+        tokenOut,
+        fee,
+        recipient,
+        amountIn: amountIn.toString(),
+        amountOutMinimum: amountOutMinimum.toString(),
+      },
+      timestamp: Date.now(),
+    }),
+  }).catch(() => {});
+  // #endregion
   return { chainId, to: router, data, value: 0n };
 }
 

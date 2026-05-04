@@ -10,10 +10,6 @@ const UINT256_MAX = (1n << 256n) - 1n;
 /** Ignore sub-wei-level drift between counterparty helpers and liquidity round-trips. */
 export const REBALANCE_RATIO_DUST_WEI = 3n;
 
-export type FullWalletRemainderDecision =
-  | { kind: "mint_only" }
-  | { kind: "swap_exact_in"; tokenInIsToken0: boolean; amountIn: bigint };
-
 export type RebalancePreMintSwapPlan = {
   /** When true, swap sells token0 for token1; when false, sells token1 for token0. */
   tokenInIsToken0: boolean;
@@ -107,40 +103,6 @@ export function deriveMintAmountsForBalances(
   const liquidity = getLiquidityForAmounts(sqrtP, sqrtL, sqrtU, balance0, balance1);
   const { amount0, amount1 } = getAmountsForLiquidity(sqrtP, tickLower, tickUpper, liquidity);
   return { amount0Desired: amount0, amount1Desired: amount1, liquidity };
-}
-
-/**
- * Given max-LP mint amounts under current sqrt price and ticks, leftover on one side is idle.
- * Swap that entire leftover (full utilization intent) rather than tick-offset fraction of totals.
- */
-export function planFullWalletRemainderSwapSizing(
-  balance0: bigint,
-  balance1: bigint,
-  derived: RebalanceMintAmountsForBalances,
-): FullWalletRemainderDecision | null {
-  let rem0 = balance0 >= derived.amount0Desired ? balance0 - derived.amount0Desired : 0n;
-  let rem1 = balance1 >= derived.amount1Desired ? balance1 - derived.amount1Desired : 0n;
-  if (balance0 < 0n || balance1 < 0n) return null;
-  if (rem0 <= REBALANCE_RATIO_DUST_WEI && rem1 <= REBALANCE_RATIO_DUST_WEI) {
-    return { kind: "mint_only" };
-  }
-  let tokenInIsToken0: boolean;
-  let amountIn: bigint;
-  if (rem0 > REBALANCE_RATIO_DUST_WEI && rem1 <= REBALANCE_RATIO_DUST_WEI) {
-    tokenInIsToken0 = true;
-    amountIn = rem0;
-  } else if (rem1 > REBALANCE_RATIO_DUST_WEI && rem0 <= REBALANCE_RATIO_DUST_WEI) {
-    tokenInIsToken0 = false;
-    amountIn = rem1;
-  } else if (rem0 >= rem1) {
-    tokenInIsToken0 = true;
-    amountIn = rem0;
-  } else {
-    tokenInIsToken0 = false;
-    amountIn = rem1;
-  }
-  if (amountIn <= 0n) return null;
-  return { kind: "swap_exact_in", tokenInIsToken0, amountIn };
 }
 
 /**

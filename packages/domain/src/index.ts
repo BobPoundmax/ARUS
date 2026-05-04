@@ -23,12 +23,10 @@ export {
 } from "./positionStableUsd.js";
 export {
   deriveMintAmountsForBalances,
-  planFullWalletRemainderSwapSizing,
   planRebalancePreMintSwap,
   requiredAmount0ForAmount1,
   requiredAmount1ForAmount0,
   REBALANCE_RATIO_DUST_WEI,
-  type FullWalletRemainderDecision,
   type PlanRebalancePreMintSwapParams,
   type RebalanceMintAmountsForBalances,
   type RebalancePreMintSwapPlan,

@@ -121,13 +121,7 @@
       "swapHint": "Suggested swap: trade {{tokenIn}} for about {{amountOut}} {{tokenOut}} to cover the shortfall for the selected tick range (exact size is quoted on-chain).",
       "swapHintProportional": "Pre-mint swap: ~{{swapIn}} {{tokenIn}} → {{tokenOut}}. Sold amount is a fraction of wallet balance from tick offsets (below + above current price); equal offsets (e.g. {{offsetBelow}}/{{offsetAbove}}) ⇒ ~50%. Mint ~{{mintA}} {{labelA}} with ~{{mintB}} {{labelB}}. Final amounts on-chain.",
       "swapInsufficientSpendable": "Not enough of the input token left after reserving your mint amounts. Lower a mint amount, add that token, or deposit the other token first.",
-      "swapUnavailable": "Swap is unavailable for the current range and balances.",
-      "fullWalletHint": "Uses both ERC‑20 balances, current pool price, and your tick range. Swap sells the leftover after the largest two‑sided liquidity you can mint without swapping; mint sizes are recomputed using the Quoter’s preview.",
-      "fullWalletNeedsWallet": "Connect a wallet to fetch an on-chain full-wallet quote.",
-      "fullWalletQuoteLoading": "Fetching full-wallet quote…",
-      "swapHintFullWallet": "Full-wallet: sell ~{{swapIn}} {{tokenIn}} → ~{{quotedOut}} {{tokenOut}} (idle surplus after pairing both balances at sqrt price — Quoter). Then mint ~{{mintA}} {{labelA}} / ~{{mintB}} {{labelB}} (post-swap preview). Actual execution may differ slightly from slippage.",
-      "swapFullWallet": "Swap (use all tokens)",
-      "applyFullWalletAmounts": "Apply amounts (use all tokens)"
+      "swapUnavailable": "Swap is unavailable for the current range and balances."
     },
     "detail": {
       "title": "Position",

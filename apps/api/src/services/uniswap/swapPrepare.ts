@@ -136,6 +136,32 @@ export async function prepareExactInSwapForMint(
     reserveTokenInForMint !== undefined ? reserveTokenInForMint : tokenInIsToken0 ? amount0Desired : amount1Desired;
   const spendableIn = balanceIn > mintLegTokenIn ? balanceIn - mintLegTokenIn : 0n;
 
+  // #region agent log
+  fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "b8b977" },
+    body: JSON.stringify({
+      sessionId: "b8b977",
+      hypothesisId: "H3",
+      location: "apps/api/src/services/uniswap/swapPrepare.ts:prepareExactInSwapForMint",
+      message: "spendable_check",
+      data: {
+        recipient,
+        tokenIn: tokenInAddr,
+        tokenOut: tokenOutAddr,
+        balanceIn: balanceIn.toString(),
+        mintLegTokenIn: mintLegTokenIn.toString(),
+        spendableIn: spendableIn.toString(),
+        amountInRequested: amountInRequested.toString(),
+        amount0Desired: amount0Desired.toString(),
+        amount1Desired: amount1Desired.toString(),
+        usedOverrideBalance: overrideTokenInBalance !== undefined,
+      },
+      timestamp: Date.now(),
+    }),
+  }).catch(() => {});
+  // #endregion
+
   if (amountInRequested > spendableIn) {
     return {
       ok: false,

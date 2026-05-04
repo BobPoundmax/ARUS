@@ -43,7 +43,6 @@ import { readPositionSnapshot } from "./services/uniswap/readPosition.js";
 import { syncPositionFromChain } from "./services/uniswap/syncPosition.js";
 import { buildRebalanceTxCalls, type RebalanceEncodedCall } from "./services/uniswap/rebalanceCalls.js";
 import { prepareExactInSwapForMint } from "./services/uniswap/swapPrepare.js";
-import { quoteFullWalletPreMint } from "./services/uniswap/fullWalletPreMint.js";
 import { userHasActivePkWallet } from "./lib/autoRebalancePolicy.js";
 import { runWorkerTick } from "./worker/runTick.js";
 import { runMigrations } from "./migrate.js";
@@ -571,65 +570,6 @@ app.get("/wallet/erc20-balances", { preHandler: requireUser }, async (req, reply
     const msg = e instanceof Error ? e.message : String(e);
     return reply.status(502).send({ error: "rpc_balance_failed", detail: msg });
   }
-});
-
-/** Max-LP pre-mint: swap sizing from both wallet balances via remainder + Quoter mint preview after swap (create position). */
-app.post("/positions/mint/full-wallet-quote", { preHandler: requireUser }, async (req, reply) => {
-  const body = z
-    .object({
-      chainId: z.number().int(),
-      tokenA: z.string().min(1),
-      tokenB: z.string().min(1),
-      fee: z.number().int(),
-      tickLower: z.number().int(),
-      tickUpper: z.number().int(),
-    })
-    .safeParse(req.body);
-  if (!body.success) return reply.status(400).send({ error: "invalid_body" });
-  const b = body.data;
-  if (!(SUPPORTED_CHAIN_IDS as readonly number[]).includes(b.chainId)) {
-    return reply.status(400).send({ error: "unsupported_chain" });
-  }
-  if (!isTokenSymbol(b.tokenA) || !isTokenSymbol(b.tokenB)) {
-    return reply.status(400).send({ error: "bad_token_symbol" });
-  }
-  if (b.tokenA === b.tokenB) return reply.status(400).send({ error: "same_token" });
-
-  const infoA = getTokenBySymbol(b.chainId, b.tokenA);
-  const infoB = getTokenBySymbol(b.chainId, b.tokenB);
-  if (!infoA || !infoB) return reply.status(400).send({ error: "token_not_on_chain" });
-
-  const wallet = await getActiveWalletForUser(req.userId!);
-  if (!wallet) return reply.status(400).send({ error: "no_wallet" });
-  if (!isAddress(wallet.executorAddress)) return reply.status(400).send({ error: "bad_executor" });
-
-  const [token0, token1] = sortTokensLowercase(infoA.address, infoB.address);
-  const recipient = wallet.executorAddress as `0x${string}`;
-  const { factory, quoterV2 } = getUniswapV3Addresses(b.chainId);
-  const publicClient = getPublicClient(b.chainId, env);
-
-  const quoted = await quoteFullWalletPreMint(publicClient, {
-    chainId: b.chainId,
-    recipient,
-    token0,
-    token1,
-    factory,
-    fee: b.fee,
-    tickLower: b.tickLower,
-    tickUpper: b.tickUpper,
-    quoterV2,
-  });
-  if (!quoted.ok) {
-    const err = quoted.error;
-    const code =
-      err === "pool_not_found"
-        ? 404
-        : err === "swap_quote_failed" || err.includes("rpc_") || err.includes("balance")
-          ? 502
-          : 400;
-    return reply.status(code).send({ error: quoted.error, detail: quoted.detail });
-  }
-  return quoted;
 });
 
 app.get("/positions", { preHandler: requireUser }, async (req, reply) => {
