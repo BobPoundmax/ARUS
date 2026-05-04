@@ -197,14 +197,40 @@ button:not(.primary) {
 
 .position-stat-row {
   display: flex;
-  flex-direction: column;
+  flex-direction: row;
+  flex-wrap: wrap;
   align-items: flex-start;
-  gap: 0.12rem;
+  justify-content: space-between;
+  gap: 0.25rem 0.75rem;
 }
 
 .position-stat-label {
-  flex: none;
+  flex: 0 0 auto;
+  min-width: 0;
   color: var(--arus-muted);
+}
+
+.position-stat-value-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  text-align: right;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.position-stat-usd {
+  font-weight: 600;
+  color: var(--arus-text);
+  font-size: 0.9375rem;
+  line-height: 1.25;
+}
+
+.position-stat-tokens {
+  font-size: 0.875rem;
+  line-height: 1.35;
+  word-break: normal;
+  overflow-wrap: break-word;
 }
 
 .position-stat-value {

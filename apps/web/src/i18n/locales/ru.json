@@ -57,6 +57,7 @@
       "fee": "комиссия {{value}}",
       "statPosition": "Позиция",
       "statUncollectedFees": "Несобранные fee",
+      "usdApproxHint": "Приблизительная сумма в USD по цене пула на момент последней синхронизации — не биржевой индекс.",
       "tokenPairAmounts": "{{a0}} {{sym0}} / {{a1}} {{sym1}}",
       "rangeMin": "Мин",
       "rangeMax": "Макс",

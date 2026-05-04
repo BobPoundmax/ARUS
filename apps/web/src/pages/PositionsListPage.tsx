@@ -4,6 +4,7 @@ import { Link, useOutletContext } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { apiFetch, readApiErrorBody } from "../lib/api";
+import { formatUsdApproxFromAmounts } from "../lib/positionUsd";
 import { useTelegram } from "../hooks/useTelegram";
 import { syncPositionWithRetry } from "../lib/positionSync";
 import { sendWcTransaction } from "../lib/walletconnect";
@@ -68,6 +69,7 @@ type SyncSnapshot = {
   /** Simulated collect (preferred for UI); absent on old snapshots → use tokensOwed. */
   uncollectedFees0: bigint | null;
   uncollectedFees1: bigint | null;
+  sqrtPriceX96: bigint | null;
 };
 
 type AutoRebalanceSettings = {
@@ -140,6 +142,7 @@ function parseSyncSnapshot(automation: unknown): SyncSnapshot {
     tokensOwed1: asBigInt(sync?.tokensOwed1),
     uncollectedFees0: asBigInt(sync?.uncollectedFees0),
     uncollectedFees1: asBigInt(sync?.uncollectedFees1),
+    sqrtPriceX96: asBigInt(sync?.sqrtPriceX96),
   };
 }
 
@@ -1161,6 +1164,32 @@ export function PositionsListPage() {
                     sym1,
                   })
                 : null;
+            const positionUsdText =
+              canFormatAmounts && sync.amount0 !== null && sync.amount1 !== null
+                ? formatUsdApproxFromAmounts(
+                    sync.amount0,
+                    sync.amount1,
+                    dec0!,
+                    dec1!,
+                    sync.sqrtPriceX96,
+                    sym0,
+                    sym1,
+                    i18n.language,
+                  )
+                : null;
+            const feesUsdText =
+              canFormatAmounts && fee0 !== null && fee1 !== null
+                ? formatUsdApproxFromAmounts(
+                    fee0,
+                    fee1,
+                    dec0!,
+                    dec1!,
+                    sync.sqrtPriceX96,
+                    sym0,
+                    sym1,
+                    i18n.language,
+                  )
+                : null;
             const autoEnabled = auto.enabled;
             const isBusy = Boolean(rowBusy[p.id]) || refreshing;
             const message = rowMessages[p.id];
@@ -1236,13 +1265,29 @@ export function PositionsListPage() {
                         </span>
                       </div>
                       {positionPairText || feesPairText || showRange ? (
-                        <div className="position-stats muted">
+                        <div className="position-stats">
                           {positionPairText ? (
                             <div className="position-stat-row">
                               <span className="position-stat-label">
                                 {t("positions.list.statPosition")}
                               </span>
-                              <span className="position-stat-value">{positionPairText}</span>
+                              <div className="position-stat-value-block">
+                                {positionUsdText ? (
+                                  <span
+                                    className="position-stat-usd"
+                                    title={t("positions.list.usdApproxHint")}
+                                  >
+                                    ~{positionUsdText}
+                                  </span>
+                                ) : null}
+                                <span
+                                  className={
+                                    positionUsdText ? "position-stat-tokens muted" : "position-stat-value muted"
+                                  }
+                                >
+                                  {positionPairText}
+                                </span>
+                              </div>
                             </div>
                           ) : null}
                           {feesPairText ? (
@@ -1250,7 +1295,23 @@ export function PositionsListPage() {
                               <span className="position-stat-label">
                                 {t("positions.list.statUncollectedFees")}
                               </span>
-                              <span className="position-stat-value">{feesPairText}</span>
+                              <div className="position-stat-value-block">
+                                {feesUsdText ? (
+                                  <span
+                                    className="position-stat-usd"
+                                    title={t("positions.list.usdApproxHint")}
+                                  >
+                                    ~{feesUsdText}
+                                  </span>
+                                ) : null}
+                                <span
+                                  className={
+                                    feesUsdText ? "position-stat-tokens muted" : "position-stat-value muted"
+                                  }
+                                >
+                                  {feesPairText}
+                                </span>
+                              </div>
                             </div>
                           ) : null}
                           {showRange && minPrice && maxPrice ? (
@@ -1259,7 +1320,7 @@ export function PositionsListPage() {
                                 <span className="position-stat-label">
                                   {t("positions.list.rangeMin")}
                                 </span>
-                                <span className="position-stat-value">
+                                <span className="position-stat-value muted">
                                   {t("positions.list.priceAsPair", {
                                     amount: formatPriceAmountString(minPrice.valueStr, i18n.language),
                                     quote: minPrice.quoteSymbol,
@@ -1271,7 +1332,7 @@ export function PositionsListPage() {
                                 <span className="position-stat-label">
                                   {t("positions.list.rangeMax")}
                                 </span>
-                                <span className="position-stat-value">
+                                <span className="position-stat-value muted">
                                   {t("positions.list.priceAsPair", {
                                     amount: formatPriceAmountString(maxPrice.valueStr, i18n.language),
                                     quote: maxPrice.quoteSymbol,

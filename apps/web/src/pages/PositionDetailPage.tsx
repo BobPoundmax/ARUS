@@ -4,6 +4,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { apiFetch, readApiErrorBody } from "../lib/api";
+import { formatUsdApproxFromAmounts } from "../lib/positionUsd";
 import { syncPositionWithRetry } from "../lib/positionSync";
 import { sendWcTransaction } from "../lib/walletconnect";
 
@@ -42,6 +43,7 @@ type SyncSnapshot = {
   uncollectedFees1: bigint | null;
   liquidity: bigint | null;
   syncedAtMs: number | null;
+  sqrtPriceX96: bigint | null;
 };
 
 type ResolvedToken = {
@@ -106,6 +108,7 @@ function parseSyncSnapshot(automation: unknown): SyncSnapshot {
     uncollectedFees1: asBigInt(sync?.uncollectedFees1),
     liquidity: asBigInt(sync?.liquidity),
     syncedAtMs: asTimestampMs(sync?.syncedAt),
+    sqrtPriceX96: asBigInt(sync?.sqrtPriceX96),
   };
 }
 
@@ -399,6 +402,32 @@ export function PositionDetailPage() {
           sym1,
         })
       : null;
+  const positionUsdText =
+    canFormatAmounts && sync.amount0 !== null && sync.amount1 !== null
+      ? formatUsdApproxFromAmounts(
+          sync.amount0,
+          sync.amount1,
+          dec0!,
+          dec1!,
+          sync.sqrtPriceX96,
+          sym0,
+          sym1,
+          i18n.language,
+        )
+      : null;
+  const feesUsdText =
+    canFormatAmounts && fee0 !== null && fee1 !== null
+      ? formatUsdApproxFromAmounts(
+          fee0,
+          fee1,
+          dec0!,
+          dec1!,
+          sync.sqrtPriceX96,
+          sym0,
+          sym1,
+          i18n.language,
+        )
+      : null;
 
   return (
     <div className="stack">
@@ -428,13 +457,26 @@ export function PositionDetailPage() {
           </span>
         </div>
         {positionPairText || feesPairText || showRange ? (
-          <div className="position-stats muted">
+          <div className="position-stats">
             {positionPairText ? (
               <div className="position-stat-row">
                 <span className="position-stat-label">
                   {t("positions.list.statPosition")}
                 </span>
-                <span className="position-stat-value">{positionPairText}</span>
+                <div className="position-stat-value-block">
+                  {positionUsdText ? (
+                    <span className="position-stat-usd" title={t("positions.list.usdApproxHint")}>
+                      ~{positionUsdText}
+                    </span>
+                  ) : null}
+                  <span
+                    className={
+                      positionUsdText ? "position-stat-tokens muted" : "position-stat-value muted"
+                    }
+                  >
+                    {positionPairText}
+                  </span>
+                </div>
               </div>
             ) : null}
             {feesPairText ? (
@@ -442,7 +484,20 @@ export function PositionDetailPage() {
                 <span className="position-stat-label">
                   {t("positions.list.statUncollectedFees")}
                 </span>
-                <span className="position-stat-value">{feesPairText}</span>
+                <div className="position-stat-value-block">
+                  {feesUsdText ? (
+                    <span className="position-stat-usd" title={t("positions.list.usdApproxHint")}>
+                      ~{feesUsdText}
+                    </span>
+                  ) : null}
+                  <span
+                    className={
+                      feesUsdText ? "position-stat-tokens muted" : "position-stat-value muted"
+                    }
+                  >
+                    {feesPairText}
+                  </span>
+                </div>
               </div>
             ) : null}
             {showRange && minPrice && maxPrice ? (
@@ -451,7 +506,7 @@ export function PositionDetailPage() {
                   <span className="position-stat-label">
                     {t("positions.list.rangeMin")}
                   </span>
-                  <span className="position-stat-value">
+                  <span className="position-stat-value muted">
                     {t("positions.list.priceAsPair", {
                       amount: formatPriceAmountString(minPrice.valueStr, i18n.language),
                       quote: minPrice.quoteSymbol,
@@ -463,7 +518,7 @@ export function PositionDetailPage() {
                   <span className="position-stat-label">
                     {t("positions.list.rangeMax")}
                   </span>
-                  <span className="position-stat-value">
+                  <span className="position-stat-value muted">
                     {t("positions.list.priceAsPair", {
                       amount: formatPriceAmountString(maxPrice.valueStr, i18n.language),
                       quote: maxPrice.quoteSymbol,

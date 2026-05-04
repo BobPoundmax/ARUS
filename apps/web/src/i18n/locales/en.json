@@ -57,6 +57,7 @@
       "fee": "fee {{value}}",
       "statPosition": "Position",
       "statUncollectedFees": "Uncollected fees",
+      "usdApproxHint": "Approximate USD using the pool price from the last sync — not an exchange index.",
       "tokenPairAmounts": "{{a0}} {{sym0}} / {{a1}} {{sym1}}",
       "rangeMin": "Min",
       "rangeMax": "Max",

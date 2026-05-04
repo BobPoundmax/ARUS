@@ -16,6 +16,12 @@ export {
   priceDisplayAtTick,
 } from "./uniswapV3.js";
 export {
+  resolveStableSide,
+  spotHuman1Per0Rational,
+  stablecoinHumanEquivalent,
+  type StableSide,
+} from "./positionStableUsd.js";
+export {
   deriveMintAmountsForBalances,
   planRebalancePreMintSwap,
   requiredAmount0ForAmount1,
