@@ -932,18 +932,65 @@ app.post("/positions/:id/prepare", { preHandler: requireUser }, async (req, repl
       return { mode: "pk" as const, operation: "close" as const, chainId: p.chainId };
     }
 
-    const liquidity = BigInt(String(syncSnapshot.liquidity ?? "0"));
-    const decrease = encodeDecreaseLiquidityCalldata(p.chainId, tokenId, liquidity, 0n, 0n);
+    const snapshotLiquidity = BigInt(String(syncSnapshot.liquidity ?? "0"));
+    let chainLiquidityForClose: bigint;
+    try {
+      const pc = getPublicClient(p.chainId, env);
+      const onchain = await readPositionSnapshot(pc, p.chainId, tokenId);
+      chainLiquidityForClose = BigInt(onchain.liquidity);
+    } catch (e) {
+      return reply.status(400).send({
+        error: "position_read_failed",
+        detail: e instanceof Error ? e.message : String(e),
+      });
+    }
+    // #region agent log
+    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "d7026f" },
+      body: JSON.stringify({
+        sessionId: "d7026f",
+        runId: "post-fix",
+        hypothesisId: "H1_H2",
+        location: "server.ts:prepare:close",
+        message: "close prepare: chain liquidity, skipDecrease if zero",
+        data: {
+          positionId: id,
+          tokenId: tokenId.toString(),
+          snapshotLiquidity: snapshotLiquidity.toString(),
+          chainLiquidity: chainLiquidityForClose.toString(),
+          skipDecrease: chainLiquidityForClose === 0n,
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
     const collect = encodeCollectCalldata(p.chainId, tokenId, recipient);
     const burn = encodeBurnCalldata(p.chainId, tokenId);
+    const calls: { chainId: number; to: `0x${string}`; data: `0x${string}`; value: string }[] = [];
+    if (chainLiquidityForClose > 0n) {
+      const decrease = encodeDecreaseLiquidityCalldata(
+        p.chainId,
+        tokenId,
+        chainLiquidityForClose,
+        0n,
+        0n,
+      );
+      calls.push({
+        chainId: decrease.chainId,
+        to: decrease.to,
+        data: decrease.data,
+        value: decrease.value.toString(),
+      });
+    }
+    calls.push(
+      { chainId: collect.chainId, to: collect.to, data: collect.data, value: collect.value.toString() },
+      { chainId: burn.chainId, to: burn.to, data: burn.data, value: burn.value.toString() },
+    );
 
     return {
       mode: "wc" as const,
-      calls: [
-        { chainId: decrease.chainId, to: decrease.to, data: decrease.data, value: decrease.value.toString() },
-        { chainId: collect.chainId, to: collect.to, data: collect.data, value: collect.value.toString() },
-        { chainId: burn.chainId, to: burn.to, data: burn.data, value: burn.value.toString() },
-      ],
+      calls,
     };
   }
 
@@ -1104,11 +1151,48 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
 
     let txCalls: RebalanceEncodedCall[];
     if (body.data.operation === "close") {
-      txCalls = [
-        encodeDecreaseLiquidityCalldata(p.chainId, tokenId, BigInt(String(syncSnapshot.liquidity ?? "0")), 0n, 0n),
+      const snapshotLiquidity = BigInt(String(syncSnapshot.liquidity ?? "0"));
+      let chainLiquidityForClose: bigint;
+      try {
+        const onchain = await readPositionSnapshot(publicClient, p.chainId, tokenId);
+        chainLiquidityForClose = BigInt(onchain.liquidity);
+      } catch (e) {
+        return reply.status(400).send({
+          error: "position_read_failed",
+          detail: e instanceof Error ? e.message : String(e),
+        });
+      }
+      // #region agent log
+      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "d7026f" },
+        body: JSON.stringify({
+          sessionId: "d7026f",
+          runId: "post-fix",
+          hypothesisId: "H1_H2",
+          location: "server.ts:execute:close",
+          message: "close execute: chain liquidity, skipDecrease if zero",
+          data: {
+            positionId: id,
+            tokenId: tokenId.toString(),
+            snapshotLiquidity: snapshotLiquidity.toString(),
+            chainLiquidity: chainLiquidityForClose.toString(),
+            skipDecrease: chainLiquidityForClose === 0n,
+          },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+      // #endregion
+      txCalls = [];
+      if (chainLiquidityForClose > 0n) {
+        txCalls.push(
+          encodeDecreaseLiquidityCalldata(p.chainId, tokenId, chainLiquidityForClose, 0n, 0n),
+        );
+      }
+      txCalls.push(
         encodeCollectCalldata(p.chainId, tokenId, recipient),
         encodeBurnCalldata(p.chainId, tokenId),
-      ];
+      );
     } else {
       const built = await buildRebalanceTxCalls(publicClient, {
         chainId: p.chainId,
