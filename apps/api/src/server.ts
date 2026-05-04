@@ -1,3 +1,4 @@
+import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
@@ -6,6 +7,23 @@ import Fastify from "fastify";
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(__dirname, "../../../.env") });
 dotenv.config({ path: path.join(__dirname, "../../../.env.local") });
+
+/** NDJSON agent log on disk (works when API runs from repo; mobile clients cannot POST to local ingest). */
+const AGENT_DEBUG_LOG_PATH = path.join(__dirname, "../../../.cursor/debug-3edf85.log");
+function appendAgentDebugLog(entry: Record<string, unknown>) {
+  try {
+    const line =
+      JSON.stringify({
+        sessionId: "3edf85",
+        timestamp: Date.now(),
+        ...entry,
+      }) + "\n";
+    fs.mkdirSync(path.dirname(AGENT_DEBUG_LOG_PATH), { recursive: true });
+    fs.appendFileSync(AGENT_DEBUG_LOG_PATH, line);
+  } catch {
+    /* ignore */
+  }
+}
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import { and, desc, eq, inArray, isNull, ne } from "drizzle-orm";
@@ -205,6 +223,13 @@ app.post("/auth/telegram", async (req, reply) => {
 
   const token = await signSession(env, userId);
   reply.setCookie("session", token, cookieOpts);
+  appendAgentDebugLog({
+    runId: "server-auth",
+    hypothesisId: "H8",
+    location: "apps/api/src/server.ts:/auth/telegram",
+    message: "session cookie set",
+    data: { userId, userExisted: Boolean(existing[0]) },
+  });
   // #region agent log
   fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
     method: "POST",
@@ -230,6 +255,18 @@ app.post("/auth/telegram", async (req, reply) => {
 app.get("/me", { preHandler: requireUser }, async (req) => {
   const [p] = await db.select().from(profiles).where(eq(profiles.userId, req.userId!)).limit(1);
   const w = await getActiveWalletForUser(req.userId!);
+  appendAgentDebugLog({
+    runId: "server-me",
+    hypothesisId: "H8",
+    location: "apps/api/src/server.ts:/me",
+    message: "GET /me active wallet",
+    data: {
+      userId: req.userId,
+      hasWallet: Boolean(w),
+      walletMode: w?.mode ?? null,
+      executorLen: w?.executorAddress?.length ?? 0,
+    },
+  });
   // #region agent log
   fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
     method: "POST",
