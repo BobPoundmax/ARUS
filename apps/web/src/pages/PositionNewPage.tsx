@@ -503,6 +503,8 @@ export function PositionNewPage() {
     const ou = Math.max(0, Math.floor(offsetUp));
     if (od + ou <= 0) return null;
 
+    const derivedPre = deriveMintAmountsForBalances(sqrtP, tickLower, tickUpper, total0, total1);
+
     const swapPlan = planRebalancePreMintSwap({
       total0,
       total1,
@@ -537,7 +539,7 @@ export function PositionNewPage() {
       return { kind: "swap" as const, plan };
     }
 
-    const derived = deriveMintAmountsForBalances(sqrtP, tickLower, tickUpper, total0, total1);
+    const derived = derivedPre;
     if (!derived || derived.liquidity <= 0n) return null;
     const plannedWeiA = aIsToken0 ? derived.amount0Desired : derived.amount1Desired;
     const plannedWeiB = aIsToken0 ? derived.amount1Desired : derived.amount0Desired;
