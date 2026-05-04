@@ -425,9 +425,10 @@ export function PositionNewPage() {
   }, [amountADesired, amountBDesired, balancesApi, tokenAInfo, tokenBInfo]);
 
   /**
-   * Pre-mint swap: spend a **fraction** of the wallet balance of the token we sell, where the fraction
-   * comes from tick offset symmetry — `offsetUp/(offsetDown+offsetUp)` when swapping A→B (short USDC side),
-   * `offsetDown/(...)` when swapping B→A. Equal offsets (e.g. 300/300) ⇒ 50%; unequal ⇒ proportional.
+   * Pre-mint swap: spend a fraction of the wallet balance of the token we sell.
+   * — Short token A (buy A): sell B; fraction = offsetDown / (offsetDown + offsetUp).
+   * — Short token B (buy B): sell A; fraction = offsetUp / (offsetDown + offsetUp).
+   * Equal offsets ⇒ 50%; 100/50 ⇒ 100/150 vs 50/150 depending on which side is short.
    */
   const autoSwap = useMemo(() => {
     if (!tokenAInfo || !tokenBInfo || !deficitLines.parseOk || !balancesApi || !derivedTicks || !poolState) {
@@ -443,6 +444,11 @@ export function PositionNewPage() {
     const ou = Math.max(0, Math.floor(offsetUp));
     const denom = od + ou;
     if (denom <= 0) return null;
+
+    const pctOfBalanceSold = (numerator: number) => {
+      const x = (numerator * 100) / denom;
+      return Math.abs(x - Math.round(x)) < 1e-6 ? String(Math.round(x)) : x.toFixed(1);
+    };
 
     if (shortA !== null && shortA > 0n) {
       const swapInWei = (balanceBWei * BigInt(od)) / BigInt(denom);
@@ -460,6 +466,8 @@ export function PositionNewPage() {
         tokenInSymbol: tokenDisplayLabel(tokenBInfo),
         tokenOutSymbol: tokenDisplayLabel(tokenAInfo),
         tokenInDecimals: tokenBInfo.decimals,
+        sellPercentOfWalletIn: pctOfBalanceSold(od),
+        swapFractionLine: `${od}/(${od}+${ou})`,
       };
     }
     if (shortB !== null && shortB > 0n) {
@@ -478,6 +486,8 @@ export function PositionNewPage() {
         tokenInSymbol: tokenDisplayLabel(tokenAInfo),
         tokenOutSymbol: tokenDisplayLabel(tokenBInfo),
         tokenInDecimals: tokenAInfo.decimals,
+        sellPercentOfWalletIn: pctOfBalanceSold(ou),
+        swapFractionLine: `${ou}/(${od}+${ou})`,
       };
     }
     return null;
@@ -1019,6 +1029,8 @@ export function PositionNewPage() {
             <p className="muted" style={{ margin: 0 }}>
               {t("positions.new.swapHintProportional", {
                 ...swapHintTickOffsets,
+                sellPercent: autoSwap.sellPercentOfWalletIn,
+                swapFractionLine: autoSwap.swapFractionLine,
                 swapIn: formatWeiToDecimal(autoSwap.swapInWei, autoSwap.tokenInDecimals),
                 tokenIn: autoSwap.tokenInSymbol,
                 tokenOut: autoSwap.tokenOutSymbol,

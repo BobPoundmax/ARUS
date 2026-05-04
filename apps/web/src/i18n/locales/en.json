@@ -119,7 +119,7 @@
       "swap": "SWAP",
       "swapBusy": "Swapping...",
       "swapHint": "Suggested swap: trade {{tokenIn}} for about {{amountOut}} {{tokenOut}} to cover the shortfall for the selected tick range (exact size is quoted on-chain).",
-      "swapHintProportional": "Pre-mint swap: ~{{swapIn}} {{tokenIn}} → {{tokenOut}}. Sold amount is a fraction of wallet balance from tick offsets (below + above current price); equal offsets (e.g. {{offsetBelow}}/{{offsetAbove}}) ⇒ ~50%. Mint ~{{mintA}} {{labelA}} with ~{{mintB}} {{labelB}}. Final amounts on-chain.",
+      "swapHintProportional": "Pre-mint swap: ~{{swapIn}} {{tokenIn}} → {{tokenOut}}. Sale uses ~{{sellPercent}}% of your {{tokenIn}} wallet balance, ratio {{swapFractionLine}} from tick offsets below / above price ({{offsetBelow}} / {{offsetAbove}}). Mint ~{{mintA}} {{labelA}} with ~{{mintB}} {{labelB}}. Final amounts on-chain.",
       "swapInsufficientSpendable": "Not enough of the input token left after reserving your mint amounts. Lower a mint amount, add that token, or deposit the other token first.",
       "swapUnavailable": "Swap is unavailable for the current range and balances."
     },
