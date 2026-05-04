@@ -172,6 +172,21 @@ app.post("/auth/telegram", async (req, reply) => {
   const body = z.object({ initData: z.string().min(1) }).safeParse(req.body);
   if (!body.success) return reply.status(400).send({ error: "invalid_body" });
   if (!validateTelegramInitData(body.data.initData, env.TELEGRAM_BOT_TOKEN)) {
+    // #region agent log
+    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "3edf85" },
+      body: JSON.stringify({
+        sessionId: "3edf85",
+        runId: "pre-fix",
+        hypothesisId: "H1",
+        location: "apps/api/src/server.ts:175",
+        message: "auth telegram initData validation failed",
+        data: {},
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
     return reply.status(401).send({ error: "invalid_init_data" });
   }
   const tg = parseInitDataUser(body.data.initData);
@@ -190,12 +205,51 @@ app.post("/auth/telegram", async (req, reply) => {
 
   const token = await signSession(env, userId);
   reply.setCookie("session", token, cookieOpts);
+  // #region agent log
+  fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "3edf85" },
+    body: JSON.stringify({
+      sessionId: "3edf85",
+      runId: "pre-fix",
+      hypothesisId: "H2",
+      location: "apps/api/src/server.ts:193",
+      message: "auth telegram session issued",
+      data: {
+        telegramId: tg.id,
+        userId,
+        userExisted: Boolean(existing[0]),
+      },
+      timestamp: Date.now(),
+    }),
+  }).catch(() => {});
+  // #endregion
   return { ok: true, userId };
 });
 
 app.get("/me", { preHandler: requireUser }, async (req) => {
   const [p] = await db.select().from(profiles).where(eq(profiles.userId, req.userId!)).limit(1);
   const w = await getActiveWalletForUser(req.userId!);
+  // #region agent log
+  fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "3edf85" },
+    body: JSON.stringify({
+      sessionId: "3edf85",
+      runId: "pre-fix",
+      hypothesisId: "H2",
+      location: "apps/api/src/server.ts:201",
+      message: "me payload prepared",
+      data: {
+        userId: req.userId,
+        hasWallet: Boolean(w),
+        walletMode: w?.mode ?? null,
+        hasExecutorAddress: Boolean(w?.executorAddress),
+      },
+      timestamp: Date.now(),
+    }),
+  }).catch(() => {});
+  // #endregion
   return {
     profile: p ?? null,
     wallet: w
