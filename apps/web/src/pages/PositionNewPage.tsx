@@ -544,6 +544,15 @@ export function PositionNewPage() {
     return { kind: "mintOnly" as const, plannedWeiA, plannedWeiB };
   }, [tokenAInfo, tokenBInfo, balancesApi, derivedTicks, poolState, offsetDown, offsetUp]);
 
+  /** Floored tick offsets as strings for `swapHintProportional` (matches swap math). */
+  const swapHintTickOffsets = useMemo(
+    () => ({
+      offsetBelow: String(Math.max(0, Math.floor(offsetDown))),
+      offsetAbove: String(Math.max(0, Math.floor(offsetUp))),
+    }),
+    [offsetDown, offsetUp],
+  );
+
   useEffect(() => {
     if (!tokenAInfo || !tokenBInfo || !derivedTicks || !poolState) return;
     if (amountLead === null) return;
@@ -1084,6 +1093,7 @@ export function PositionNewPage() {
               <>
                 <p className="muted" style={{ margin: 0 }}>
                   {t("positions.new.swapHintProportional", {
+                    ...swapHintTickOffsets,
                     swapIn: formatWeiToDecimal(fullWalletPlan.plan.swapInWei, fullWalletPlan.plan.tokenInDecimals),
                     tokenIn: fullWalletPlan.plan.tokenInSymbol,
                     tokenOut: fullWalletPlan.plan.tokenOutSymbol,
@@ -1113,6 +1123,7 @@ export function PositionNewPage() {
           <div className="card stack" style={{ marginTop: "0.5rem" }}>
             <p className="muted" style={{ margin: 0 }}>
               {t("positions.new.swapHintProportional", {
+                ...swapHintTickOffsets,
                 swapIn: formatWeiToDecimal(autoSwap.swapInWei, autoSwap.tokenInDecimals),
                 tokenIn: autoSwap.tokenInSymbol,
                 tokenOut: autoSwap.tokenOutSymbol,
