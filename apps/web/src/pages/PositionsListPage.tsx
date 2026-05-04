@@ -3,7 +3,7 @@ import { priceDisplayAtTick, resolveSuggestedAutoRebalanceTicks } from "@arus/do
 import { Link, useOutletContext } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { apiFetch, readApiErrorBody } from "../lib/api";
+import { apiFetch, readApiErrorBody, SESSION_READY_EVENT } from "../lib/api";
 import { formatUsdApproxFromAmounts } from "../lib/positionUsd";
 import { useTelegram } from "../hooks/useTelegram";
 import { syncPositionWithRetry } from "../lib/positionSync";
@@ -581,32 +581,32 @@ export function PositionsListPage() {
     [t],
   );
 
-  useEffect(() => {
-    let cancelled = false;
+  const reloadList = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
-    void (async () => {
-      try {
-        const list = await fetchPositions();
-        if (!cancelled) {
-          setPositions(list);
-        }
-      } catch (error) {
-        if (!cancelled) {
-          const message = error instanceof Error && error.message ? error.message : t("errors.generic");
-          setLoadError(message);
-          setPositions([]);
-        }
-      } finally {
-        if (!cancelled) {
-          setLoading(false);
-        }
-      }
-    })();
-    return () => {
-      cancelled = true;
-    };
+    try {
+      const list = await fetchPositions();
+      setPositions(list);
+    } catch (error) {
+      const message = error instanceof Error && error.message ? error.message : t("errors.generic");
+      setLoadError(message);
+      setPositions([]);
+    } finally {
+      setLoading(false);
+    }
   }, [fetchPositions, t]);
+
+  useEffect(() => {
+    void reloadList();
+  }, [reloadList]);
+
+  useEffect(() => {
+    const handler = () => {
+      void reloadList();
+    };
+    window.addEventListener(SESSION_READY_EVENT, handler);
+    return () => window.removeEventListener(SESSION_READY_EVENT, handler);
+  }, [reloadList]);
 
   const chainPositions = useMemo(
     () => positions.filter((position) => position.chainId === chainId),

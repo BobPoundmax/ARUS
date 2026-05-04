@@ -3,7 +3,7 @@ import { priceDisplayAtTick } from "@arus/domain";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { apiFetch, readApiErrorBody } from "../lib/api";
+import { apiFetch, readApiErrorBody, SESSION_READY_EVENT } from "../lib/api";
 import { formatUsdApproxFromAmounts } from "../lib/positionUsd";
 import { syncPositionWithRetry } from "../lib/positionSync";
 import { sendWcTransaction } from "../lib/walletconnect";
@@ -182,6 +182,21 @@ export function PositionDetailPage() {
     if (!id) return;
     setLoadError(null);
     const res = await apiFetch(`/positions/${id}`);
+    // #region agent log
+    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "3edf85" },
+      body: JSON.stringify({
+        sessionId: "3edf85",
+        runId: "post-fix",
+        hypothesisId: "H5",
+        location: "apps/web/src/pages/PositionDetailPage.tsx:185",
+        message: "position detail load response",
+        data: { positionId: id, status: res.status, ok: res.ok },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
     if (res.status === 404) {
       setPosition(null);
       setLoadError("not_found");
@@ -198,6 +213,14 @@ export function PositionDetailPage() {
 
   useEffect(() => {
     void load();
+  }, [load]);
+
+  useEffect(() => {
+    const handler = () => {
+      void load();
+    };
+    window.addEventListener(SESSION_READY_EVENT, handler);
+    return () => window.removeEventListener(SESSION_READY_EVENT, handler);
   }, [load]);
 
   const goBack = useCallback(() => {
