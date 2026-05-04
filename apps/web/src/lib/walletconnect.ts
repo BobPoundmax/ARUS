@@ -63,31 +63,6 @@ export async function sendWcTransaction(call: WcTxCall): Promise<string> {
     value: toHexQuantity(call.value),
   };
 
-  // #region agent log
-  if (call.data?.startsWith("0x0c49ccbe") && call.data.length >= 138) {
-    const liqWord = call.data.slice(74, 138);
-    const liquidityArg = BigInt(`0x${liqWord}`);
-    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "d7026f" },
-      body: JSON.stringify({
-        sessionId: "d7026f",
-        runId: "pre-fix",
-        hypothesisId: "H2_zero_decrease",
-        location: "walletconnect.ts:sendWcTransaction",
-        message: "WC sending decreaseLiquidity",
-        data: {
-          to: call.to,
-          chainId: call.chainId,
-          liquidityArg: liquidityArg.toString(),
-          isZeroLiquidity: liquidityArg === 0n,
-        },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-  }
-  // #endregion
-
   // WalletConnect provider proxies to the connected wallet.
   const txHash = (await provider.request({
     method: "eth_sendTransaction",
