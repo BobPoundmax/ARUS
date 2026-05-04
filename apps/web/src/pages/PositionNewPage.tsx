@@ -3,13 +3,11 @@ import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { getTokenBySymbol, getTokens, type FeeTier, type TokenInfo, type TokenSymbol } from "@arus/contracts";
 import {
-  deriveMintAmountsForBalances,
   getAmountsForLiquidity,
   getLiquidityForAmounts,
   getSqrtRatioAtTick,
   MAX_TICK,
   MIN_TICK,
-  planRebalancePreMintSwap,
 } from "@arus/domain";
 import { apiFetch, readApiErrorBody } from "../lib/api";
 import { sendWcTransaction } from "../lib/walletconnect";
@@ -138,6 +136,19 @@ type PreMintSwapPlan = {
   tokenInDecimals: number;
 };
 
+/** Server quote payload → UI state for “use all tokens” on create. */
+type FullWalletQuoteState =
+  | { ui: "off" }
+  | { ui: "loading" }
+  | { ui: "error"; message: string }
+  | { ui: "mintOnly"; plannedWeiA: bigint; plannedWeiB: bigint }
+  | {
+      ui: "swap";
+      plan: PreMintSwapPlan;
+      quotedOutWei: bigint;
+      quotedOutDecimals: number;
+    };
+
 const Q192_SPOT = 1n << 192n;
 
 function rationalToTrimmedDecimalString(num: bigint, den: bigint, maxFracDigits: number): string | null {
@@ -213,6 +224,8 @@ export function PositionNewPage() {
   const amountAMin = "0";
   const amountBMin = "0";
   const SWAP_SLIPPAGE_BPS = 50;
+
+  const [fullWalletQuote, setFullWalletQuote] = useState<FullWalletQuoteState>({ ui: "off" });
 
   const [priceQuoteInverted, setPriceQuoteInverted] = useState(false);
 
@@ -486,67 +499,8 @@ export function PositionNewPage() {
     return null;
   }, [tokenAInfo, tokenBInfo, deficitLines, balancesApi, derivedTicks, poolState, offsetDown, offsetUp]);
 
-  /**
-   * Deploy **all** wallet balances: surplus-vs-range swap via `planRebalancePreMintSwap`, or only
-   * `deriveMintAmountsForBalances` when already balanced — independent of typed amount fields.
-   */
-  const fullWalletPlan = useMemo(() => {
-    if (!tokenAInfo || !tokenBInfo || !balancesApi || !derivedTicks || !poolState) return null;
-    const sqrtP = BigInt(poolState.sqrtPriceX96);
-    if (sqrtP <= 0n) return null;
-    const { tickLower, tickUpper } = derivedTicks;
-    const total0 = BigInt(balancesApi.balance0);
-    const total1 = BigInt(balancesApi.balance1);
-    if (total0 <= 0n && total1 <= 0n) return null;
+  /** Floored tick offsets as strings for `swapHintProportional` (deficit-path UX). */
 
-    const od = Math.max(0, Math.floor(offsetDown));
-    const ou = Math.max(0, Math.floor(offsetUp));
-    if (od + ou <= 0) return null;
-
-    const derivedPre = deriveMintAmountsForBalances(sqrtP, tickLower, tickUpper, total0, total1);
-
-    const swapPlan = planRebalancePreMintSwap({
-      total0,
-      total1,
-      tickLower,
-      tickUpper,
-      sqrtPriceX96: sqrtP,
-      ticksBelow: od,
-      ticksAbove: ou,
-    });
-
-    const [token0, token1] = sortTokensLowercase(tokenAInfo.address, tokenBInfo.address);
-    const aIsToken0 = token0.toLowerCase() === tokenAInfo.address.toLowerCase();
-
-    if (swapPlan !== null) {
-      if (swapPlan.amountIn <= 0n) return null;
-      const plannedWeiA = aIsToken0 ? swapPlan.amount0Desired : swapPlan.amount1Desired;
-      const plannedWeiB = aIsToken0 ? swapPlan.amount1Desired : swapPlan.amount0Desired;
-      const tokenIn = swapPlan.tokenInIsToken0 ? token0 : token1;
-      const tokenOut = swapPlan.tokenInIsToken0 ? token1 : token0;
-      const tokenInIsA = tokenIn.toLowerCase() === tokenAInfo.address.toLowerCase();
-      const plan: PreMintSwapPlan = {
-        swapMode: "exact_in",
-        tokenIn,
-        tokenOut,
-        swapInWei: swapPlan.amountIn,
-        plannedWeiA,
-        plannedWeiB,
-        tokenInSymbol: tokenDisplayLabel(tokenInIsA ? tokenAInfo : tokenBInfo),
-        tokenOutSymbol: tokenDisplayLabel(tokenInIsA ? tokenBInfo : tokenAInfo),
-        tokenInDecimals: tokenInIsA ? tokenAInfo.decimals : tokenBInfo.decimals,
-      };
-      return { kind: "swap" as const, plan };
-    }
-
-    const derived = derivedPre;
-    if (!derived || derived.liquidity <= 0n) return null;
-    const plannedWeiA = aIsToken0 ? derived.amount0Desired : derived.amount1Desired;
-    const plannedWeiB = aIsToken0 ? derived.amount1Desired : derived.amount0Desired;
-    return { kind: "mintOnly" as const, plannedWeiA, plannedWeiB };
-  }, [tokenAInfo, tokenBInfo, balancesApi, derivedTicks, poolState, offsetDown, offsetUp]);
-
-  /** Floored tick offsets as strings for `swapHintProportional` (matches swap math). */
   const swapHintTickOffsets = useMemo(
     () => ({
       offsetBelow: String(Math.max(0, Math.floor(offsetDown))),
@@ -554,6 +508,151 @@ export function PositionNewPage() {
     }),
     [offsetDown, offsetUp],
   );
+
+  useEffect(() => {
+    if (
+      !tokenASymbol ||
+      !tokenBSymbol ||
+      fee === null ||
+      pairUnsupported ||
+      !derivedTicks ||
+      !tokenAInfo ||
+      !tokenBInfo ||
+      !executorAddress ||
+      poolStateLoading ||
+      Boolean(poolStateError)
+    ) {
+      setFullWalletQuote({ ui: "off" });
+      return;
+    }
+
+    const ac = new AbortController();
+    setFullWalletQuote({ ui: "loading" });
+
+    void (async () => {
+      try {
+        const res = await apiFetch("/positions/mint/full-wallet-quote", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            chainId: meChainId,
+            tokenA: tokenASymbol,
+            tokenB: tokenBSymbol,
+            fee,
+            tickLower: derivedTicks.tickLower,
+            tickUpper: derivedTicks.tickUpper,
+          }),
+          signal: ac.signal,
+        });
+        if (!res.ok) {
+          if (!ac.signal.aborted) {
+            setFullWalletQuote({ ui: "error", message: await readApiErrorBody(res) });
+          }
+          return;
+        }
+        const j = (await res.json()) as {
+          mode: "mintOnly" | "swap";
+          token0: string;
+          token1: string;
+          amount0Desired: string;
+          amount1Desired: string;
+          tokenInIsToken0?: boolean;
+          swapInWei?: string;
+          quoterQuotedAmountOut?: string;
+        };
+
+        const [t0sorted, t1sorted] = sortTokensLowercase(
+          tokenAInfo.address as `0x${string}`,
+          tokenBInfo.address as `0x${string}`,
+        );
+        if (
+          j.token0.toLowerCase() !== t0sorted.toLowerCase() ||
+          j.token1.toLowerCase() !== t1sorted.toLowerCase()
+        ) {
+          if (!ac.signal.aborted)
+            setFullWalletQuote({
+              ui: "error",
+              message: "token_order_mismatch",
+            });
+          return;
+        }
+
+        const aIsToken0 = t0sorted.toLowerCase() === tokenAInfo.address.toLowerCase();
+        const weiAfrom0 = aIsToken0 ? BigInt(j.amount0Desired) : BigInt(j.amount1Desired);
+        const weiBfrom0 = aIsToken0 ? BigInt(j.amount1Desired) : BigInt(j.amount0Desired);
+
+        if (ac.signal.aborted) return;
+
+        if (j.mode === "mintOnly") {
+          setFullWalletQuote({
+            ui: "mintOnly",
+            plannedWeiA: weiAfrom0,
+            plannedWeiB: weiBfrom0,
+          });
+          return;
+        }
+
+        if (
+          typeof j.tokenInIsToken0 !== "boolean" ||
+          j.swapInWei === undefined ||
+          j.quoterQuotedAmountOut === undefined
+        ) {
+          setFullWalletQuote({ ui: "error", message: "invalid_quote_body" });
+          return;
+        }
+
+        const swapInWei = BigInt(j.swapInWei);
+        const tokenInAddr = j.tokenInIsToken0 ? t0sorted : t1sorted;
+        const tokenOutAddr = j.tokenInIsToken0 ? t1sorted : t0sorted;
+        const tokenInIsA = tokenInAddr.toLowerCase() === tokenAInfo.address.toLowerCase();
+
+        const plan: PreMintSwapPlan = {
+          swapMode: "exact_in",
+          tokenIn: tokenInAddr as `0x${string}`,
+          tokenOut: tokenOutAddr as `0x${string}`,
+          swapInWei,
+          plannedWeiA: weiAfrom0,
+          plannedWeiB: weiBfrom0,
+          tokenInSymbol: tokenDisplayLabel(tokenInIsA ? tokenAInfo : tokenBInfo),
+          tokenOutSymbol: tokenDisplayLabel(tokenInIsA ? tokenBInfo : tokenAInfo),
+          tokenInDecimals: tokenInIsA ? tokenAInfo.decimals : tokenBInfo.decimals,
+        };
+
+        const quotedOutWei = BigInt(j.quoterQuotedAmountOut);
+        const quotedOutDecimals = tokenInIsA ? tokenBInfo.decimals : tokenAInfo.decimals;
+
+        setFullWalletQuote({
+          ui: "swap",
+          plan,
+          quotedOutWei,
+          quotedOutDecimals,
+        });
+      } catch (e) {
+        if (!ac.signal.aborted) {
+          const msg = e instanceof Error ? e.message : String(e);
+          setFullWalletQuote({ ui: "error", message: msg });
+        }
+      }
+    })();
+
+    return () => ac.abort();
+  }, [
+    meChainId,
+    tokenASymbol,
+    tokenBSymbol,
+    fee,
+    pairUnsupported,
+    derivedTicks?.tickLower,
+    derivedTicks?.tickUpper,
+    tokenAInfo,
+    tokenBInfo,
+    executorAddress,
+    balancesApi?.balance0,
+    balancesApi?.balance1,
+    poolState?.sqrtPriceX96,
+    poolStateLoading,
+    poolStateError,
+  ]);
 
   useEffect(() => {
     if (!tokenAInfo || !tokenBInfo || !derivedTicks || !poolState) return;
@@ -671,11 +770,11 @@ export function PositionNewPage() {
   }
 
   function applyFullWalletMintOnly() {
-    if (!fullWalletPlan || fullWalletPlan.kind !== "mintOnly" || !tokenAInfo || !tokenBInfo) return;
+    if (!tokenAInfo || !tokenBInfo || fullWalletQuote.ui !== "mintOnly") return;
     amountSyncIgnoreRef.current = true;
     setAmountLead("A");
-    setAmountADesired(formatWeiToDecimal(fullWalletPlan.plannedWeiA, tokenAInfo.decimals));
-    setAmountBDesired(formatWeiToDecimal(fullWalletPlan.plannedWeiB, tokenBInfo.decimals));
+    setAmountADesired(formatWeiToDecimal(fullWalletQuote.plannedWeiA, tokenAInfo.decimals));
+    setAmountBDesired(formatWeiToDecimal(fullWalletQuote.plannedWeiB, tokenBInfo.decimals));
     setActionMsg(null);
   }
 
@@ -1086,21 +1185,49 @@ export function PositionNewPage() {
           ) : null
         ) : null}
 
-        {fullWalletPlan && tokenAInfo && tokenBInfo ? (
+        {tokenAInfo &&
+        tokenBInfo &&
+        fee !== null &&
+        !pairUnsupported &&
+        derivedTicks &&
+        !poolStateLoading &&
+        !poolStateError ? (
           <div className="card stack" style={{ marginTop: "0.5rem" }}>
             <p className="muted" style={{ margin: 0, fontSize: "0.875rem" }}>
               {t("positions.new.fullWalletHint")}
             </p>
-            {fullWalletPlan.kind === "swap" ? (
+            {!executorAddress ? (
+              <p className="muted" style={{ margin: 0, fontSize: "0.875rem" }}>
+                {t("positions.new.fullWalletNeedsWallet")}
+              </p>
+            ) : null}
+
+            {executorAddress && fullWalletQuote.ui === "loading" ? (
+              <p className="muted" style={{ margin: 0 }}>
+                {t("positions.new.fullWalletQuoteLoading")}
+              </p>
+            ) : null}
+            {executorAddress && fullWalletQuote.ui === "error" ? (
+              <p className="arus-deficit" style={{ margin: 0, fontSize: "0.875rem" }}>
+                {fullWalletQuote.message}
+              </p>
+            ) : null}
+            {executorAddress && fullWalletQuote.ui === "swap" ? (
               <>
                 <p className="muted" style={{ margin: 0 }}>
-                  {t("positions.new.swapHintProportional", {
-                    ...swapHintTickOffsets,
-                    swapIn: formatWeiToDecimal(fullWalletPlan.plan.swapInWei, fullWalletPlan.plan.tokenInDecimals),
-                    tokenIn: fullWalletPlan.plan.tokenInSymbol,
-                    tokenOut: fullWalletPlan.plan.tokenOutSymbol,
-                    mintA: formatWeiToDecimal(fullWalletPlan.plan.plannedWeiA, tokenAInfo.decimals),
-                    mintB: formatWeiToDecimal(fullWalletPlan.plan.plannedWeiB, tokenBInfo.decimals),
+                  {t("positions.new.swapHintFullWallet", {
+                    swapIn: formatWeiToDecimal(
+                      fullWalletQuote.plan.swapInWei,
+                      fullWalletQuote.plan.tokenInDecimals,
+                    ),
+                    tokenIn: fullWalletQuote.plan.tokenInSymbol,
+                    tokenOut: fullWalletQuote.plan.tokenOutSymbol,
+                    quotedOut: formatWeiToDecimal(
+                      fullWalletQuote.quotedOutWei,
+                      fullWalletQuote.quotedOutDecimals,
+                    ),
+                    mintA: formatWeiToDecimal(fullWalletQuote.plan.plannedWeiA, tokenAInfo.decimals),
+                    mintB: formatWeiToDecimal(fullWalletQuote.plan.plannedWeiB, tokenBInfo.decimals),
                     labelA,
                     labelB,
                   })}
@@ -1108,16 +1235,17 @@ export function PositionNewPage() {
                 <button
                   type="button"
                   disabled={busy || !canSubmit}
-                  onClick={() => void submitSwap(fullWalletPlan.plan)}
+                  onClick={() => void submitSwap(fullWalletQuote.plan)}
                 >
                   {busy ? t("positions.new.swapBusy") : t("positions.new.swapFullWallet")}
                 </button>
               </>
-            ) : (
+            ) : null}
+            {executorAddress && fullWalletQuote.ui === "mintOnly" ? (
               <button type="button" disabled={busy || !canSubmit} onClick={applyFullWalletMintOnly}>
                 {t("positions.new.applyFullWalletAmounts")}
               </button>
-            )}
+            ) : null}
           </div>
         ) : null}
 

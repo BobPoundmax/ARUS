@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { getAmountsForLiquidity, getSqrtRatioAtTick } from "./uniswapV3.js";
 import {
   deriveMintAmountsForBalances,
+  planFullWalletRemainderSwapSizing,
   planRebalancePreMintSwap,
   requiredAmount0ForAmount1,
   requiredAmount1ForAmount0,
@@ -76,6 +77,35 @@ describe("planRebalancePreMintSwap", () => {
     expect(plan).not.toBeNull();
     expect(plan!.tokenInIsToken0).toBe(true);
     expect(plan!.amountIn).toBeGreaterThan(0n);
+  });
+
+  it("full-wallet remainder proposes swap on token1 excess after two-sided derive", () => {
+    const sqrtP = getSqrtRatioAtTick(0);
+    const tickLower = -12_000;
+    const tickUpper = 12_000;
+    const liquidity = 10n ** 18n;
+    const base = getAmountsForLiquidity(sqrtP, tickLower, tickUpper, liquidity);
+    const balance0 = base.amount0;
+    const balance1 = base.amount1 * 3n;
+    const derived = deriveMintAmountsForBalances(sqrtP, tickLower, tickUpper, balance0, balance1);
+    expect(derived).not.toBeNull();
+    const decision = planFullWalletRemainderSwapSizing(balance0, balance1, derived!);
+    expect(decision).not.toBeNull();
+    expect(decision!.kind).toBe("swap_exact_in");
+    expect(decision).toMatchObject({ tokenInIsToken0: false });
+    expect((decision as { kind: "swap_exact_in" }).amountIn).toBeGreaterThan(0n);
+  });
+
+  it("full-wallet remainder is mint_only when derive already uses both legs", () => {
+    const sqrtP = getSqrtRatioAtTick(0);
+    const tickLower = -12_000;
+    const tickUpper = 12_000;
+    const liquidity = 10n ** 18n;
+    const { amount0, amount1 } = getAmountsForLiquidity(sqrtP, tickLower, tickUpper, liquidity);
+    const derived = deriveMintAmountsForBalances(sqrtP, tickLower, tickUpper, amount0, amount1);
+    expect(derived).not.toBeNull();
+    const decision = planFullWalletRemainderSwapSizing(amount0, amount1, derived!);
+    expect(decision!.kind).toBe("mint_only");
   });
 
   it("returns counterpart amount helpers for valid inputs", () => {

@@ -8,7 +8,11 @@ import {
 
 const UINT256_MAX = (1n << 256n) - 1n;
 /** Ignore sub-wei-level drift between counterparty helpers and liquidity round-trips. */
-const RATIO_DUST_WEI = 3n;
+export const REBALANCE_RATIO_DUST_WEI = 3n;
+
+export type FullWalletRemainderDecision =
+  | { kind: "mint_only" }
+  | { kind: "swap_exact_in"; tokenInIsToken0: boolean; amountIn: bigint };
 
 export type RebalancePreMintSwapPlan = {
   /** When true, swap sells token0 for token1; when false, sells token1 for token0. */
@@ -106,6 +110,40 @@ export function deriveMintAmountsForBalances(
 }
 
 /**
+ * Given max-LP mint amounts under current sqrt price and ticks, leftover on one side is idle.
+ * Swap that entire leftover (full utilization intent) rather than tick-offset fraction of totals.
+ */
+export function planFullWalletRemainderSwapSizing(
+  balance0: bigint,
+  balance1: bigint,
+  derived: RebalanceMintAmountsForBalances,
+): FullWalletRemainderDecision | null {
+  let rem0 = balance0 >= derived.amount0Desired ? balance0 - derived.amount0Desired : 0n;
+  let rem1 = balance1 >= derived.amount1Desired ? balance1 - derived.amount1Desired : 0n;
+  if (balance0 < 0n || balance1 < 0n) return null;
+  if (rem0 <= REBALANCE_RATIO_DUST_WEI && rem1 <= REBALANCE_RATIO_DUST_WEI) {
+    return { kind: "mint_only" };
+  }
+  let tokenInIsToken0: boolean;
+  let amountIn: bigint;
+  if (rem0 > REBALANCE_RATIO_DUST_WEI && rem1 <= REBALANCE_RATIO_DUST_WEI) {
+    tokenInIsToken0 = true;
+    amountIn = rem0;
+  } else if (rem1 > REBALANCE_RATIO_DUST_WEI && rem0 <= REBALANCE_RATIO_DUST_WEI) {
+    tokenInIsToken0 = false;
+    amountIn = rem1;
+  } else if (rem0 >= rem1) {
+    tokenInIsToken0 = true;
+    amountIn = rem0;
+  } else {
+    tokenInIsToken0 = false;
+    amountIn = rem1;
+  }
+  if (amountIn <= 0n) return null;
+  return { kind: "swap_exact_in", tokenInIsToken0, amountIn };
+}
+
+/**
  * Plan an exact-in swap + mint amounts for rebalance, using the same tick-share heuristic as
  * the create-position pre-mint swap (ticks below / (below + above) when selling the surplus leg).
  */
@@ -128,7 +166,7 @@ export function planRebalancePreMintSwap(p: PlanRebalancePreMintSwapParams): Reb
   const need1 = amount1ForAmount0(sqrtP, sqrtL, sqrtU, tickLower, tickUpper, total0);
   const need0 = amount0ForAmount1(sqrtP, sqrtL, sqrtU, tickLower, tickUpper, total1);
 
-  if (total1 > need1 + RATIO_DUST_WEI) {
+  if (total1 > need1 + REBALANCE_RATIO_DUST_WEI) {
     const swapIn = (total1 * BigInt(od)) / BigInt(denom);
     if (swapIn <= 0n) return null;
     const mint1 = total1 - swapIn;
@@ -143,7 +181,7 @@ export function planRebalancePreMintSwap(p: PlanRebalancePreMintSwapParams): Reb
     };
   }
 
-  if (total0 > need0 + RATIO_DUST_WEI) {
+  if (total0 > need0 + REBALANCE_RATIO_DUST_WEI) {
     const swapIn = (total0 * BigInt(ou)) / BigInt(denom);
     if (swapIn <= 0n) return null;
     const mint0 = total0 - swapIn;
