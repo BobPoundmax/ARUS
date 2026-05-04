@@ -9,6 +9,7 @@ import {
   readApiErrorBody,
   refreshNativeBalance,
   SESSION_READY_EVENT,
+  waitUntilMeAuthorized,
 } from "../lib/api";
 import { writeCachedPkWallet } from "../lib/walletCache";
 import { MiddleEllipsisCode } from "../components/MiddleEllipsisCode";
@@ -162,11 +163,40 @@ export function SettingsPage() {
     setBusy(true);
     let shouldNotifyBalanceRefresh = false;
     try {
-      const res = await apiFetch("/wallet/pk", {
+      let res = await apiFetch("/wallet/pk", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ privateKey: pk }),
       });
+      if (res.status === 401) {
+        setPkStatus(t("settings.sessionWait"));
+        // #region agent log
+        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "3edf85" },
+          body: JSON.stringify({
+            sessionId: "3edf85",
+            runId: "pre-fix",
+            hypothesisId: "H9",
+            location: "apps/web/src/pages/SettingsPage.tsx:submitPk",
+            message: "wallet/pk 401 — wait for Telegram session",
+            data: {},
+            timestamp: Date.now(),
+          }),
+        }).catch(() => {});
+        // #endregion
+        const sessionOk = await waitUntilMeAuthorized(22_000);
+        if (!sessionOk) {
+          setPkStatus(t("settings.sessionWaitTimeout"));
+          return;
+        }
+        setPkStatus(null);
+        res = await apiFetch("/wallet/pk", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ privateKey: pk }),
+        });
+      }
       if (!res.ok) {
         setPkStatus(await readApiErrorBody(res));
         return;
@@ -229,7 +259,14 @@ export function SettingsPage() {
     setPkStatus(null);
     setBusy(true);
     try {
-      const res = await apiFetch("/wallet/pk", { method: "DELETE" });
+      let res = await apiFetch("/wallet/pk", { method: "DELETE" });
+      if (res.status === 401) {
+        if (!(await waitUntilMeAuthorized(22_000))) {
+          setPkStatus(t("settings.sessionWaitTimeout"));
+          return;
+        }
+        res = await apiFetch("/wallet/pk", { method: "DELETE" });
+      }
       if (!res.ok) {
         setPkStatus(await readApiErrorBody(res));
         return;
@@ -251,11 +288,24 @@ export function SettingsPage() {
       const executorAddress = await getWcFirstAccount(provider);
       const sessionJson = await requestWcSessionJson(provider);
 
-      const res = await apiFetch("/wallet/wc", {
+      let res = await apiFetch("/wallet/wc", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ sessionJson, executorAddress }),
       });
+      if (res.status === 401) {
+        setWcStatus(t("settings.sessionWait"));
+        if (!(await waitUntilMeAuthorized(22_000))) {
+          setWcStatus(t("settings.sessionWaitTimeout"));
+          return;
+        }
+        setWcStatus(null);
+        res = await apiFetch("/wallet/wc", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ sessionJson, executorAddress }),
+        });
+      }
       if (!res.ok) {
         setWcStatus(await readApiErrorBody(res));
         return;
@@ -284,7 +334,14 @@ export function SettingsPage() {
     setWcStatus(null);
     setBusy(true);
     try {
-      const res = await apiFetch("/wallet/wc", { method: "DELETE" });
+      let res = await apiFetch("/wallet/wc", { method: "DELETE" });
+      if (res.status === 401) {
+        if (!(await waitUntilMeAuthorized(22_000))) {
+          setWcStatus(t("settings.sessionWaitTimeout"));
+          return;
+        }
+        res = await apiFetch("/wallet/wc", { method: "DELETE" });
+      }
       if (!res.ok) {
         setWcStatus(await readApiErrorBody(res));
         return;

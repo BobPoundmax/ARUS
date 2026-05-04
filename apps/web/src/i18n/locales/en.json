@@ -158,7 +158,9 @@
     "walletAddress": "Executor address",
     "wcDisconnect": "Disconnect WalletConnect",
     "walletConnected": "Wallet connected",
-    "telegram": "Telegram user"
+    "telegram": "Telegram user",
+    "sessionWait": "Waiting for Telegram sign-in…",
+    "sessionWaitTimeout": "Telegram sign-in timed out. Close the mini app and open it again."
   },
   "errors": {
     "generic": "Something went wrong"

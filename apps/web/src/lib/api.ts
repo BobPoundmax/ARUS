@@ -109,6 +109,51 @@ export function notifyMeSynced() {
   }
 }
 
+/**
+ * Resolves when `GET /me` succeeds (session cookie present) or after timeout.
+ * Used before wallet mutations on mobile: user may submit PK before `/auth/telegram` finishes.
+ */
+export function waitUntilMeAuthorized(timeoutMs = 22_000): Promise<boolean> {
+  if (typeof window === "undefined") return Promise.resolve(false);
+  return new Promise((resolve) => {
+    let settled = false;
+    let iv: ReturnType<typeof setInterval> | undefined;
+    let to: ReturnType<typeof setTimeout> | undefined;
+
+    const cleanup = () => {
+      window.removeEventListener(SESSION_READY_EVENT, onReady);
+      if (iv !== undefined) window.clearInterval(iv);
+      if (to !== undefined) window.clearTimeout(to);
+    };
+
+    const finish = (ok: boolean) => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      resolve(ok);
+    };
+
+    const tryMe = async () => {
+      if (settled) return;
+      try {
+        const r = await apiFetch("/me");
+        if (r.ok) finish(true);
+      } catch {
+        /* network */
+      }
+    };
+
+    const onReady = () => {
+      void tryMe();
+    };
+
+    window.addEventListener(SESSION_READY_EVENT, onReady);
+    iv = window.setInterval(() => void tryMe(), 450);
+    void tryMe();
+    to = window.setTimeout(() => finish(false), timeoutMs);
+  });
+}
+
 export async function getNativeBalance(chainId: number): Promise<NativeBalanceDto> {
   const res = await apiFetch(`/wallet/native-balance?chainId=${encodeURIComponent(String(chainId))}`);
   if (!res.ok) throw new Error(await readApiErrorBody(res));

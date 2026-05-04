@@ -158,7 +158,9 @@
     "walletAddress": "Адрес исполнителя",
     "wcDisconnect": "Отключить WalletConnect",
     "walletConnected": "Кошелёк подключён",
-    "telegram": "Пользователь Telegram"
+    "telegram": "Пользователь Telegram",
+    "sessionWait": "Ожидание входа Telegram…",
+    "sessionWaitTimeout": "Вход Telegram не завершился. Закройте мини-приложение и откройте снова."
   },
   "errors": {
     "generic": "Что-то пошло не так"
