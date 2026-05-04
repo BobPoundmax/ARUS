@@ -88,6 +88,8 @@ function parseNativeBalanceDto(payload: unknown): NativeBalanceDto {
 
 export const NATIVE_BALANCE_REFRESH_EVENT = "arus:native-balance-refresh";
 export const SESSION_READY_EVENT = "arus:session-ready";
+/** Fired after `GET /me` successfully reconciled wallet/profile from the server (source of truth). */
+export const ME_SYNCED_EVENT = "arus:me-synced";
 
 export function notifyNativeBalanceRefresh() {
   if (typeof window !== "undefined") {
@@ -98,6 +100,12 @@ export function notifyNativeBalanceRefresh() {
 export function notifySessionReady() {
   if (typeof window !== "undefined") {
     window.dispatchEvent(new Event(SESSION_READY_EVENT));
+  }
+}
+
+export function notifyMeSynced() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(ME_SYNCED_EVENT));
   }
 }
 

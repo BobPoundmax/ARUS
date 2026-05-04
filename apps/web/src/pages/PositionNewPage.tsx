@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { getTokenBySymbol, getTokens, type FeeTier, type TokenInfo, type TokenSymbol } from "@arus/contracts";
@@ -9,7 +9,7 @@ import {
   MAX_TICK,
   MIN_TICK,
 } from "@arus/domain";
-import { apiFetch, readApiErrorBody } from "../lib/api";
+import { apiFetch, ME_SYNCED_EVENT, readApiErrorBody, SESSION_READY_EVENT } from "../lib/api";
 import { sendWcTransaction } from "../lib/walletconnect";
 
 const UINT256_MAX = (1n << 256n) - 1n;
@@ -389,7 +389,7 @@ export function PositionNewPage() {
     return () => ac.abort();
   }, [meChainId, tokenASymbol, tokenBSymbol, fee, pairUnsupported]);
 
-  async function loadMe() {
+  const loadMe = useCallback(async () => {
     setActionMsg(null);
     const res = await apiFetch("/me");
     if (!res.ok) {
@@ -402,12 +402,23 @@ export function PositionNewPage() {
     };
     setMeChainId(data.profile?.uiDefaultChainId ?? 8453);
     setExecutorAddress(data.wallet?.executorAddress ?? null);
-  }
+  }, []);
 
   useEffect(() => {
     void loadMe();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [loadMe]);
+
+  useEffect(() => {
+    const handler = () => {
+      void loadMe();
+    };
+    window.addEventListener(SESSION_READY_EVENT, handler);
+    window.addEventListener(ME_SYNCED_EVENT, handler);
+    return () => {
+      window.removeEventListener(SESSION_READY_EVENT, handler);
+      window.removeEventListener(ME_SYNCED_EVENT, handler);
+    };
+  }, [loadMe]);
 
   const deficitLines = useMemo(() => {
     if (!tokenAInfo || !tokenBInfo || !balancesApi) {

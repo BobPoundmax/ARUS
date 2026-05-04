@@ -7,11 +7,12 @@ import {
   apiFetch,
   getNativeBalance,
   NATIVE_BALANCE_REFRESH_EVENT,
+  notifyMeSynced,
   patchMe,
   refreshNativeBalance,
   SESSION_READY_EVENT,
 } from "../lib/api";
-import { readCachedPkWallet, writeCachedPkWallet } from "../lib/walletCache";
+import { writeCachedPkWallet } from "../lib/walletCache";
 import { MiddleEllipsisCode } from "../components/MiddleEllipsisCode";
 
 const DEFAULT_CHAIN_ID = 8453;
@@ -81,33 +82,8 @@ export function AppLayout() {
         }).catch(() => {});
         // #endregion
         if (!meRes.ok) {
-          const cachedWallet = readCachedPkWallet();
-          // #region agent log
-          fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "3edf85" },
-            body: JSON.stringify({
-              sessionId: "3edf85",
-              runId: "pre-fix",
-              hypothesisId: "H4",
-              location: "apps/web/src/layout/AppLayout.tsx:67",
-              message: "loadBalance fallback to cached wallet",
-              data: {
-                hasCachedWallet: Boolean(cachedWallet),
-                cachedMode: cachedWallet?.mode ?? null,
-              },
-              timestamp: Date.now(),
-            }),
-          }).catch(() => {});
-          // #endregion
-          if (cachedWallet) {
-            setExecutorAddress(cachedWallet.executorAddress);
-            if (lastKnownNativeWeiRef.current !== null) {
-              applyNativeWei(lastKnownNativeWeiRef.current);
-              setBalanceState("ready");
-              return;
-            }
-          }
+          writeCachedPkWallet(null);
+          setExecutorAddress(null);
           clearNativeWei();
           setBalanceState("error");
           return;
@@ -146,6 +122,7 @@ export function AppLayout() {
           clearNativeWei();
           setExecutorAddress(null);
           setBalanceState("no_wallet");
+          notifyMeSynced();
           return;
         }
         if (me.wallet.mode === "pk") {
@@ -154,6 +131,7 @@ export function AppLayout() {
           writeCachedPkWallet(null);
         }
         setExecutorAddress(me.wallet.executorAddress);
+        notifyMeSynced();
 
         try {
           const balance = opts?.forceRefresh
@@ -247,6 +225,16 @@ export function AppLayout() {
     };
     window.addEventListener(SESSION_READY_EVENT, handler);
     return () => window.removeEventListener(SESSION_READY_EVENT, handler);
+  }, [loadBalance]);
+
+  useEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") {
+        void loadBalance({ forceRefresh: true });
+      }
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
   }, [loadBalance]);
 
   return (

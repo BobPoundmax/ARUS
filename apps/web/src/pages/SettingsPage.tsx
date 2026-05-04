@@ -4,12 +4,13 @@ import { privateKeyToAccount } from "viem/accounts";
 import { useTelegram } from "../hooks/useTelegram";
 import {
   apiFetch,
+  ME_SYNCED_EVENT,
   notifyNativeBalanceRefresh,
   readApiErrorBody,
   refreshNativeBalance,
   SESSION_READY_EVENT,
 } from "../lib/api";
-import { readCachedPkWallet, writeCachedPkWallet } from "../lib/walletCache";
+import { writeCachedPkWallet } from "../lib/walletCache";
 import { MiddleEllipsisCode } from "../components/MiddleEllipsisCode";
 import { getWcFirstAccount, initWcProvider, requestWcSessionJson } from "../lib/walletconnect";
 
@@ -59,7 +60,9 @@ export function SettingsPage() {
       }).catch(() => {});
       // #endregion
       if (!res.ok) {
-        const cachedWallet = readCachedPkWallet();
+        writeCachedPkWallet(null);
+        setWallet(null);
+        setUiChainId(8453);
         // #region agent log
         fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
           method: "POST",
@@ -69,18 +72,13 @@ export function SettingsPage() {
             runId: "pre-fix",
             hypothesisId: "H6",
             location: "apps/web/src/pages/SettingsPage.tsx:45",
-            message: "settings refreshMe fallback to cache",
-            data: {
-              hasCachedWallet: Boolean(cachedWallet),
-              cachedMode: cachedWallet?.mode ?? null,
-            },
+            message: "settings refreshMe /me not ok — cleared cache",
+            data: { status: res.status },
             timestamp: Date.now(),
           }),
         }).catch(() => {});
         // #endregion
-        setWallet(cachedWallet);
-        setUiChainId(8453);
-        return { wallet: (cachedWallet ?? null) as MeWallet, chainId: 8453 };
+        return { wallet: null, chainId: 8453 };
       }
       const data = (await res.json()) as { wallet: MeWallet; profile: MeProfile };
       // #region agent log
@@ -144,8 +142,15 @@ export function SettingsPage() {
     return () => window.removeEventListener(SESSION_READY_EVENT, handler);
   }, [refreshMe]);
 
-  const isPkConnected =
-    wallet?.mode === "pk" || readCachedPkWallet()?.mode === "pk";
+  useEffect(() => {
+    const handler = () => {
+      void refreshMe();
+    };
+    window.addEventListener(ME_SYNCED_EVENT, handler);
+    return () => window.removeEventListener(ME_SYNCED_EVENT, handler);
+  }, [refreshMe]);
+
+  const isPkConnected = wallet?.mode === "pk";
   const showWalletSetup = !meLoading && !wallet && !isPkConnected;
 
   useEffect(() => {

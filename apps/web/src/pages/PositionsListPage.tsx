@@ -3,7 +3,7 @@ import { priceDisplayAtTick, resolveSuggestedAutoRebalanceTicks } from "@arus/do
 import { Link, useOutletContext } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { apiFetch, readApiErrorBody, SESSION_READY_EVENT } from "../lib/api";
+import { apiFetch, ME_SYNCED_EVENT, readApiErrorBody, SESSION_READY_EVENT } from "../lib/api";
 import { formatUsdApproxFromAmounts } from "../lib/positionUsd";
 import { useTelegram } from "../hooks/useTelegram";
 import { syncPositionWithRetry } from "../lib/positionSync";
@@ -606,6 +606,14 @@ export function PositionsListPage() {
     };
     window.addEventListener(SESSION_READY_EVENT, handler);
     return () => window.removeEventListener(SESSION_READY_EVENT, handler);
+  }, [reloadList]);
+
+  useEffect(() => {
+    const handler = () => {
+      void reloadList();
+    };
+    window.addEventListener(ME_SYNCED_EVENT, handler);
+    return () => window.removeEventListener(ME_SYNCED_EVENT, handler);
   }, [reloadList]);
 
   const chainPositions = useMemo(

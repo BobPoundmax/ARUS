@@ -3,7 +3,7 @@ import { priceDisplayAtTick } from "@arus/domain";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { apiFetch, readApiErrorBody, SESSION_READY_EVENT } from "../lib/api";
+import { apiFetch, ME_SYNCED_EVENT, readApiErrorBody, SESSION_READY_EVENT } from "../lib/api";
 import { formatUsdApproxFromAmounts } from "../lib/positionUsd";
 import { syncPositionWithRetry } from "../lib/positionSync";
 import { sendWcTransaction } from "../lib/walletconnect";
@@ -221,6 +221,14 @@ export function PositionDetailPage() {
     };
     window.addEventListener(SESSION_READY_EVENT, handler);
     return () => window.removeEventListener(SESSION_READY_EVENT, handler);
+  }, [load]);
+
+  useEffect(() => {
+    const handler = () => {
+      void load();
+    };
+    window.addEventListener(ME_SYNCED_EVENT, handler);
+    return () => window.removeEventListener(ME_SYNCED_EVENT, handler);
   }, [load]);
 
   const goBack = useCallback(() => {
