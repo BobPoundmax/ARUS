@@ -1,4 +1,5 @@
 import type { FastifyReply, FastifyRequest } from "fastify";
+import { log075ed9 } from "../debug075ed9Log.js";
 import { verifySession } from "../lib/jwt.js";
 import type { Env } from "../lib/env.js";
 declare module "fastify" {
@@ -12,6 +13,16 @@ export function makeAuthMiddleware(env: Env) {
     const token = req.cookies.session;
     if (!token) {
       // #region agent log
+      log075ed9({
+        hypothesisId: "H-A",
+        runId: "075ed9",
+        location: "middleware/auth.ts:missing-cookie",
+        message: "requireUser no session cookie",
+        data: {
+          path: typeof req.url === "string" ? req.url.split("?")[0] : "",
+          method: req.method,
+        },
+      });
       fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "3edf85" },
@@ -31,6 +42,16 @@ export function makeAuthMiddleware(env: Env) {
     const v = await verifySession(env, token);
     if (!v?.sub) {
       // #region agent log
+      log075ed9({
+        hypothesisId: "H-D",
+        runId: "075ed9",
+        location: "middleware/auth.ts:invalid-jwt",
+        message: "requireUser jwt verify failed",
+        data: {
+          path: typeof req.url === "string" ? req.url.split("?")[0] : "",
+          method: req.method,
+        },
+      });
       fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
         method: "POST",
         headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "3edf85" },

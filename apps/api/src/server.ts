@@ -44,6 +44,7 @@ import {
 } from "@arus/contracts";
 import { AUTO_REBALANCE_FALLBACK_BUFFER_TICKS } from "@arus/domain";
 import { getChain, getPublicClient, getWalletClient } from "./lib/rpc.js";
+import { log075ed9 } from "./debug075ed9Log.js";
 import { parseInitDataUser, validateTelegramInitData } from "./lib/telegram.js";
 import { makeAuthMiddleware } from "./middleware/auth.js";
 import {
@@ -188,8 +189,44 @@ app.get("/health", async () => ({ ok: true, service: "arus-api" }));
 
 app.post("/auth/telegram", async (req, reply) => {
   const body = z.object({ initData: z.string().min(1) }).safeParse(req.body);
-  if (!body.success) return reply.status(400).send({ error: "invalid_body" });
+  if (!body.success) {
+    log075ed9({
+      hypothesisId: "H-B",
+      runId: "075ed9",
+      location: "server.ts:/auth/telegram",
+      message: "invalid_body",
+      data: { zodOk: false },
+    });
+    return reply.status(400).send({ error: "invalid_body" });
+  }
+  let originHost: string | null = null;
+  const originHdr = req.headers.origin;
+  if (typeof originHdr === "string" && originHdr.length > 0) {
+    try {
+      originHost = new URL(originHdr).host;
+    } catch {
+      originHost = "origin_parse_fail";
+    }
+  }
+  log075ed9({
+    hypothesisId: "H-B",
+    runId: "075ed9",
+    location: "server.ts:/auth/telegram",
+    message: "auth telegram hit",
+    data: {
+      initDataLen: body.data.initData.length,
+      originHost,
+      hasCookieAlready: Boolean(req.cookies?.session),
+    },
+  });
   if (!validateTelegramInitData(body.data.initData, env.TELEGRAM_BOT_TOKEN)) {
+    log075ed9({
+      hypothesisId: "H-B",
+      runId: "075ed9",
+      location: "server.ts:/auth/telegram",
+      message: "initData validation failed",
+      data: {},
+    });
     // #region agent log
     fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
       method: "POST",
@@ -208,7 +245,16 @@ app.post("/auth/telegram", async (req, reply) => {
     return reply.status(401).send({ error: "invalid_init_data" });
   }
   const tg = parseInitDataUser(body.data.initData);
-  if (!tg?.id) return reply.status(400).send({ error: "no_user" });
+  if (!tg?.id) {
+    log075ed9({
+      hypothesisId: "H-B",
+      runId: "075ed9",
+      location: "server.ts:/auth/telegram",
+      message: "no_user in initData",
+      data: {},
+    });
+    return reply.status(400).send({ error: "no_user" });
+  }
 
   const existing = await db.select().from(users).where(eq(users.telegramId, tg.id)).limit(1);
   let userId: string;
@@ -223,6 +269,17 @@ app.post("/auth/telegram", async (req, reply) => {
 
   const token = await signSession(env, userId);
   reply.setCookie("session", token, cookieOpts);
+  log075ed9({
+    hypothesisId: "H-A",
+    runId: "075ed9",
+    location: "server.ts:/auth/telegram",
+    message: "session cookie set ok",
+    data: {
+      userExisted: Boolean(existing[0]),
+      cookieSameSite: cookieOpts.sameSite,
+      cookieSecure: cookieOpts.secure,
+    },
+  });
   appendAgentDebugLog({
     runId: "server-auth",
     hypothesisId: "H8",
@@ -253,6 +310,13 @@ app.post("/auth/telegram", async (req, reply) => {
 });
 
 app.get("/me", { preHandler: requireUser }, async (req) => {
+  log075ed9({
+    hypothesisId: "H-A",
+    runId: "075ed9",
+    location: "server.ts:/me",
+    message: "GET /me cookie accepted",
+    data: {},
+  });
   const [p] = await db.select().from(profiles).where(eq(profiles.userId, req.userId!)).limit(1);
   const w = await getActiveWalletForUser(req.userId!);
   appendAgentDebugLog({

@@ -117,8 +117,9 @@ export function waitUntilMeAuthorized(timeoutMs = 22_000): Promise<boolean> {
   if (typeof window === "undefined") return Promise.resolve(false);
   return new Promise((resolve) => {
     let settled = false;
-    let iv: ReturnType<typeof setInterval> | undefined;
-    let to: ReturnType<typeof setTimeout> | undefined;
+    /** DOM timers return `number`; avoid `NodeJS.Timeout` from composite/tsconfig leakage on CI. */
+    let iv: number | undefined;
+    let to: number | undefined;
 
     const cleanup = () => {
       window.removeEventListener(SESSION_READY_EVENT, onReady);
