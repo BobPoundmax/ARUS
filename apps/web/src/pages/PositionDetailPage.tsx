@@ -182,21 +182,6 @@ export function PositionDetailPage() {
     if (!id) return;
     setLoadError(null);
     const res = await apiFetch(`/positions/${id}`);
-    // #region agent log
-    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "3edf85" },
-      body: JSON.stringify({
-        sessionId: "3edf85",
-        runId: "post-fix",
-        hypothesisId: "H5",
-        location: "apps/web/src/pages/PositionDetailPage.tsx:185",
-        message: "position detail load response",
-        data: { positionId: id, status: res.status, ok: res.ok },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-    // #endregion
     if (res.status === 404) {
       setPosition(null);
       setLoadError("not_found");

@@ -62,25 +62,6 @@ export function AppLayout() {
       setBalanceState("loading");
       try {
         const meRes = await apiFetch("/me");
-        // #region agent log
-        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "3edf85" },
-          body: JSON.stringify({
-            sessionId: "3edf85",
-            runId: "pre-fix",
-            hypothesisId: "H1",
-            location: "apps/web/src/layout/AppLayout.tsx:64",
-            message: "loadBalance /me response status",
-            data: {
-              ok: meRes.ok,
-              status: meRes.status,
-              forceRefresh: Boolean(opts?.forceRefresh),
-            },
-            timestamp: Date.now(),
-          }),
-        }).catch(() => {});
-        // #endregion
         if (!meRes.ok) {
           writeCachedPkWallet(null);
           setExecutorAddress(null);
@@ -92,26 +73,6 @@ export function AppLayout() {
           profile?: { uiDefaultChainId?: number } | null;
           wallet?: { mode: string; executorAddress: string } | null;
         };
-        // #region agent log
-        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "3edf85" },
-          body: JSON.stringify({
-            sessionId: "3edf85",
-            runId: "pre-fix",
-            hypothesisId: "H2",
-            location: "apps/web/src/layout/AppLayout.tsx:82",
-            message: "loadBalance parsed me payload",
-            data: {
-              hasWallet: Boolean(me.wallet),
-              walletMode: me.wallet?.mode ?? null,
-              hasExecutorAddress: Boolean(me.wallet?.executorAddress),
-              uiDefaultChainId: me.profile?.uiDefaultChainId ?? null,
-            },
-            timestamp: Date.now(),
-          }),
-        }).catch(() => {});
-        // #endregion
         const selectedChainIdRaw = me.profile?.uiDefaultChainId ?? DEFAULT_CHAIN_ID;
         const selectedChainId = isSupportedChainId(selectedChainIdRaw)
           ? selectedChainIdRaw

@@ -7,26 +7,6 @@ export function useTelegramSession(initData: string | undefined) {
   const done = useRef(false);
 
   useEffect(() => {
-    // #region agent log
-    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "3edf85" },
-      body: JSON.stringify({
-        sessionId: "3edf85",
-        runId: "pre-fix",
-        hypothesisId: "H3",
-        location: "apps/web/src/hooks/useTelegramSession.ts:10",
-        message: "useTelegramSession effect start",
-        data: {
-          hasInitData: Boolean(initData),
-          initDataLength: initData?.length ?? 0,
-          inFlight: inFlight.current,
-          done: done.current,
-        },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-    // #endregion
     if (!initData || inFlight.current || done.current) return;
     inFlight.current = true;
     let cancelled = false;
@@ -42,26 +22,6 @@ export function useTelegramSession(initData: string | undefined) {
               headers: { "Content-Type": "application/json" },
               body: JSON.stringify({ initData }),
             });
-            // #region agent log
-            fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-              method: "POST",
-              headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "3edf85" },
-              body: JSON.stringify({
-                sessionId: "3edf85",
-                runId: "pre-fix",
-                hypothesisId: "H1",
-                location: "apps/web/src/hooks/useTelegramSession.ts:25",
-                message: "auth telegram response",
-                data: {
-                  attempt,
-                  ok: res.ok,
-                  status: res.status,
-                  cancelled,
-                },
-                timestamp: Date.now(),
-              }),
-            }).catch(() => {});
-            // #endregion
             if (res.ok) {
               try {
                 const payload = (await res.clone().json()) as { accessToken?: string };

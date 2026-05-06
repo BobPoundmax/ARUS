@@ -42,66 +42,13 @@ export function SettingsPage() {
     setMeLoading(true);
     try {
       const res = await apiFetch("/me");
-      // #region agent log
-      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "3edf85" },
-        body: JSON.stringify({
-          sessionId: "3edf85",
-          runId: "pre-fix",
-          hypothesisId: "H6",
-          location: "apps/web/src/pages/SettingsPage.tsx:42",
-          message: "settings refreshMe /me response",
-          data: {
-            ok: res.ok,
-            status: res.status,
-          },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
       if (!res.ok) {
         writeCachedPkWallet(null);
         setWallet(null);
         setUiChainId(8453);
-        // #region agent log
-        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "3edf85" },
-          body: JSON.stringify({
-            sessionId: "3edf85",
-            runId: "pre-fix",
-            hypothesisId: "H6",
-            location: "apps/web/src/pages/SettingsPage.tsx:45",
-            message: "settings refreshMe /me not ok — cleared cache",
-            data: { status: res.status },
-            timestamp: Date.now(),
-          }),
-        }).catch(() => {});
-        // #endregion
         return { wallet: null, chainId: 8453 };
       }
       const data = (await res.json()) as { wallet: MeWallet; profile: MeProfile };
-      // #region agent log
-      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "3edf85" },
-        body: JSON.stringify({
-          sessionId: "3edf85",
-          runId: "pre-fix",
-          hypothesisId: "H6",
-          location: "apps/web/src/pages/SettingsPage.tsx:52",
-          message: "settings refreshMe parsed payload",
-          data: {
-            hasWallet: Boolean(data.wallet),
-            walletMode: data.wallet?.mode ?? null,
-            hasExecutorAddress: Boolean(data.wallet?.executorAddress),
-            uiDefaultChainId: data.profile?.uiDefaultChainId ?? null,
-          },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
       setWallet(data.wallet);
       if (data.wallet?.mode === "pk") {
         writeCachedPkWallet({ mode: "pk", executorAddress: data.wallet.executorAddress });
@@ -122,21 +69,6 @@ export function SettingsPage() {
 
   useEffect(() => {
     const handler = () => {
-      // #region agent log
-      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "3edf85" },
-        body: JSON.stringify({
-          sessionId: "3edf85",
-          runId: "pre-fix",
-          hypothesisId: "H7",
-          location: "apps/web/src/pages/SettingsPage.tsx:75",
-          message: "settings session-ready event observed",
-          data: {},
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
       void refreshMe();
     };
     window.addEventListener(SESSION_READY_EVENT, handler);
@@ -170,21 +102,6 @@ export function SettingsPage() {
       });
       if (res.status === 401) {
         setPkStatus(t("settings.sessionWait"));
-        // #region agent log
-        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "3edf85" },
-          body: JSON.stringify({
-            sessionId: "3edf85",
-            runId: "pre-fix",
-            hypothesisId: "H9",
-            location: "apps/web/src/pages/SettingsPage.tsx:submitPk",
-            message: "wallet/pk 401 — wait for Telegram session",
-            data: {},
-            timestamp: Date.now(),
-          }),
-        }).catch(() => {});
-        // #endregion
         const sessionOk = await waitUntilMeAuthorized(22_000);
         if (!sessionOk) {
           setPkStatus(t("settings.sessionWaitTimeout"));
