@@ -306,7 +306,7 @@ app.post("/auth/telegram", async (req, reply) => {
     }),
   }).catch(() => {});
   // #endregion
-  return { ok: true, userId };
+  return { ok: true, userId, accessToken: token };
 });
 
 app.get("/me", { preHandler: requireUser }, async (req) => {

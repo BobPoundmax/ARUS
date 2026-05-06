@@ -6,12 +6,21 @@ export function apiBase(): string {
   return "";
 }
 
+let sessionBearerToken: string | undefined;
+
+export function setSessionBearerToken(token: string | undefined) {
+  sessionBearerToken = token && token.length > 0 ? token : undefined;
+}
+
 export async function apiFetch(
   path: string,
   init?: RequestInit & { idempotencyKey?: string },
 ): Promise<Response> {
   const headers = new Headers(init?.headers);
   if (init?.idempotencyKey) headers.set("Idempotency-Key", init.idempotencyKey);
+  if (sessionBearerToken && !headers.has("Authorization")) {
+    headers.set("Authorization", `Bearer ${sessionBearerToken}`);
+  }
   const { idempotencyKey: _, ...rest } = init ?? {};
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
   const url = `${apiBase()}${normalizedPath}`;

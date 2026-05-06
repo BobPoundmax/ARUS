@@ -10,7 +10,10 @@ declare module "fastify" {
 
 export function makeAuthMiddleware(env: Env) {
   return async function authMiddleware(req: FastifyRequest, reply: FastifyReply) {
-    const token = req.cookies.session;
+    const auth = req.headers.authorization;
+    const bearer =
+      typeof auth === "string" && auth.startsWith("Bearer ") ? auth.slice("Bearer ".length).trim() : "";
+    const token = bearer || req.cookies.session;
     if (!token) {
       // #region agent log
       log075ed9({
@@ -21,6 +24,7 @@ export function makeAuthMiddleware(env: Env) {
         data: {
           path: typeof req.url === "string" ? req.url.split("?")[0] : "",
           method: req.method,
+          hasBearer: bearer.length > 0,
         },
       });
       fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
@@ -76,7 +80,10 @@ export async function optionalUser(
   env: Env,
   req: FastifyRequest,
 ): Promise<string | undefined> {
-  const token = req.cookies.session;
+  const auth = req.headers.authorization;
+  const bearer =
+    typeof auth === "string" && auth.startsWith("Bearer ") ? auth.slice("Bearer ".length).trim() : "";
+  const token = bearer || req.cookies.session;
   if (!token) return undefined;
   const v = await verifySession(env, token);
   return v?.sub;

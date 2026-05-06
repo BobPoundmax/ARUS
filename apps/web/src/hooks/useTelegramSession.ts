@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { apiFetch, notifySessionReady } from "../lib/api";
+import { apiFetch, notifySessionReady, setSessionBearerToken } from "../lib/api";
 
 /** Sends `initData` to API once when running inside Telegram (cookie session). */
 export function useTelegramSession(initData: string | undefined) {
@@ -63,6 +63,14 @@ export function useTelegramSession(initData: string | undefined) {
             }).catch(() => {});
             // #endregion
             if (res.ok) {
+              try {
+                const payload = (await res.clone().json()) as { accessToken?: string };
+                if (typeof payload.accessToken === "string" && payload.accessToken.length > 0) {
+                  setSessionBearerToken(payload.accessToken);
+                }
+              } catch {
+                /* ignore; cookie auth may still work */
+              }
               done.current = true;
               if (!cancelled) notifySessionReady();
               return;
