@@ -14,6 +14,13 @@ const schema = z.object({
   RPC_URL_10: z.string().optional(),
   RPC_URL_42161: z.string().optional(),
   RPC_URL_137: z.string().optional(),
+  WORKER_RETRY_BACKOFF_MS_BASE: z.coerce.number().default(5000),
+  WORKER_RETRY_BACKOFF_CAP_MS: z.coerce.number().default(600_000),
+  /** Optional max EIP-1559 fees (human-readable gwei). Exceeding max fee aborts send with retryable gas_fee_above_cap. */
+  WORKER_MAX_FEE_PER_GAS_GWEI: z.string().optional(),
+  WORKER_MAX_PRIORITY_FEE_PER_GAS_GWEI: z.string().optional(),
+  /** Added per worker tx attempt (basis points), capped at 10 attempts in formula. */
+  WORKER_GAS_BUMP_BPS_PER_ATTEMPT: z.coerce.number().default(1000),
 });
 
 export type Env = z.infer<typeof schema>;

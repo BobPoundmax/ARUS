@@ -5,16 +5,29 @@ import type { Db } from "../db/client.js";
 import type { Env } from "../lib/env.js";
 import { decryptPrivateKey } from "../lib/pkCrypto.js";
 import { getChain, getPublicClient, getWalletClient } from "../lib/rpc.js";
+import {
+  buildRebalancePipelineCalls,
+  liquidityBigIntFromSyncSnapshot,
+  needsCollectOnly,
+  readWalletTokenBalances,
+  type RebalancePipelineStage,
+} from "../services/uniswap/rebalanceCalls.js";
+import { parseMintedNpmTokenIdFromReceipt } from "../services/uniswap/mintReceipt.js";
 import { parseAutoRebalanceSettings, parseSyncSnapshot, shouldTriggerAutoRebalance } from "../services/uniswap/autoRebalance.js";
-import { buildRebalanceTxCalls } from "../services/uniswap/rebalanceCalls.js";
 import { syncPositionFromChain } from "../services/uniswap/syncPosition.js";
+import { classifyWorkerError, computeRunAfterFromBackoff, isFatalWorkerMessage } from "./jobRetry.js";
+import { mergeRebalanceSagaPayload, parseRebalanceSaga } from "./rebalanceSaga.js";
+import { resolveTxFees } from "./txGas.js";
 
 const JOB_BATCH_LIMIT = 20;
 
 /** Injected dependencies (overridable in tests). */
 export const workerTickDeps = {
   syncPositionFromChain,
-  buildRebalanceTxCalls,
+  buildRebalancePipelineCalls,
+  readWalletTokenBalances,
+  parseMintedNpmTokenIdFromReceipt,
+  resolveTxFees,
   getPublicClient,
   getWalletClient,
   decryptPrivateKey,
@@ -24,6 +37,8 @@ export const workerTickDeps = {
 export type RunWorkerTickOptions = {
   /** Skip phase 0 (used by tests that seed jobs directly). */
   skipEnqueueAutoRebalanceSyncJobs?: boolean;
+  /** Skip the second pass that only processes rebalance jobs (tests / isolation). */
+  skipRebalanceSecondBatch?: boolean;
 };
 
 export async function hasPendingSyncForPosition(db: Db, positionId: string): Promise<boolean> {
@@ -56,6 +71,12 @@ export async function enqueueAutoRebalanceSyncJobs(db: Db): Promise<number> {
     inserted += 1;
   }
   return inserted;
+}
+
+function syncSnapshotFromPosition(automation: unknown): Record<string, unknown> | null {
+  const automationObj = automation && typeof automation === "object" ? (automation as Record<string, unknown>) : null;
+  const s = automationObj?.syncSnapshot;
+  return s && typeof s === "object" ? (s as Record<string, unknown>) : null;
 }
 
 async function processOnePendingBatch(
@@ -134,12 +155,20 @@ async function processOnePendingBatch(
         if (!job.positionId || !job.userId) {
           throw new Error("rebalance_job_missing_context");
         }
+        const [p0] = await db
+          .select()
+          .from(positions)
+          .where(eq(positions.id, job.positionId))
+          .limit(1);
+        if (!p0) throw new Error("position_not_found");
+        await workerTickDeps.syncPositionFromChain(db, env, p0);
         const [p] = await db
           .select()
           .from(positions)
           .where(eq(positions.id, job.positionId))
           .limit(1);
         if (!p) throw new Error("position_not_found");
+
         const [w] = await db
           .select()
           .from(wallets)
@@ -161,11 +190,16 @@ async function processOnePendingBatch(
         }
 
         const auto = parseAutoRebalanceSettings(p.automation);
-        const sync = parseSyncSnapshot(p.automation);
-        if (!shouldTriggerAutoRebalance(auto, sync)) {
+        const syncParsed = parseSyncSnapshot(p.automation);
+        if (!shouldTriggerAutoRebalance(auto, syncParsed)) {
           await db
             .update(jobs)
-            .set({ status: "completed", updatedAt: new Date(), lastError: null })
+            .set({
+              status: "completed",
+              updatedAt: new Date(),
+              lastError: null,
+              payload: null,
+            })
             .where(eq(jobs.id, job.id));
           processed += 1;
           continue;
@@ -183,21 +217,87 @@ async function processOnePendingBatch(
 
         const recipient = w.executorAddress as `0x${string}`;
         const tokenId = BigInt(p.nftTokenId);
-        const built = await workerTickDeps.buildRebalanceTxCalls(publicClient, {
+        const syncSnapshot = syncSnapshotFromPosition(p.automation);
+        if (!syncSnapshot) {
+          throw new Error("missing_sync_snapshot");
+        }
+        const saga = parseRebalanceSaga(job.payload);
+        const liq = liquidityBigIntFromSyncSnapshot(syncSnapshot);
+        const collectOnly = needsCollectOnly(syncSnapshot);
+
+        let stage: RebalancePipelineStage;
+        if (saga?.stage === "tail") {
+          stage = "tail";
+        } else if (liq > 0n || collectOnly) {
+          stage = "exit";
+        } else {
+          stage = "tail";
+        }
+
+        const initialResolvedStage = stage;
+
+        let walletBalance0: bigint | undefined;
+        let walletBalance1: bigint | undefined;
+        if (stage === "tail") {
+          const token0 = syncSnapshot.token0 as `0x${string}`;
+          const token1 = syncSnapshot.token1 as `0x${string}`;
+          const wb = await workerTickDeps.readWalletTokenBalances(publicClient, token0, token1, recipient);
+          walletBalance0 = wb.balance0;
+          walletBalance1 = wb.balance1;
+        }
+
+        let built = await workerTickDeps.buildRebalancePipelineCalls(publicClient, {
           chainId: p.chainId,
           recipient,
           nftTokenId: tokenId,
           automation: p.automation,
+          stage,
+          walletBalance0,
+          walletBalance1,
         });
-        if (!("calls" in built)) {
-          throw new Error(built.detail ? `${built.error}:${built.detail}` : built.error);
+
+        /** True when exit planner had nothing on-chain and we immediately switched to tail in this same pass. */
+        let recoveredTailWithoutExitTxs = false;
+        if (built && "error" in built && built.error === "exit_stage_nothing_pending") {
+          recoveredTailWithoutExitTxs = true;
+          stage = "tail";
+          const token0 = syncSnapshot.token0 as `0x${string}`;
+          const token1 = syncSnapshot.token1 as `0x${string}`;
+          const wb = await workerTickDeps.readWalletTokenBalances(publicClient, token0, token1, recipient);
+          built = await workerTickDeps.buildRebalancePipelineCalls(publicClient, {
+            chainId: p.chainId,
+            recipient,
+            nftTokenId: tokenId,
+            automation: p.automation,
+            stage: "tail",
+            walletBalance0: wb.balance0,
+            walletBalance1: wb.balance1,
+          });
         }
+
+        if (!built || !("calls" in built)) {
+          const f = built as { error: string; detail?: string };
+          throw new Error(f.detail ? `${f.error}:${f.detail}` : f.error);
+        }
+
         const txCalls = built.calls;
-        let nonce = await publicClient.getTransactionCount({
-          address: account.address,
-          blockTag: "latest",
-        });
-        for (const call of txCalls) {
+        let nonce = Number(
+          await publicClient.getTransactionCount({
+            address: account.address,
+            blockTag: "latest",
+          }),
+        );
+        const batchHashes: string[] = [];
+        for (let i = 0; i < txCalls.length; i += 1) {
+          const call = txCalls[i]!;
+          let feeFields: { maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint } = {};
+          try {
+            feeFields = await workerTickDeps.resolveTxFees(publicClient, env, job.attempts);
+          } catch (gasErr) {
+            const gm = gasErr instanceof Error ? gasErr.message : String(gasErr);
+            if (gm.includes("gas_fee_above_cap")) throw gasErr;
+            feeFields = {};
+          }
           const hash = await walletClient.sendTransaction({
             account,
             chain,
@@ -205,6 +305,7 @@ async function processOnePendingBatch(
             data: call.data,
             value: call.value,
             nonce,
+            ...feeFields,
           });
           const receipt = await publicClient.waitForTransactionReceipt({
             hash,
@@ -215,10 +316,60 @@ async function processOnePendingBatch(
             throw new Error(`chain_tx_reverted:${hash}`);
           }
           nonce += 1;
+          batchHashes.push(hash);
+
+          const isMintTx = built.endsWithMint && i === txCalls.length - 1;
+          if (isMintTx) {
+            const newTok = workerTickDeps.parseMintedNpmTokenIdFromReceipt(p.chainId, receipt);
+            if (newTok !== null) {
+              await db
+                .update(positions)
+                .set({ nftTokenId: newTok.toString() })
+                .where(eq(positions.id, p.id));
+              const [pAfterMint] = await db
+                .select()
+                .from(positions)
+                .where(eq(positions.id, p.id))
+                .limit(1);
+              if (pAfterMint) {
+                await workerTickDeps.syncPositionFromChain(db, env, pAfterMint);
+              }
+            }
+          }
         }
+
+        const prevHashes = saga?.txHashes ?? [];
+        const mergedHashes = [...prevHashes, ...batchHashes];
+
+        const finishedExitLiquidityPhase =
+          !recoveredTailWithoutExitTxs && initialResolvedStage === "exit";
+
+        if (finishedExitLiquidityPhase) {
+          await db
+            .update(jobs)
+            .set({
+              status: "pending",
+              payload: mergeRebalanceSagaPayload(job.payload as Record<string, unknown> | null, {
+                stage: "tail",
+                txHashes: mergedHashes,
+              }),
+              runAfter: new Date(),
+              lastError: null,
+              updatedAt: new Date(),
+            })
+            .where(eq(jobs.id, job.id));
+          processed += 1;
+          continue;
+        }
+
         await db
           .update(jobs)
-          .set({ status: "completed", updatedAt: new Date(), lastError: null })
+          .set({
+            status: "completed",
+            updatedAt: new Date(),
+            lastError: null,
+            payload: null,
+          })
           .where(eq(jobs.id, job.id));
         processed += 1;
       } else {
@@ -229,20 +380,43 @@ async function processOnePendingBatch(
             attempts: job.attempts + 1,
             lastError: "unsupported job type in MVP stub",
             updatedAt: new Date(),
+            runAfter: computeRunAfterFromBackoff(env, job.attempts + 1, "retryable_unknown"),
           })
           .where(eq(jobs.id, job.id));
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      await db
-        .update(jobs)
-        .set({
-          status: job.attempts + 1 >= job.maxAttempts ? "dead" : "pending",
-          attempts: job.attempts + 1,
-          lastError: msg,
-          updatedAt: new Date(),
-        })
-        .where(eq(jobs.id, job.id));
+      if (isFatalWorkerMessage(msg)) {
+        await db
+          .update(jobs)
+          .set({
+            status: "failed",
+            attempts: job.maxAttempts,
+            lastError: msg,
+            updatedAt: new Date(),
+          })
+          .where(eq(jobs.id, job.id));
+      } else {
+        const kind = classifyWorkerError(msg);
+        const runAfter = computeRunAfterFromBackoff(env, job.attempts + 1, kind);
+        const payloadUpdate =
+          job.type === "rebalance"
+            ? mergeRebalanceSagaPayload(job.payload as Record<string, unknown> | null, {
+                lastErrorCode: kind,
+              })
+            : undefined;
+        await db
+          .update(jobs)
+          .set({
+            status: job.attempts + 1 >= job.maxAttempts ? "dead" : "pending",
+            attempts: job.attempts + 1,
+            lastError: msg,
+            updatedAt: new Date(),
+            runAfter,
+            ...(payloadUpdate !== undefined ? { payload: payloadUpdate } : {}),
+          })
+          .where(eq(jobs.id, job.id));
+      }
     }
   }
 
@@ -264,7 +438,9 @@ export async function runWorkerTick(
     await enqueueAutoRebalanceSyncJobs(db);
   }
   const a = await processOnePendingBatch(db, env);
-  const b = await processOnePendingBatch(db, env, { rebalanceOnly: true });
+  const b = options?.skipRebalanceSecondBatch
+    ? 0
+    : await processOnePendingBatch(db, env, { rebalanceOnly: true });
   return { processed: a + b };
 }
 

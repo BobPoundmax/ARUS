@@ -473,6 +473,15 @@ Indexes: `(user_id, chain_id, status)`, `jobs(next_run) where status = pending`.
 
 **Alternative without `setInterval` on constrained hosting:** external **cron** → `POST /internal/worker/tick` (one pass per request); protect with header secret.
 
+### 9.3 Auto-rebalance saga (`rebalance` jobs)
+
+- **Stages:** `exit` (full liquidity removal via `decreaseLiquidity` + `collect`, or collect-only when liquidity is already zero but tokens remain owed on the NFT) then `tail` (optional pre-mint swap + approvals + `mint`). The worker persists progress in `jobs.payload.rebalanceSaga` (`version`, `stage`, `txHashes`).
+- **Chain sync before planning:** each rebalance attempt runs `syncPositionFromChain` first so `syncSnapshot` matches live NPM/pool state.
+- **Tail inputs:** swap/mint planning uses **wallet ERC-20 balances** after exit (not stale snapshot principals).
+- **Mint receipt:** after a successful mint tx, the worker parses the new NPM token id from ERC721 `Transfer` logs, updates `positions.nft_token_id`, and re-syncs.
+- **Retries:** retryable failures bump `attempts`, set `run_after` via exponential backoff (`WORKER_RETRY_BACKOFF_*`), and classify errors (`apps/api/src/worker/jobRetry.ts`). Fatal configuration errors (missing snapshot, wallet mismatch, etc.) mark the job `failed` without backoff loops.
+- **Gas:** optional EIP-1559 caps (`WORKER_MAX_*_GWEI`) and per-attempt bump (`WORKER_GAS_BUMP_BPS_PER_ATTEMPT`) in `apps/api/src/worker/txGas.ts`; exceeding max fee aborts the send with a retryable `gas_fee_above_cap` message.
+
 ---
 
 ## 10. RPC and configuration

@@ -113,10 +113,21 @@ function updateJobByCond(state: { jobs: MemJob[] }, cond: unknown, vals: Partial
   if (ids.length === 0) {
     ids = extractUuidsFromUnknown(cond);
   }
-  const jobId = ids.find((id) => state.jobs.some((j) => j.id === id));
+  let jobId = ids.find((id) => state.jobs.some((j) => j.id === id));
+  if (!jobId) {
+    jobId = state.jobs.find((j) => j.status === "running")?.id;
+  }
   if (!jobId) return;
   const j = state.jobs.find((x) => x.id === jobId);
   if (j) Object.assign(j, vals, { updatedAt: new Date() });
+}
+
+function updatePositionByCond(state: { positions: MemPos[] }, cond: unknown, vals: Partial<MemPos>): void {
+  const ids = extractUuidsFromUnknown(cond).filter((id) => state.positions.some((p) => p.id === id));
+  const pid = ids[0];
+  if (!pid) return;
+  const row = state.positions.find((x) => x.id === pid);
+  if (row) Object.assign(row, vals);
 }
 
 /**
@@ -225,14 +236,25 @@ export function createTickMemoryDb(init: {
       };
     },
     update(table: unknown) {
-      if (table !== jobs) throw new Error("tickMemoryDb: update only jobs");
-      return {
-        set: (vals: Partial<MemJob>) => ({
-          where: async (cond: unknown) => {
-            updateJobByCond(state, cond, vals);
-          },
-        }),
-      };
+      if (table === positions) {
+        return {
+          set: (vals: Partial<MemPos>) => ({
+            where: async (cond: unknown) => {
+              updatePositionByCond(state, cond, vals);
+            },
+          }),
+        };
+      }
+      if (table === jobs) {
+        return {
+          set: (vals: Partial<MemJob>) => ({
+            where: async (cond: unknown) => {
+              updateJobByCond(state, cond, vals);
+            },
+          }),
+        };
+      }
+      throw new Error("tickMemoryDb: update only jobs/positions");
     },
   };
 
