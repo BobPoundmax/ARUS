@@ -695,25 +695,6 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
     .from(positions)
     .where(and(eq(positions.userId, req.userId!), eq(positions.chainId, body.data.chainId)));
   const positionIdsToClose = collectMissingOwnedActivePositionIds(existingRows, ownedTokenIds);
-  // #region agent log
-  fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "c8c8f8" },
-    body: JSON.stringify({
-      sessionId: "c8c8f8",
-      location: "server.ts:positions/discover",
-      message: "discover_close_candidates",
-      data: {
-        hypothesisId: "D",
-        chainId: body.data.chainId,
-        ownedCount: ownedTokenIds.size,
-        closeRowCount: positionIdsToClose.length,
-        closeIdsSample: positionIdsToClose.slice(0, 3),
-      },
-      timestamp: Date.now(),
-    }),
-  }).catch(() => {});
-  // #endregion
   if (positionIdsToClose.length > 0) {
     await db
       .update(positions)

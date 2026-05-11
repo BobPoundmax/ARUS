@@ -319,50 +319,8 @@ async function processOnePendingBatch(
           batchHashes.push(hash);
 
           const isMintTx = built.endsWithMint && i === txCalls.length - 1;
-          // #region agent log
-          if (built.endsWithMint) {
-            fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-              method: "POST",
-              headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "c8c8f8" },
-              body: JSON.stringify({
-                sessionId: "c8c8f8",
-                location: "runTick.ts:rebalance_tx_loop",
-                message: "tail_tx_after_receipt",
-                data: {
-                  hypothesisId: "B",
-                  positionId: p.id,
-                  callIndex: i,
-                  callsLen: txCalls.length,
-                  endsWithMint: built.endsWithMint,
-                  isMintTx,
-                  txHash: hash,
-                },
-                timestamp: Date.now(),
-              }),
-            }).catch(() => {});
-          }
-          // #endregion
           if (isMintTx) {
             const newTok = workerTickDeps.parseMintedNpmTokenIdFromReceipt(p.chainId, receipt);
-            // #region agent log
-            fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-              method: "POST",
-              headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "c8c8f8" },
-              body: JSON.stringify({
-                sessionId: "c8c8f8",
-                location: "runTick.ts:mint_branch",
-                message: "parsed_new_token_or_skip",
-                data: {
-                  hypothesisId: "A",
-                  positionId: p.id,
-                  oldNftTokenId: p.nftTokenId,
-                  newTok: newTok?.toString() ?? null,
-                  willUpdateDb: newTok !== null,
-                },
-                timestamp: Date.now(),
-              }),
-            }).catch(() => {});
-            // #endregion
             if (newTok !== null) {
               await db
                 .update(positions)

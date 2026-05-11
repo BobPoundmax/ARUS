@@ -13,48 +13,10 @@ export async function syncPositionFromChain(
 ): Promise<void> {
   const client = getPublicClient(row.chainId, env);
   const tokenId = BigInt(row.nftTokenId);
-  // #region agent log
-  fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "c8c8f8" },
-    body: JSON.stringify({
-      sessionId: "c8c8f8",
-      location: "syncPosition.ts:entry",
-      message: "sync_start",
-      data: {
-        hypothesisId: "C",
-        positionId: row.id,
-        chainId: row.chainId,
-        nftTokenId: row.nftTokenId,
-        status: row.status,
-      },
-      timestamp: Date.now(),
-    }),
-  }).catch(() => {});
-  // #endregion
   let snap;
   try {
     snap = await readPositionSnapshot(client, row.chainId, tokenId);
   } catch (error) {
-    // #region agent log
-    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "c8c8f8" },
-      body: JSON.stringify({
-        sessionId: "c8c8f8",
-        location: "syncPosition.ts:read_error",
-        message: "readPositionSnapshot_failed",
-        data: {
-          hypothesisId: "C",
-          positionId: row.id,
-          nftTokenId: row.nftTokenId,
-          burned: isBurnedPositionReadError(error),
-          errMsg: error instanceof Error ? error.message.slice(0, 200) : String(error).slice(0, 200),
-        },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-    // #endregion
     if (isBurnedPositionReadError(error)) {
       await db
         .update(positions)
@@ -94,22 +56,4 @@ export async function syncPositionFromChain(
       automation: { ...prev, syncSnapshot },
     })
     .where(eq(positions.id, row.id));
-  // #region agent log
-  fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "c8c8f8" },
-    body: JSON.stringify({
-      sessionId: "c8c8f8",
-      location: "syncPosition.ts:success",
-      message: "sync_ok",
-      data: {
-        hypothesisId: "D",
-        positionId: row.id,
-        nftTokenId: row.nftTokenId,
-        hadAutoRebalance: typeof prev.autoRebalance === "object" && prev.autoRebalance !== null,
-      },
-      timestamp: Date.now(),
-    }),
-  }).catch(() => {});
-  // #endregion
 }
