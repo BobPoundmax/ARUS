@@ -684,6 +684,7 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
     return reply.status(502).send({ error: "rpc_discover_failed", detail: msg });
   }
   let inserted = 0;
+  let reopened = 0;
   const ownedTokenIds = new Set(tokenIds.map((t) => t.toString()));
   const existingRows = await db
     .select({
@@ -728,7 +729,7 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
   for (const tid of tokenIds) {
     const nftTokenId = tid.toString();
     const existing = await db
-      .select({ id: positions.id })
+      .select({ id: positions.id, status: positions.status })
       .from(positions)
       .where(
         and(
@@ -738,7 +739,18 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
         ),
       )
       .limit(1);
-    if (existing[0]) continue;
+    const row = existing[0];
+    if (row) {
+      const st = row.status.trim().toLowerCase();
+      if (st === "closed" || st === "archived" || st === "inactive") {
+        await db
+          .update(positions)
+          .set({ status: "active" })
+          .where(eq(positions.id, row.id));
+        reopened += 1;
+      }
+      continue;
+    }
     let automation: Record<string, unknown> | undefined;
     if (mintedTokenIdStr !== null && nftTokenId === mintedTokenIdStr) {
       try {
@@ -770,6 +782,7 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
     nativeWei: balance.toString(),
     positionsFound: tokenIds.length,
     positionsInserted: inserted,
+    positionsReopened: reopened,
     nftTokenIds: tokenIds.map((t) => t.toString()),
   };
 });

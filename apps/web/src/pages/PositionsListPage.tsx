@@ -448,6 +448,7 @@ async function runPositionsRefreshPipeline(args: PositionsRefreshPipelineArgs): 
     const discover = (await discoverRes.json()) as {
       positionsFound?: number;
       positionsInserted?: number;
+      positionsReopened?: number;
     };
 
     const refreshStartedAtMs = Date.now();
@@ -497,6 +498,7 @@ async function runPositionsRefreshPipeline(args: PositionsRefreshPipelineArgs): 
           t("positions.list.refreshPartial", {
             found: Number(discover.positionsFound ?? 0),
             inserted: Number(discover.positionsInserted ?? 0),
+            reopened: Number(discover.positionsReopened ?? 0),
             queued,
             synced,
             active,
@@ -508,6 +510,7 @@ async function runPositionsRefreshPipeline(args: PositionsRefreshPipelineArgs): 
           t("positions.list.refreshResult", {
             found: Number(discover.positionsFound ?? 0),
             inserted: Number(discover.positionsInserted ?? 0),
+            reopened: Number(discover.positionsReopened ?? 0),
             queued,
             synced,
             active,
