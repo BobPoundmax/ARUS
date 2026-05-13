@@ -20,6 +20,14 @@ type MeProfile = { uiDefaultChainId?: number } | null;
 type MeBilling = { usdCreditBalance: string };
 type SavePkResponse = { executorAddress?: string; nativeBalanceRefreshed?: boolean; ok?: boolean };
 
+type BillingCoinOption = { code: string; label: string };
+type BillingNetworkOption = { id: string; label: string; coins: BillingCoinOption[] };
+type CurrencyOptionsResponse = {
+  networks: BillingNetworkOption[];
+  defaultNetworkId: string | null;
+  defaultPayCurrency: string | null;
+};
+
 function normalizePrivateKeyInput(raw: string): `0x${string}` | null {
   const s = raw.trim();
   const hex = s.startsWith("0x") || s.startsWith("0X") ? s.slice(2) : s;
@@ -29,7 +37,7 @@ function normalizePrivateKeyInput(raw: string): `0x${string}` | null {
 
 export function SettingsPage() {
   const { t } = useTranslation();
-  const { user } = useTelegram();
+  const { user, webApp } = useTelegram();
   const [pk, setPk] = useState("");
   const [pkAccepted, setPkAccepted] = useState(false);
   const [pkStatus, setPkStatus] = useState<string | null>(null);
@@ -40,7 +48,11 @@ export function SettingsPage() {
   const [uiChainId, setUiChainId] = useState(8453);
   const [usdCreditBalance, setUsdCreditBalance] = useState<string | null>(null);
   const [topUpAmount, setTopUpAmount] = useState("10");
-  const [topUpPayCurrency, setTopUpPayCurrency] = useState("");
+  const [currencyNetworks, setCurrencyNetworks] = useState<BillingNetworkOption[]>([]);
+  const [selectedNetworkId, setSelectedNetworkId] = useState("");
+  const [selectedPayCurrency, setSelectedPayCurrency] = useState("");
+  const [currenciesLoading, setCurrenciesLoading] = useState(false);
+  const [currenciesError, setCurrenciesError] = useState<string | null>(null);
   const [topUpBusy, setTopUpBusy] = useState(false);
   const [topUpMessage, setTopUpMessage] = useState<string | null>(null);
   const [lastDeposit, setLastDeposit] = useState<{
@@ -97,6 +109,71 @@ export function SettingsPage() {
     window.addEventListener(ME_SYNCED_EVENT, handler);
     return () => window.removeEventListener(ME_SYNCED_EVENT, handler);
   }, [refreshMe]);
+
+  const loadCurrencies = useCallback(async (refreshList = false) => {
+    setCurrenciesLoading(true);
+    setCurrenciesError(null);
+    try {
+      const path = refreshList
+        ? "/billing/nowpayments/currency-options?refresh=1"
+        : "/billing/nowpayments/currency-options";
+      let res = await apiFetch(path);
+      if (res.status === 401) {
+        if (!(await waitUntilMeAuthorized(22_000))) {
+          setCurrenciesError(t("settings.sessionWaitTimeout"));
+          return;
+        }
+        res = await apiFetch(path);
+      }
+      if (res.status === 503) {
+        setCurrencyNetworks([]);
+        setSelectedNetworkId("");
+        setSelectedPayCurrency("");
+        return;
+      }
+      if (!res.ok) {
+        setCurrenciesError(await readApiErrorBody(res));
+        setCurrencyNetworks([]);
+        return;
+      }
+      const data = (await res.json()) as CurrencyOptionsResponse;
+      setCurrencyNetworks(data.networks);
+      const netId = data.defaultNetworkId ?? data.networks[0]?.id ?? "";
+      let pay = "";
+      if (data.defaultPayCurrency && data.networks.some((n) => n.coins.some((c) => c.code === data.defaultPayCurrency))) {
+        pay = data.defaultPayCurrency;
+      } else {
+        pay = data.networks.find((n) => n.id === netId)?.coins[0]?.code ?? "";
+      }
+      setSelectedNetworkId(netId);
+      setSelectedPayCurrency(pay);
+    } catch (e) {
+      setCurrenciesError(e instanceof Error ? e.message : String(e));
+      setCurrencyNetworks([]);
+    } finally {
+      setCurrenciesLoading(false);
+    }
+  }, [t]);
+
+  useEffect(() => {
+    if (meLoading) return;
+    void loadCurrencies(false);
+  }, [meLoading, loadCurrencies]);
+
+  useEffect(() => {
+    if (currencyNetworks.length === 0) return;
+    if (!selectedNetworkId || !currencyNetworks.some((n) => n.id === selectedNetworkId)) {
+      const first = currencyNetworks[0]!;
+      setSelectedNetworkId(first.id);
+      setSelectedPayCurrency(first.coins[0]?.code ?? "");
+      return;
+    }
+    const net = currencyNetworks.find((n) => n.id === selectedNetworkId);
+    if (!net || net.coins.length === 0) return;
+    if (!selectedPayCurrency || !net.coins.some((c) => c.code === selectedPayCurrency)) {
+      setSelectedPayCurrency(net.coins[0]!.code);
+    }
+  }, [currencyNetworks, selectedNetworkId, selectedPayCurrency]);
 
   const isPkConnected = wallet?.mode === "pk";
   const showWalletSetup = !meLoading && !wallet && !isPkConnected;
@@ -295,9 +372,12 @@ export function SettingsPage() {
         setTopUpMessage(t("settings.billingInvalidAmount"));
         return;
       }
-      const body: { priceAmountUsd: number; payCurrency?: string } = { priceAmountUsd };
-      const pc = topUpPayCurrency.trim().toLowerCase();
-      if (pc.length > 0) body.payCurrency = pc;
+      const payCur = selectedPayCurrency.trim().toLowerCase();
+      if (!payCur) {
+        setTopUpMessage(t("settings.billingPickCoin"));
+        return;
+      }
+      const body = { priceAmountUsd, payCurrency: payCur };
 
       let res = await apiFetch("/billing/deposit-intents", {
         method: "POST",
@@ -320,7 +400,13 @@ export function SettingsPage() {
         return;
       }
       if (!res.ok) {
-        setTopUpMessage(await readApiErrorBody(res));
+        const err = await readApiErrorBody(res);
+        if (err.includes("invalid_pay_currency")) {
+          setTopUpMessage(t("settings.billingInvalidPayCurrency"));
+          void loadCurrencies(true);
+        } else {
+          setTopUpMessage(err);
+        }
         return;
       }
       const d = (await res.json()) as {
@@ -341,6 +427,11 @@ export function SettingsPage() {
     } finally {
       setTopUpBusy(false);
     }
+  }
+
+  function openInvoicePaymentUrl(url: string) {
+    if (webApp?.openLink) webApp.openLink(url, { try_instant_view: false });
+    else window.open(url, "_blank", "noopener,noreferrer");
   }
 
   async function refreshDepositStatus() {
@@ -428,6 +519,44 @@ export function SettingsPage() {
                 <span className="muted">—</span>
               )}
             </p>
+            {currenciesLoading ? <p className="muted">{t("settings.billingCurrenciesLoading")}</p> : null}
+            {currenciesError ? <p className="muted">{currenciesError}</p> : null}
+            {!currenciesLoading && currencyNetworks.length === 0 && !currenciesError ? (
+              <p className="muted">{t("settings.billingCurrenciesUnavailable")}</p>
+            ) : null}
+            <label className="stack">
+              <span className="muted">{t("settings.billingNetwork")}</span>
+              <select
+                value={selectedNetworkId}
+                disabled={topUpBusy || currenciesLoading || currencyNetworks.length === 0}
+                onChange={(e) => {
+                  const id = e.target.value;
+                  setSelectedNetworkId(id);
+                  const net = currencyNetworks.find((n) => n.id === id);
+                  setSelectedPayCurrency(net?.coins[0]?.code ?? "");
+                }}
+              >
+                {currencyNetworks.map((n) => (
+                  <option key={n.id} value={n.id}>
+                    {n.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="stack">
+              <span className="muted">{t("settings.billingCoin")}</span>
+              <select
+                value={selectedPayCurrency}
+                disabled={topUpBusy || currenciesLoading || !selectedNetworkId}
+                onChange={(e) => setSelectedPayCurrency(e.target.value)}
+              >
+                {(currencyNetworks.find((n) => n.id === selectedNetworkId)?.coins ?? []).map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
+            </label>
             <label className="stack">
               <span className="muted">{t("settings.billingAmountUsd")}</span>
               <input
@@ -435,16 +564,6 @@ export function SettingsPage() {
                 inputMode="decimal"
                 value={topUpAmount}
                 onChange={(e) => setTopUpAmount(e.target.value)}
-                disabled={topUpBusy}
-              />
-            </label>
-            <label className="stack">
-              <span className="muted">{t("settings.billingPayCurrencyOptional")}</span>
-              <input
-                type="text"
-                placeholder="usdtbsc"
-                value={topUpPayCurrency}
-                onChange={(e) => setTopUpPayCurrency(e.target.value)}
                 disabled={topUpBusy}
               />
             </label>
@@ -462,6 +581,16 @@ export function SettingsPage() {
                   {t("settings.billingRefreshStatus")}
                 </button>
               ) : null}
+              {currencyNetworks.length > 0 ? (
+                <button
+                  type="button"
+                  style={{ marginLeft: "0.5rem" }}
+                  disabled={currenciesLoading}
+                  onClick={() => void loadCurrencies(true)}
+                >
+                  {t("settings.billingRefreshCurrencies")}
+                </button>
+              ) : null}
             </p>
             {topUpMessage ? <p className="muted">{topUpMessage}</p> : null}
             {lastDeposit ? (
@@ -472,9 +601,19 @@ export function SettingsPage() {
                   {t("settings.billingPayAmount")}: {lastDeposit.payAmount} {lastDeposit.payCurrency}
                 </p>
                 {lastDeposit.invoiceUrl ? (
-                  <a href={lastDeposit.invoiceUrl} target="_blank" rel="noreferrer">
-                    {t("settings.billingOpenInvoice")}
-                  </a>
+                  <p>
+                    <button type="button" className="primary" onClick={() => openInvoicePaymentUrl(lastDeposit.invoiceUrl!)}>
+                      {t("settings.billingPayInBrowser")}
+                    </button>
+                    <a
+                      href={lastDeposit.invoiceUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      style={{ marginLeft: "0.75rem" }}
+                    >
+                      {t("settings.billingOpenInvoice")}
+                    </a>
+                  </p>
                 ) : null}
               </div>
             ) : null}

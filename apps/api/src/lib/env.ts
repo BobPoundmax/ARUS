@@ -29,6 +29,11 @@ const schema = z.object({
   NOWPAYMENTS_DEFAULT_PAY_CURRENCY: z.string().default("usdtbsc"),
   NOWPAYMENTS_MIN_TOPUP_USD: z.coerce.number().positive().default(1),
   NOWPAYMENTS_MAX_TOPUP_USD: z.coerce.number().positive().default(50_000),
+  /** Comma-separated `pay_currency` codes to show in top-up UI (e.g. `usdtbsc,usdttrc20`). Empty = all from NOWPayments. */
+  NOWPAYMENTS_ALLOWED_PAY_CURRENCIES: z.preprocess(
+    (v) => (typeof v === "string" && v.trim().length > 0 ? v.trim() : undefined),
+    z.string().min(1).optional(),
+  ),
   RPC_URL_1: z.string().optional(),
   RPC_URL_8453: z.string().optional(),
   RPC_URL_10: z.string().optional(),

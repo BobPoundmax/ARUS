@@ -51,3 +51,47 @@ export async function nowpaymentsCreatePayment(
   }
   return json;
 }
+
+/** GET /full-currencies — rows with currency, name, network (shape may vary). */
+export async function nowpaymentsGetFullCurrencies(env: Env): Promise<unknown> {
+  const key = env.NOWPAYMENTS_API_KEY;
+  if (!key) throw new Error("nowpayments_missing_api_key");
+  const base = nowpaymentsApiBase(env);
+  const res = await fetch(`${base}/full-currencies`, {
+    headers: { "x-api-key": key },
+  });
+  const text = await res.text();
+  let json: unknown;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    throw new Error(`nowpayments_full_currencies_invalid_json:${res.status}`);
+  }
+  if (!res.ok) {
+    throw new Error(`nowpayments_full_currencies_${res.status}:${String(text).slice(0, 400)}`);
+  }
+  return json;
+}
+
+/** GET /currencies — list of pay_currency strings (fallback when full-currencies unavailable). */
+export async function nowpaymentsGetCurrenciesList(env: Env): Promise<string[]> {
+  const key = env.NOWPAYMENTS_API_KEY;
+  if (!key) throw new Error("nowpayments_missing_api_key");
+  const base = nowpaymentsApiBase(env);
+  const res = await fetch(`${base}/currencies`, { headers: { "x-api-key": key } });
+  const text = await res.text();
+  let json: unknown;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    throw new Error(`nowpayments_currencies_invalid_json:${res.status}`);
+  }
+  if (!res.ok) {
+    throw new Error(`nowpayments_currencies_${res.status}:${String(text).slice(0, 400)}`);
+  }
+  if (json && typeof json === "object" && Array.isArray((json as { currencies?: unknown }).currencies)) {
+    return (json as { currencies: string[] }).currencies.map((c) => String(c).toLowerCase());
+  }
+  if (Array.isArray(json)) return (json as unknown[]).map((c) => String(c).toLowerCase());
+  return [];
+}

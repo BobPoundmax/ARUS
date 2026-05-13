@@ -11,6 +11,7 @@ export function useTelegram() {
       WebApp?: {
         ready: () => void;
         expand: () => void;
+        openLink?: (url: string, options?: { try_instant_view?: boolean }) => void;
         initData?: string;
         themeParams?: Record<string, string>;
         initDataUnsafe?: { user?: TgUser };

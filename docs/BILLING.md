@@ -9,6 +9,34 @@
    (same path the API uses when creating payments; must be **HTTPS** and publicly reachable).
 4. Create an **API key** and store it only in server environment variables (never in the Mini App).
 
+## Top-up flow (Mini App)
+
+1. The app calls **`GET /billing/nowpayments/currency-options`** (authenticated) to load networks and coins. The API reads **`GET /v1/full-currencies`** from NOWPayments (or falls back to **`GET /v1/currencies`** if needed), then groups rows by `network`.
+2. The user picks **network**, then **coin** (`pay_currency` code such as `usdtbsc`), enters **USD amount**, then **`POST /billing/deposit-intents`** creates the invoice.
+3. Prefer paying via **`invoice_url`**: primary action **“Pay in browser”** uses Telegram `openLink` when available; a normal link is kept as fallback. Embedding NOWPayments in an iframe often fails due to `X-Frame-Options`; use their **Payment widget** docs only if you confirm it works inside Telegram WebView.
+
+## IPN (webhook) payload
+
+Each status change triggers a **POST** to `ipn_callback_url` with header **`x-nowpayments-sig`** (HMAC-SHA512 over the JSON body with keys sorted — see [NOWPayments IPN setup](https://nowpayments.zendesk.com/hc/en-us/articles/21395546303389-IPN-and-how-to-setup)).
+
+The JSON body is **similar to “get payment status”**. Typical fields (superset; actual payload may vary):
+
+| Field | Meaning |
+|--------|--------|
+| `payment_id` | NOWPayments payment id (match to `deposit_intents.nowpayments_payment_id`) |
+| `payment_status` | e.g. `waiting`, `confirming`, `confirmed`, `sending`, `finished`, `failed`, `expired`, `refunded` |
+| `pay_address`, `pay_amount`, `pay_currency` | Where/how much the user pays |
+| `price_amount`, `price_currency` | Invoice side (e.g. USD) |
+| `actually_paid`, `actually_paid_at_fiat` | Settled amounts when applicable |
+| `order_id`, `order_description` | Echo of your create request (rely on `payment_id` + DB if `order_id` is missing in samples) |
+| `invoice_id`, `purchase_id` | Provider references |
+| `outcome_amount`, `outcome_currency` | Payout-side amounts |
+| `payin_extra_id`, `payment_extra_ids` | Memo/tag style fields on some networks |
+| `fee` | Fee breakdown object |
+| `parent_payment_id` | Present for some payment types |
+
+Official **webhook examples** are in the same IPN article. ARUS credits **only** on **`payment_status === finished`**, idempotently.
+
 ## API keys and public URL
 
 | Variable | Purpose |
@@ -22,7 +50,8 @@ Optional:
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `NOWPAYMENTS_API_BASE` | `https://api.nowpayments.io/v1` | Override for testing |
-| `NOWPAYMENTS_DEFAULT_PAY_CURRENCY` | `usdtbsc` | Default `pay_currency` when the client omits it |
+| `NOWPAYMENTS_DEFAULT_PAY_CURRENCY` | `usdtbsc` | Default selection in currency-options when that code exists |
+| `NOWPAYMENTS_ALLOWED_PAY_CURRENCIES` | _(empty)_ | Comma-separated `pay_currency` codes to **limit** the picker (e.g. `usdtbsc,usdttrc20`) |
 | `NOWPAYMENTS_MIN_TOPUP_USD` | `1` | Minimum invoice amount in USD |
 | `NOWPAYMENTS_MAX_TOPUP_USD` | `50000` | Maximum invoice amount in USD |
 

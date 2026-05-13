@@ -6,6 +6,7 @@ import type { Db } from "../db/client.js";
 import { accountLedgerEntries, depositIntents } from "../db/schema.js";
 import type { Env } from "../lib/env.js";
 import { isBillingConfigured } from "./billingEnv.js";
+import { getBillingCurrencyOptions, invalidateBillingCurrencyOptionsCache } from "./currencyOptions.js";
 import { nowpaymentsCreatePayment } from "./nowpaymentsClient.js";
 import {
   npPaymentIdFromBody,
@@ -20,7 +21,7 @@ function toUsdCreditDecimalString(amount: number): string {
 
 const depositBodySchema = z.object({
   priceAmountUsd: z.number().finite().positive(),
-  payCurrency: z.string().trim().min(2).max(64).optional(),
+  payCurrency: z.string().trim().min(2).max(64),
 });
 
 export function registerBillingRoutes(
@@ -32,6 +33,27 @@ export function registerBillingRoutes(
   },
 ): void {
   const { db, env, requireUser } = opts;
+
+  app.get(
+    "/billing/nowpayments/currency-options",
+    { preHandler: requireUser },
+    async (req, reply) => {
+      if (!env.NOWPAYMENTS_API_KEY) {
+        return reply.status(503).send({ error: "billing_not_configured" });
+      }
+      const q = req.query as { refresh?: string };
+      const refresh = q.refresh === "1" || q.refresh === "true";
+      if (refresh) invalidateBillingCurrencyOptionsCache();
+      try {
+        const { payload } = await getBillingCurrencyOptions(env, refresh);
+        return payload;
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        app.log.warn({ err: msg }, "nowpayments_currency_options_failed");
+        return reply.status(502).send({ error: "currency_options_failed", detail: msg.slice(0, 400) });
+      }
+    },
+  );
 
   app.post(
     "/billing/deposit-intents",
@@ -51,7 +73,16 @@ export function registerBillingRoutes(
       }
 
       const expectedStr = toUsdCreditDecimalString(amt);
-      const payCurrency = (parsed.data.payCurrency ?? env.NOWPAYMENTS_DEFAULT_PAY_CURRENCY).toLowerCase();
+      const payCurrency = parsed.data.payCurrency.trim().toLowerCase();
+
+      const { validCodes } = await getBillingCurrencyOptions(env, false);
+      if (validCodes.size === 0) {
+        return reply.status(503).send({ error: "no_pay_currencies_available" });
+      }
+      if (!validCodes.has(payCurrency)) {
+        return reply.status(400).send({ error: "invalid_pay_currency" });
+      }
+
       const orderId = randomUUID();
       const ipnUrl = `${env.API_PUBLIC_URL}/billing/nowpayments/ipn`;
 
