@@ -9,6 +9,26 @@ const schema = z.object({
   CORS_ORIGIN: z.string().default("http://localhost:5173"),
   PK_ENCRYPTION_KEY: z.string().min(16),
   INTERNAL_WORKER_SECRET: z.string().min(16),
+  /** Public API base URL (no trailing slash). Required for NOWPayments IPN callback when billing is enabled. */
+  API_PUBLIC_URL: z.preprocess(
+    (v) => (typeof v === "string" && v.trim().length > 0 ? v.trim().replace(/\/$/, "") : undefined),
+    z.string().min(1).optional(),
+  ),
+  NOWPAYMENTS_API_KEY: z.preprocess(
+    (v) => (typeof v === "string" && v.trim().length > 0 ? v.trim() : undefined),
+    z.string().min(1).optional(),
+  ),
+  NOWPAYMENTS_IPN_SECRET: z.preprocess(
+    (v) => (typeof v === "string" && v.trim().length > 0 ? v.trim() : undefined),
+    z.string().min(1).optional(),
+  ),
+  NOWPAYMENTS_API_BASE: z.preprocess(
+    (v) => (typeof v === "string" && v.trim().length > 0 ? v.trim().replace(/\/$/, "") : undefined),
+    z.string().min(1).optional(),
+  ),
+  NOWPAYMENTS_DEFAULT_PAY_CURRENCY: z.string().default("usdtbsc"),
+  NOWPAYMENTS_MIN_TOPUP_USD: z.coerce.number().positive().default(1),
+  NOWPAYMENTS_MAX_TOPUP_USD: z.coerce.number().positive().default(50_000),
   RPC_URL_1: z.string().optional(),
   RPC_URL_8453: z.string().optional(),
   RPC_URL_10: z.string().optional(),

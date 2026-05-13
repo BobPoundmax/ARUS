@@ -160,7 +160,20 @@
     "walletConnected": "Кошелёк подключён",
     "telegram": "Пользователь Telegram",
     "sessionWait": "Ожидание входа Telegram…",
-    "sessionWaitTimeout": "Вход Telegram не завершился. Закройте мини-приложение и откройте снова."
+    "sessionWaitTimeout": "Вход Telegram не завершился. Закройте мини-приложение и откройте снова.",
+    "billingTitle": "Кредиты счёта (USD)",
+    "billingBalance": "Баланс",
+    "billingAmountUsd": "Сумма пополнения (USD)",
+    "billingPayCurrencyOptional": "Валюта оплаты (необязательно)",
+    "billingCreateInvoice": "Создать крипто-счёт",
+    "billingRefreshStatus": "Обновить статус платежа",
+    "billingPayTo": "Адрес для перевода",
+    "billingPayAmount": "Сумма к отправке",
+    "billingOpenInvoice": "Открыть страницу счёта",
+    "billingNotConfigured": "Биллинг на сервере не настроен (NOWPayments / URL API).",
+    "billingInvalidAmount": "Введите корректную положительную сумму.",
+    "billingInvoiceCreated": "Счёт создан. Оплатите из кошелька, затем обновите статус.",
+    "billingStatus": "Статус депозита: {{status}}"
   },
   "errors": {
     "generic": "Что-то пошло не так"

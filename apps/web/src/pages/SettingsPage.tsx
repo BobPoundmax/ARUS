@@ -17,6 +17,7 @@ import { getWcFirstAccount, initWcProvider, requestWcSessionJson } from "../lib/
 
 type MeWallet = { mode: string; executorAddress: string } | null;
 type MeProfile = { uiDefaultChainId?: number } | null;
+type MeBilling = { usdCreditBalance: string };
 type SavePkResponse = { executorAddress?: string; nativeBalanceRefreshed?: boolean; ok?: boolean };
 
 function normalizePrivateKeyInput(raw: string): `0x${string}` | null {
@@ -37,6 +38,18 @@ export function SettingsPage() {
   const [busy, setBusy] = useState(false);
   const [wcStatus, setWcStatus] = useState<string | null>(null);
   const [uiChainId, setUiChainId] = useState(8453);
+  const [usdCreditBalance, setUsdCreditBalance] = useState<string | null>(null);
+  const [topUpAmount, setTopUpAmount] = useState("10");
+  const [topUpPayCurrency, setTopUpPayCurrency] = useState("");
+  const [topUpBusy, setTopUpBusy] = useState(false);
+  const [topUpMessage, setTopUpMessage] = useState<string | null>(null);
+  const [lastDeposit, setLastDeposit] = useState<{
+    orderId: string;
+    payAddress: string;
+    payAmount: string;
+    payCurrency: string;
+    invoiceUrl: string | null;
+  } | null>(null);
 
   const refreshMe = useCallback(async () => {
     setMeLoading(true);
@@ -45,11 +58,13 @@ export function SettingsPage() {
       if (!res.ok) {
         writeCachedPkWallet(null);
         setWallet(null);
+        setUsdCreditBalance(null);
         setUiChainId(8453);
         return { wallet: null, chainId: 8453 };
       }
-      const data = (await res.json()) as { wallet: MeWallet; profile: MeProfile };
+      const data = (await res.json()) as { wallet: MeWallet; profile: MeProfile; billing?: MeBilling };
       setWallet(data.wallet);
+      setUsdCreditBalance(data.billing?.usdCreditBalance ?? null);
       if (data.wallet?.mode === "pk") {
         writeCachedPkWallet({ mode: "pk", executorAddress: data.wallet.executorAddress });
       } else {
@@ -271,6 +286,81 @@ export function SettingsPage() {
     }
   }
 
+  async function createDepositIntent() {
+    setTopUpMessage(null);
+    setTopUpBusy(true);
+    try {
+      const priceAmountUsd = Number(topUpAmount);
+      if (!Number.isFinite(priceAmountUsd) || priceAmountUsd <= 0) {
+        setTopUpMessage(t("settings.billingInvalidAmount"));
+        return;
+      }
+      const body: { priceAmountUsd: number; payCurrency?: string } = { priceAmountUsd };
+      const pc = topUpPayCurrency.trim().toLowerCase();
+      if (pc.length > 0) body.payCurrency = pc;
+
+      let res = await apiFetch("/billing/deposit-intents", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (res.status === 401) {
+        if (!(await waitUntilMeAuthorized(22_000))) {
+          setTopUpMessage(t("settings.sessionWaitTimeout"));
+          return;
+        }
+        res = await apiFetch("/billing/deposit-intents", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      }
+      if (res.status === 503) {
+        setTopUpMessage(t("settings.billingNotConfigured"));
+        return;
+      }
+      if (!res.ok) {
+        setTopUpMessage(await readApiErrorBody(res));
+        return;
+      }
+      const d = (await res.json()) as {
+        orderId: string;
+        payAddress: string;
+        payAmount: string;
+        payCurrency: string;
+        invoiceUrl: string | null;
+      };
+      setLastDeposit({
+        orderId: d.orderId,
+        payAddress: d.payAddress,
+        payAmount: d.payAmount,
+        payCurrency: d.payCurrency,
+        invoiceUrl: d.invoiceUrl,
+      });
+      setTopUpMessage(t("settings.billingInvoiceCreated"));
+    } finally {
+      setTopUpBusy(false);
+    }
+  }
+
+  async function refreshDepositStatus() {
+    if (!lastDeposit?.orderId) return;
+    setTopUpBusy(true);
+    setTopUpMessage(null);
+    try {
+      const res = await apiFetch(`/billing/deposit-intents/${lastDeposit.orderId}`);
+      if (!res.ok) {
+        setTopUpMessage(await readApiErrorBody(res));
+        return;
+      }
+      const d = (await res.json()) as { status: string };
+      setTopUpMessage(t("settings.billingStatus", { status: d.status }));
+      await refreshMe();
+    } finally {
+      setTopUpBusy(false);
+    }
+  }
+
   return (
     <div className="stack">
       <h2>{t("settings.title")}</h2>
@@ -322,6 +412,74 @@ export function SettingsPage() {
           </p>
         ) : null}
         {wcStatus ? <p className="muted">{wcStatus}</p> : null}
+      </div>
+
+      <div className="card stack">
+        <div className="muted">{t("settings.billingTitle")}</div>
+        {meLoading ? (
+          <p className="muted">{t("settings.walletLoading")}</p>
+        ) : (
+          <>
+            <p>
+              <strong>{t("settings.billingBalance")}</strong>{" "}
+              {usdCreditBalance !== null ? (
+                <span>{usdCreditBalance} USD</span>
+              ) : (
+                <span className="muted">—</span>
+              )}
+            </p>
+            <label className="stack">
+              <span className="muted">{t("settings.billingAmountUsd")}</span>
+              <input
+                type="text"
+                inputMode="decimal"
+                value={topUpAmount}
+                onChange={(e) => setTopUpAmount(e.target.value)}
+                disabled={topUpBusy}
+              />
+            </label>
+            <label className="stack">
+              <span className="muted">{t("settings.billingPayCurrencyOptional")}</span>
+              <input
+                type="text"
+                placeholder="usdtbsc"
+                value={topUpPayCurrency}
+                onChange={(e) => setTopUpPayCurrency(e.target.value)}
+                disabled={topUpBusy}
+              />
+            </label>
+            <p>
+              <button type="button" className="primary" disabled={topUpBusy} onClick={() => void createDepositIntent()}>
+                {t("settings.billingCreateInvoice")}
+              </button>
+              {lastDeposit ? (
+                <button
+                  type="button"
+                  style={{ marginLeft: "0.5rem" }}
+                  disabled={topUpBusy}
+                  onClick={() => void refreshDepositStatus()}
+                >
+                  {t("settings.billingRefreshStatus")}
+                </button>
+              ) : null}
+            </p>
+            {topUpMessage ? <p className="muted">{topUpMessage}</p> : null}
+            {lastDeposit ? (
+              <div className="stack" style={{ marginTop: "0.5rem" }}>
+                <div className="muted">{t("settings.billingPayTo")}</div>
+                <MiddleEllipsisCode text={lastDeposit.payAddress} />
+                <p className="muted">
+                  {t("settings.billingPayAmount")}: {lastDeposit.payAmount} {lastDeposit.payCurrency}
+                </p>
+                {lastDeposit.invoiceUrl ? (
+                  <a href={lastDeposit.invoiceUrl} target="_blank" rel="noreferrer">
+                    {t("settings.billingOpenInvoice")}
+                  </a>
+                ) : null}
+              </div>
+            ) : null}
+          </>
+        )}
       </div>
 
       {showWalletSetup ? (

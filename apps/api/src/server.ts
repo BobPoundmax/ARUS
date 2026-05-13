@@ -13,7 +13,17 @@ import { and, desc, eq, inArray, isNull, ne } from "drizzle-orm";
 import { privateKeyToAccount } from "viem/accounts";
 import { decodeFunctionData, isAddress, type Chain, type Hex, type WalletClient } from "viem";
 import { z } from "zod";
-import { jobs, positions, profiles, users, walletNativeBalances, wallets } from "./db/schema.js";
+import {
+  jobs,
+  positions,
+  profiles,
+  users,
+  walletNativeBalances,
+  wallets,
+} from "./db/schema.js";
+import { registerBillingRoutes } from "./billing/registerBillingRoutes.js";
+import { getUsdCreditBalance } from "./billing/balance.js";
+import { grantSignupPromo } from "./billing/promo.js";
 import { createDb } from "./db/client.js";
 import { loadEnv } from "./lib/env.js";
 import { signSession } from "./lib/jwt.js";
@@ -158,6 +168,8 @@ await app.register(cors, {
   credentials: true,
 });
 
+registerBillingRoutes(app, { db, env, requireUser });
+
 const isProd = env.NODE_ENV === "production";
 const cookieOpts = {
   path: "/",
@@ -186,6 +198,7 @@ app.post("/auth/telegram", async (req, reply) => {
     const [row] = await db.insert(users).values({ telegramId: tg.id }).returning();
     if (!row) return reply.status(500).send({ error: "create_user" });
     userId = row.id;
+    await grantSignupPromo(db, userId);
   }
   await db.insert(profiles).values({ userId }).onConflictDoNothing();
 
@@ -197,11 +210,13 @@ app.post("/auth/telegram", async (req, reply) => {
 app.get("/me", { preHandler: requireUser }, async (req) => {
   const [p] = await db.select().from(profiles).where(eq(profiles.userId, req.userId!)).limit(1);
   const w = await getActiveWalletForUser(req.userId!);
+  const usdCreditBalance = await getUsdCreditBalance(db, req.userId!);
   return {
     profile: p ?? null,
     wallet: w
       ? { mode: w.mode, executorAddress: w.executorAddress }
       : null,
+    billing: { usdCreditBalance },
   };
 });
 

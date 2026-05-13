@@ -1,0 +1,234 @@
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
+import { randomUUID } from "node:crypto";
+import { and, eq, ne } from "drizzle-orm";
+import { z } from "zod";
+import type { Db } from "../db/client.js";
+import { accountLedgerEntries, depositIntents } from "../db/schema.js";
+import type { Env } from "../lib/env.js";
+import { isBillingConfigured } from "./billingEnv.js";
+import { nowpaymentsCreatePayment } from "./nowpaymentsClient.js";
+import {
+  npPaymentIdFromBody,
+  npPaymentStatusFromBody,
+  verifyNowpaymentsIpnSignature,
+} from "./nowpaymentsIpn.js";
+
+function toUsdCreditDecimalString(amount: number): string {
+  if (!Number.isFinite(amount)) return "0";
+  return amount.toFixed(8).replace(/\.?0+$/, "") || "0";
+}
+
+const depositBodySchema = z.object({
+  priceAmountUsd: z.number().finite().positive(),
+  payCurrency: z.string().trim().min(2).max(64).optional(),
+});
+
+export function registerBillingRoutes(
+  app: FastifyInstance,
+  opts: {
+    db: Db;
+    env: Env;
+    requireUser: (req: FastifyRequest, reply: FastifyReply) => Promise<void>;
+  },
+): void {
+  const { db, env, requireUser } = opts;
+
+  app.post(
+    "/billing/deposit-intents",
+    { preHandler: requireUser },
+    async (req, reply) => {
+      if (!isBillingConfigured(env)) {
+        return reply.status(503).send({ error: "billing_not_configured" });
+      }
+      const parsed = depositBodySchema.safeParse(req.body);
+      if (!parsed.success) return reply.status(400).send({ error: "invalid_body" });
+
+      const min = env.NOWPAYMENTS_MIN_TOPUP_USD;
+      const max = env.NOWPAYMENTS_MAX_TOPUP_USD;
+      const amt = parsed.data.priceAmountUsd;
+      if (amt < min || amt > max) {
+        return reply.status(400).send({ error: "amount_out_of_range", min, max });
+      }
+
+      const expectedStr = toUsdCreditDecimalString(amt);
+      const payCurrency = (parsed.data.payCurrency ?? env.NOWPAYMENTS_DEFAULT_PAY_CURRENCY).toLowerCase();
+      const orderId = randomUUID();
+      const ipnUrl = `${env.API_PUBLIC_URL}/billing/nowpayments/ipn`;
+
+      let np: Record<string, unknown>;
+      try {
+        np = await nowpaymentsCreatePayment(env, {
+          priceAmount: amt,
+          priceCurrency: "usd",
+          payCurrency,
+          orderId,
+          ipnCallbackUrl: ipnUrl,
+        });
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        app.log.warn({ err: msg }, "nowpayments_create_failed");
+        return reply.status(502).send({ error: "nowpayments_create_failed", detail: msg.slice(0, 400) });
+      }
+
+      const paymentId = np.payment_id !== undefined && np.payment_id !== null ? String(np.payment_id) : "";
+      if (!paymentId) {
+        return reply.status(502).send({ error: "nowpayments_missing_payment_id" });
+      }
+
+      const payAddress = typeof np.pay_address === "string" ? np.pay_address : "";
+      const payAmount = np.pay_amount !== undefined && np.pay_amount !== null ? String(np.pay_amount) : "";
+      const invoiceUrl = typeof np.invoice_url === "string" ? np.invoice_url : null;
+      const npStatus = typeof np.payment_status === "string" ? np.payment_status : null;
+
+      const now = new Date();
+      await db.insert(depositIntents).values({
+        userId: req.userId!,
+        nowpaymentsPaymentId: paymentId,
+        orderId,
+        expectedUsdCredit: expectedStr,
+        priceCurrency: "usd",
+        payCurrency,
+        status: "awaiting_payment",
+        lastNpPaymentStatus: npStatus,
+        payAddress: payAddress || null,
+        payAmount: payAmount || null,
+        invoiceUrl,
+        npCreateResponse: np,
+        createdAt: now,
+        updatedAt: now,
+      });
+
+      return {
+        orderId,
+        paymentId,
+        expectedUsdCredit: expectedStr,
+        payCurrency,
+        payAddress,
+        payAmount,
+        invoiceUrl,
+        paymentStatus: npStatus,
+      };
+    },
+  );
+
+  app.get(
+    "/billing/deposit-intents/:orderId",
+    { preHandler: requireUser },
+    async (req, reply) => {
+      const orderId = (req.params as { orderId?: string }).orderId;
+      if (!orderId || !/^[0-9a-f-]{36}$/i.test(orderId)) {
+        return reply.status(400).send({ error: "invalid_order_id" });
+      }
+      const [row] = await db
+        .select()
+        .from(depositIntents)
+        .where(and(eq(depositIntents.orderId, orderId), eq(depositIntents.userId, req.userId!)))
+        .limit(1);
+      if (!row) return reply.status(404).send({ error: "not_found" });
+      return {
+        orderId: row.orderId,
+        status: row.status,
+        expectedUsdCredit: String(row.expectedUsdCredit),
+        payCurrency: row.payCurrency,
+        payAddress: row.payAddress,
+        payAmount: row.payAmount,
+        invoiceUrl: row.invoiceUrl,
+        lastNpPaymentStatus: row.lastNpPaymentStatus,
+        updatedAt: row.updatedAt?.toISOString() ?? null,
+      };
+    },
+  );
+
+  app.post("/billing/nowpayments/ipn", async (req, reply) => {
+    const secret = env.NOWPAYMENTS_IPN_SECRET;
+    if (!secret) {
+      return reply.status(503).send({ error: "billing_not_configured" });
+    }
+
+    const sig = req.headers["x-nowpayments-sig"];
+    if (!verifyNowpaymentsIpnSignature(req.body, sig, secret)) {
+      return reply.status(403).send({ error: "invalid_ipn_signature" });
+    }
+
+    const paymentId = npPaymentIdFromBody(req.body);
+    if (!paymentId) {
+      return reply.status(400).send({ error: "missing_payment_id" });
+    }
+
+    const npStatus = npPaymentStatusFromBody(req.body) ?? "";
+
+    await db.transaction(async (tx) => {
+      const [intent] = await tx
+        .select()
+        .from(depositIntents)
+        .where(eq(depositIntents.nowpaymentsPaymentId, paymentId))
+        .limit(1);
+
+      if (!intent) {
+        app.log.warn({ paymentId }, "nowpayments_ipn_unknown_payment");
+        return;
+      }
+
+      const now = new Date();
+
+      if (npStatus === "finished") {
+        const creditStr = String(intent.expectedUsdCredit);
+        await tx
+          .insert(accountLedgerEntries)
+          .values({
+            userId: intent.userId,
+            amount: creditStr,
+            currency: "USD_CREDIT",
+            type: "crypto_deposit",
+            reference: { nowpayments_payment_id: paymentId, order_id: intent.orderId },
+            idempotencyKey: `np_ipn:${paymentId}:finished_credit`,
+          })
+          .onConflictDoNothing({ target: accountLedgerEntries.idempotencyKey });
+
+        await tx
+          .update(depositIntents)
+          .set({
+            status: "credited",
+            lastNpPaymentStatus: npStatus,
+            updatedAt: now,
+          })
+          .where(eq(depositIntents.id, intent.id));
+        return;
+      }
+
+      if (npStatus === "failed" || npStatus === "refunded") {
+        await tx
+          .update(depositIntents)
+          .set({
+            status: "failed",
+            lastNpPaymentStatus: npStatus,
+            updatedAt: now,
+          })
+          .where(and(eq(depositIntents.id, intent.id), ne(depositIntents.status, "credited")));
+        return;
+      }
+
+      if (npStatus === "expired") {
+        await tx
+          .update(depositIntents)
+          .set({
+            status: "expired",
+            lastNpPaymentStatus: npStatus,
+            updatedAt: now,
+          })
+          .where(and(eq(depositIntents.id, intent.id), ne(depositIntents.status, "credited")));
+        return;
+      }
+
+      await tx
+        .update(depositIntents)
+        .set({
+          lastNpPaymentStatus: npStatus || null,
+          updatedAt: now,
+        })
+        .where(eq(depositIntents.id, intent.id));
+    });
+
+    return { ok: true };
+  });
+}

@@ -160,7 +160,20 @@
     "walletConnected": "Wallet connected",
     "telegram": "Telegram user",
     "sessionWait": "Waiting for Telegram sign-in…",
-    "sessionWaitTimeout": "Telegram sign-in timed out. Close the mini app and open it again."
+    "sessionWaitTimeout": "Telegram sign-in timed out. Close the mini app and open it again.",
+    "billingTitle": "Account credits (USD)",
+    "billingBalance": "Balance",
+    "billingAmountUsd": "Top-up amount (USD)",
+    "billingPayCurrencyOptional": "Pay currency (optional)",
+    "billingCreateInvoice": "Create crypto invoice",
+    "billingRefreshStatus": "Refresh payment status",
+    "billingPayTo": "Send to address",
+    "billingPayAmount": "Amount to send",
+    "billingOpenInvoice": "Open invoice page",
+    "billingNotConfigured": "Billing is not configured on the server (NOWPayments / API URL).",
+    "billingInvalidAmount": "Enter a valid positive amount.",
+    "billingInvoiceCreated": "Invoice created. Pay from your wallet, then refresh status.",
+    "billingStatus": "Deposit status: {{status}}"
   },
   "errors": {
     "generic": "Something went wrong"
