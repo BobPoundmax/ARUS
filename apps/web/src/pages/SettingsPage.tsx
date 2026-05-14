@@ -73,6 +73,64 @@ export function SettingsPage() {
 
   /** Prevents an older min-top-up fetch from overwriting state after the user picks another coin/network. */
   const minTopUpRequestGenRef = useRef(0);
+  const minTopUpAbortRef = useRef<AbortController | null>(null);
+  const billingMinTopUpUsdRef = useRef(1);
+
+  useEffect(() => {
+    billingMinTopUpUsdRef.current = billingMinTopUpUsd;
+  }, [billingMinTopUpUsd]);
+
+  const fetchMinTopUpForPayCode = useCallback((payRaw: string) => {
+    const pay = payRaw.trim().toLowerCase();
+    if (!pay) return;
+    minTopUpAbortRef.current?.abort();
+    const ac = new AbortController();
+    minTopUpAbortRef.current = ac;
+    const requestId = ++minTopUpRequestGenRef.current;
+    const isStale = () => requestId !== minTopUpRequestGenRef.current || ac.signal.aborted;
+
+    void (async () => {
+      const path = `/billing/nowpayments/min-top-up-usd?pay_currency=${encodeURIComponent(pay)}`;
+      const applyFloor = () => {
+        if (isStale()) return;
+        const floor = billingMinTopUpUsdRef.current;
+        setResolvedMinTopUpUsd(floor);
+        setTopUpAmount(formatTopUpUsdInput(floor));
+      };
+      try {
+        let res = await apiFetch(path, { signal: ac.signal });
+        if (res.status === 401) {
+          if (!(await waitUntilMeAuthorized(22_000)) || isStale()) return;
+          res = await apiFetch(path, { signal: ac.signal });
+        }
+        if (isStale()) return;
+        if (res.status === 503) {
+          applyFloor();
+          return;
+        }
+        if (!res.ok) {
+          applyFloor();
+          return;
+        }
+        const d = (await res.json()) as { minTopUpUsd?: number };
+        if (isStale()) return;
+        const floor = billingMinTopUpUsdRef.current;
+        const minUsd = Number.isFinite(d.minTopUpUsd ?? NaN) ? (d.minTopUpUsd as number) : floor;
+        setResolvedMinTopUpUsd(minUsd);
+        setTopUpAmount(formatTopUpUsdInput(minUsd));
+      } catch {
+        if (isStale()) return;
+        applyFloor();
+      }
+    })();
+  }, []);
+
+  useEffect(
+    () => () => {
+      minTopUpAbortRef.current?.abort();
+    },
+    [],
+  );
 
   const refreshMe = useCallback(async () => {
     setMeLoading(true);
@@ -162,33 +220,44 @@ export function SettingsPage() {
       }
       setSelectedNetworkId(netId);
       setSelectedPayCurrency(pay);
+      if (pay) fetchMinTopUpForPayCode(pay);
     } catch (e) {
       setCurrenciesError(e instanceof Error ? e.message : String(e));
       setCurrencyNetworks([]);
     } finally {
       setCurrenciesLoading(false);
     }
-  }, [t]);
+  }, [t, fetchMinTopUpForPayCode]);
+
+  const billingSettingsLoadKeyRef = useRef<string | null>(null);
 
   useEffect(() => {
     if (meLoading) return;
-    void loadCurrencies(false);
-  }, [meLoading, loadCurrencies]);
+    if (location.pathname !== "/settings") return;
+    const navKey = `${location.pathname}:${location.key}`;
+    if (billingSettingsLoadKeyRef.current === navKey) return;
+    billingSettingsLoadKeyRef.current = navKey;
+    void loadCurrencies(true);
+  }, [meLoading, location.pathname, location.key, loadCurrencies]);
 
   useEffect(() => {
     if (currencyNetworks.length === 0) return;
     if (!selectedNetworkId || !currencyNetworks.some((n) => n.id === selectedNetworkId)) {
       const first = currencyNetworks[0]!;
+      const nextPay = first.coins[0]?.code ?? "";
       setSelectedNetworkId(first.id);
-      setSelectedPayCurrency(first.coins[0]?.code ?? "");
+      setSelectedPayCurrency(nextPay);
+      if (nextPay) fetchMinTopUpForPayCode(nextPay);
       return;
     }
     const net = currencyNetworks.find((n) => n.id === selectedNetworkId);
     if (!net || net.coins.length === 0) return;
     if (!selectedPayCurrency || !net.coins.some((c) => c.code === selectedPayCurrency)) {
-      setSelectedPayCurrency(net.coins[0]!.code);
+      const next = net.coins[0]!.code;
+      setSelectedPayCurrency(next);
+      fetchMinTopUpForPayCode(next);
     }
-  }, [currencyNetworks, selectedNetworkId, selectedPayCurrency]);
+  }, [currencyNetworks, selectedNetworkId, selectedPayCurrency, fetchMinTopUpForPayCode]);
 
   useEffect(() => {
     if (location.hash !== "#account-credits") return;
@@ -196,56 +265,6 @@ export function SettingsPage() {
     if (!el) return;
     queueMicrotask(() => el.scrollIntoView({ behavior: "smooth", block: "start" }));
   }, [location.hash]);
-
-  useEffect(() => {
-    if (currenciesLoading || currencyNetworks.length === 0 || !selectedPayCurrency) return;
-    const ac = new AbortController();
-    const pay = selectedPayCurrency.trim().toLowerCase();
-    if (!pay) return;
-    const requestId = ++minTopUpRequestGenRef.current;
-    const isStale = () => requestId !== minTopUpRequestGenRef.current || ac.signal.aborted;
-
-    void (async () => {
-      const path = `/billing/nowpayments/min-top-up-usd?pay_currency=${encodeURIComponent(pay)}`;
-      const applyFloor = () => {
-        if (isStale()) return;
-        setResolvedMinTopUpUsd(billingMinTopUpUsd);
-        setTopUpAmount(formatTopUpUsdInput(billingMinTopUpUsd));
-      };
-      try {
-        let res = await apiFetch(path, { signal: ac.signal });
-        if (res.status === 401) {
-          if (!(await waitUntilMeAuthorized(22_000)) || isStale()) return;
-          res = await apiFetch(path, { signal: ac.signal });
-        }
-        if (isStale()) return;
-        if (res.status === 503) {
-          applyFloor();
-          return;
-        }
-        if (!res.ok) {
-          applyFloor();
-          return;
-        }
-        const d = (await res.json()) as { minTopUpUsd?: number };
-        if (isStale()) return;
-        const minUsd = Number.isFinite(d.minTopUpUsd ?? NaN) ? (d.minTopUpUsd as number) : billingMinTopUpUsd;
-        setResolvedMinTopUpUsd(minUsd);
-        setTopUpAmount(formatTopUpUsdInput(minUsd));
-      } catch {
-        if (isStale()) return;
-        applyFloor();
-      }
-    })();
-
-    return () => ac.abort();
-  }, [
-    billingMinTopUpUsd,
-    selectedNetworkId,
-    selectedPayCurrency,
-    currenciesLoading,
-    currencyNetworks.length,
-  ]);
 
   const isPkConnected = wallet?.mode === "pk";
   const showWalletSetup = !meLoading && !wallet && !isPkConnected;
@@ -612,7 +631,9 @@ export function SettingsPage() {
                   const id = e.target.value;
                   setSelectedNetworkId(id);
                   const net = currencyNetworks.find((n) => n.id === id);
-                  setSelectedPayCurrency(net?.coins[0]?.code ?? "");
+                  const nextPay = net?.coins[0]?.code ?? "";
+                  setSelectedPayCurrency(nextPay);
+                  if (nextPay) fetchMinTopUpForPayCode(nextPay);
                 }}
               >
                 {currencyNetworks.map((n) => (
@@ -627,7 +648,11 @@ export function SettingsPage() {
               <select
                 value={selectedPayCurrency}
                 disabled={topUpBusy || currenciesLoading || !selectedNetworkId}
-                onChange={(e) => setSelectedPayCurrency(e.target.value)}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  setSelectedPayCurrency(v);
+                  fetchMinTopUpForPayCode(v);
+                }}
               >
                 {(currencyNetworks.find((n) => n.id === selectedNetworkId)?.coins ?? []).map((c) => (
                   <option key={c.code} value={c.code}>
@@ -658,16 +683,6 @@ export function SettingsPage() {
                   onClick={() => void refreshDepositStatus()}
                 >
                   {t("settings.billingRefreshStatus")}
-                </button>
-              ) : null}
-              {currencyNetworks.length > 0 ? (
-                <button
-                  type="button"
-                  style={{ marginLeft: "0.5rem" }}
-                  disabled={currenciesLoading}
-                  onClick={() => void loadCurrencies(true)}
-                >
-                  {t("settings.billingRefreshCurrencies")}
                 </button>
               ) : null}
             </p>
