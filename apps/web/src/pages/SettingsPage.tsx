@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { privateKeyToAccount } from "viem/accounts";
@@ -70,6 +70,9 @@ export function SettingsPage() {
     payCurrency: string;
     invoiceUrl: string | null;
   } | null>(null);
+
+  /** Prevents an older min-top-up fetch from overwriting state after the user picks another coin/network. */
+  const minTopUpRequestGenRef = useRef(0);
 
   const refreshMe = useCallback(async () => {
     setMeLoading(true);
@@ -199,20 +202,23 @@ export function SettingsPage() {
     const ac = new AbortController();
     const pay = selectedPayCurrency.trim().toLowerCase();
     if (!pay) return;
+    const requestId = ++minTopUpRequestGenRef.current;
+    const isStale = () => requestId !== minTopUpRequestGenRef.current || ac.signal.aborted;
 
     void (async () => {
       const path = `/billing/nowpayments/min-top-up-usd?pay_currency=${encodeURIComponent(pay)}`;
       const applyFloor = () => {
+        if (isStale()) return;
         setResolvedMinTopUpUsd(billingMinTopUpUsd);
         setTopUpAmount(formatTopUpUsdInput(billingMinTopUpUsd));
       };
       try {
         let res = await apiFetch(path, { signal: ac.signal });
         if (res.status === 401) {
-          if (!(await waitUntilMeAuthorized(22_000)) || ac.signal.aborted) return;
+          if (!(await waitUntilMeAuthorized(22_000)) || isStale()) return;
           res = await apiFetch(path, { signal: ac.signal });
         }
-        if (ac.signal.aborted) return;
+        if (isStale()) return;
         if (res.status === 503) {
           applyFloor();
           return;
@@ -222,11 +228,12 @@ export function SettingsPage() {
           return;
         }
         const d = (await res.json()) as { minTopUpUsd?: number };
+        if (isStale()) return;
         const minUsd = Number.isFinite(d.minTopUpUsd ?? NaN) ? (d.minTopUpUsd as number) : billingMinTopUpUsd;
         setResolvedMinTopUpUsd(minUsd);
         setTopUpAmount(formatTopUpUsdInput(minUsd));
       } catch {
-        if (ac.signal.aborted) return;
+        if (isStale()) return;
         applyFloor();
       }
     })();
@@ -234,6 +241,7 @@ export function SettingsPage() {
     return () => ac.abort();
   }, [
     billingMinTopUpUsd,
+    selectedNetworkId,
     selectedPayCurrency,
     currenciesLoading,
     currencyNetworks.length,
