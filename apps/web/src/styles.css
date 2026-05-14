@@ -80,6 +80,27 @@ button:not(.primary) {
   background: var(--arus-surface);
 }
 
+.app-header-brand {
+  display: flex;
+  align-items: center;
+  gap: 0.65rem;
+  flex: 1;
+  min-width: 0;
+}
+
+.header-usd-credits {
+  font-size: 0.875rem;
+  font-weight: 600;
+  text-decoration: none;
+  color: var(--arus-accent);
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.header-usd-credits:hover {
+  text-decoration: underline;
+}
+
 .app-header a.logo {
   font-weight: 700;
   text-decoration: none;
@@ -89,6 +110,8 @@ button:not(.primary) {
 .app-nav {
   display: flex;
   gap: 0.5rem;
+  margin-left: auto;
+  flex-shrink: 0;
 }
 
 .app-nav a {

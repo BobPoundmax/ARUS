@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
-import { NavLink, Outlet } from "react-router-dom";
+import { NavLink, Outlet, Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { CHAIN_REGISTRY, SUPPORTED_CHAIN_IDS } from "@arus/contracts";
 import { useTelegram } from "../hooks/useTelegram";
@@ -14,6 +14,7 @@ import {
 } from "../lib/api";
 import { writeCachedPkWallet } from "../lib/walletCache";
 import { MiddleEllipsisCode } from "../components/MiddleEllipsisCode";
+import { formatUsdCreditHeader2dp } from "../lib/billingFormat";
 
 const DEFAULT_CHAIN_ID = 8453;
 const SUPPORTED_UI_CHAIN_IDS = SUPPORTED_CHAIN_IDS as readonly number[];
@@ -36,6 +37,7 @@ export function AppLayout() {
   const { user } = useTelegram();
   const [chainId, setChainId] = useState(DEFAULT_CHAIN_ID);
   const [nativeWei, setNativeWei] = useState<string | null>(null);
+  const [usdCreditBalance, setUsdCreditBalance] = useState<string | null>(null);
   const [executorAddress, setExecutorAddress] = useState<string | null>(null);
   const [balanceState, setBalanceState] = useState<"loading" | "ready" | "no_wallet" | "error">(
     "loading",
@@ -66,13 +68,16 @@ export function AppLayout() {
           writeCachedPkWallet(null);
           setExecutorAddress(null);
           clearNativeWei();
+          setUsdCreditBalance(null);
           setBalanceState("error");
           return;
         }
         const me = (await meRes.json()) as {
           profile?: { uiDefaultChainId?: number } | null;
           wallet?: { mode: string; executorAddress: string } | null;
+          billing?: { usdCreditBalance: string };
         };
+        setUsdCreditBalance(me.billing?.usdCreditBalance ?? null);
         const selectedChainIdRaw = me.profile?.uiDefaultChainId ?? DEFAULT_CHAIN_ID;
         const selectedChainId = isSupportedChainId(selectedChainIdRaw)
           ? selectedChainIdRaw
@@ -201,9 +206,18 @@ export function AppLayout() {
   return (
     <div className="app-shell">
       <header className="app-header">
-        <NavLink className="logo" to="/positions">
-          {t("header.brand")}
-        </NavLink>
+        <div className="app-header-brand">
+          <NavLink className="logo" to="/positions">
+            {t("header.brand")}
+          </NavLink>
+          <Link
+            className="header-usd-credits"
+            to="/settings#account-credits"
+            title={t("header.usdCreditsTitle")}
+          >
+            {t("header.usdCreditsAmount", { amount: formatUsdCreditHeader2dp(usdCreditBalance) })}
+          </Link>
+        </div>
         <nav className="app-nav">
           <NavLink
             to="/positions"

@@ -11,8 +11,8 @@
 
 ## Top-up flow (Mini App)
 
-1. The app calls **`GET /billing/nowpayments/currency-options`** (authenticated) to load networks and coins. The API reads **`GET /v1/full-currencies`** from NOWPayments (or falls back to **`GET /v1/currencies`** if needed), then groups rows by `network`.
-2. The user picks **network**, then **coin** (`pay_currency` code such as `usdtbsc`), enters **USD amount**, then **`POST /billing/deposit-intents`** creates the invoice.
+1. The app calls **`GET /billing/nowpayments/currency-options`** (authenticated) to load networks and coins. The API reads **`GET /v1/full-currencies`** from NOWPayments (or falls back to **`GET /v1/currencies`** if needed), **filters currencies to ARUS-supported EVM chains** (same `chainId`s as the app: Ethereum, Base, Optimism, Arbitrum One, Polygon), optionally intersects with **`NOWPAYMENTS_ALLOWED_PAY_CURRENCIES`**, then groups rows by `network`. The JSON includes **`minTopUpUsd`** and **`maxTopUpUsd`** (from env) so the client can default the top-up field to the minimum.
+2. The user picks **network**, then **coin** (`pay_currency` code such as `usdterc20`), enters **USD amount**, then **`POST /billing/deposit-intents`** creates the invoice.
 3. Prefer paying via **`invoice_url`**: primary action **“Pay in browser”** uses Telegram `openLink` when available; a normal link is kept as fallback. Embedding NOWPayments in an iframe often fails due to `X-Frame-Options`; use their **Payment widget** docs only if you confirm it works inside Telegram WebView.
 
 ## IPN (webhook) payload
@@ -50,8 +50,8 @@ Optional:
 | Variable | Default | Purpose |
 |----------|---------|---------|
 | `NOWPAYMENTS_API_BASE` | `https://api.nowpayments.io/v1` | Override for testing |
-| `NOWPAYMENTS_DEFAULT_PAY_CURRENCY` | `usdtbsc` | Default selection in currency-options when that code exists |
-| `NOWPAYMENTS_ALLOWED_PAY_CURRENCIES` | _(empty)_ | Comma-separated `pay_currency` codes to **limit** the picker (e.g. `usdtbsc,usdttrc20`) |
+| `NOWPAYMENTS_DEFAULT_PAY_CURRENCY` | `usdtbsc` | Default selection in currency-options when that code exists **after** chain filtering (prefer an on-app-chain code, e.g. `usdterc20` or `usdtmatic`) |
+| `NOWPAYMENTS_ALLOWED_PAY_CURRENCIES` | _(empty)_ | Comma-separated `pay_currency` codes to **further limit** the picker after the app’s chain filter (e.g. `usdterc20,usdtmatic`) |
 | `NOWPAYMENTS_MIN_TOPUP_USD` | `1` | Minimum invoice amount in USD |
 | `NOWPAYMENTS_MAX_TOPUP_USD` | `50000` | Maximum invoice amount in USD |
 

@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { privateKeyToAccount } from "viem/accounts";
 import { useTelegram } from "../hooks/useTelegram";
@@ -14,6 +15,7 @@ import {
 import { writeCachedPkWallet } from "../lib/walletCache";
 import { MiddleEllipsisCode } from "../components/MiddleEllipsisCode";
 import { getWcFirstAccount, initWcProvider, requestWcSessionJson } from "../lib/walletconnect";
+import { formatTopUpUsdInput, formatUsdCreditSettingsUpTo6dp } from "../lib/billingFormat";
 
 type MeWallet = { mode: string; executorAddress: string } | null;
 type MeProfile = { uiDefaultChainId?: number } | null;
@@ -26,6 +28,8 @@ type CurrencyOptionsResponse = {
   networks: BillingNetworkOption[];
   defaultNetworkId: string | null;
   defaultPayCurrency: string | null;
+  minTopUpUsd?: number;
+  maxTopUpUsd?: number;
 };
 
 function normalizePrivateKeyInput(raw: string): `0x${string}` | null {
@@ -37,6 +41,7 @@ function normalizePrivateKeyInput(raw: string): `0x${string}` | null {
 
 export function SettingsPage() {
   const { t } = useTranslation();
+  const location = useLocation();
   const { user, webApp } = useTelegram();
   const [pk, setPk] = useState("");
   const [pkAccepted, setPkAccepted] = useState(false);
@@ -48,6 +53,8 @@ export function SettingsPage() {
   const [uiChainId, setUiChainId] = useState(8453);
   const [usdCreditBalance, setUsdCreditBalance] = useState<string | null>(null);
   const [topUpAmount, setTopUpAmount] = useState("10");
+  const [billingMinTopUpUsd, setBillingMinTopUpUsd] = useState(1);
+  const [billingMaxTopUpUsd, setBillingMaxTopUpUsd] = useState(50_000);
   const [currencyNetworks, setCurrencyNetworks] = useState<BillingNetworkOption[]>([]);
   const [selectedNetworkId, setSelectedNetworkId] = useState("");
   const [selectedPayCurrency, setSelectedPayCurrency] = useState("");
@@ -62,6 +69,8 @@ export function SettingsPage() {
     payCurrency: string;
     invoiceUrl: string | null;
   } | null>(null);
+
+  const topUpMinSyncKeyRef = useRef<string>("");
 
   const refreshMe = useCallback(async () => {
     setMeLoading(true);
@@ -138,6 +147,8 @@ export function SettingsPage() {
       }
       const data = (await res.json()) as CurrencyOptionsResponse;
       setCurrencyNetworks(data.networks);
+      setBillingMinTopUpUsd(Number.isFinite(data.minTopUpUsd ?? NaN) ? (data.minTopUpUsd as number) : 1);
+      setBillingMaxTopUpUsd(Number.isFinite(data.maxTopUpUsd ?? NaN) ? (data.maxTopUpUsd as number) : 50_000);
       const netId = data.defaultNetworkId ?? data.networks[0]?.id ?? "";
       let pay = "";
       if (data.defaultPayCurrency && data.networks.some((n) => n.coins.some((c) => c.code === data.defaultPayCurrency))) {
@@ -174,6 +185,27 @@ export function SettingsPage() {
       setSelectedPayCurrency(net.coins[0]!.code);
     }
   }, [currencyNetworks, selectedNetworkId, selectedPayCurrency]);
+
+  useEffect(() => {
+    if (location.hash !== "#account-credits") return;
+    const el = document.getElementById("account-credits");
+    if (!el) return;
+    queueMicrotask(() => el.scrollIntoView({ behavior: "smooth", block: "start" }));
+  }, [location.hash]);
+
+  useEffect(() => {
+    if (currenciesLoading || currencyNetworks.length === 0 || !selectedPayCurrency) return;
+    const key = `${billingMinTopUpUsd}|${selectedNetworkId}|${selectedPayCurrency}`;
+    if (topUpMinSyncKeyRef.current === key) return;
+    topUpMinSyncKeyRef.current = key;
+    setTopUpAmount(formatTopUpUsdInput(billingMinTopUpUsd));
+  }, [
+    billingMinTopUpUsd,
+    selectedNetworkId,
+    selectedPayCurrency,
+    currenciesLoading,
+    currencyNetworks.length,
+  ]);
 
   const isPkConnected = wallet?.mode === "pk";
   const showWalletSetup = !meLoading && !wallet && !isPkConnected;
@@ -372,6 +404,12 @@ export function SettingsPage() {
         setTopUpMessage(t("settings.billingInvalidAmount"));
         return;
       }
+      if (priceAmountUsd < billingMinTopUpUsd || priceAmountUsd > billingMaxTopUpUsd) {
+        setTopUpMessage(
+          t("settings.billingAmountOutOfRange", { min: billingMinTopUpUsd, max: billingMaxTopUpUsd }),
+        );
+        return;
+      }
       const payCur = selectedPayCurrency.trim().toLowerCase();
       if (!payCur) {
         setTopUpMessage(t("settings.billingPickCoin"));
@@ -447,6 +485,7 @@ export function SettingsPage() {
       const d = (await res.json()) as { status: string };
       setTopUpMessage(t("settings.billingStatus", { status: d.status }));
       await refreshMe();
+      notifyNativeBalanceRefresh();
     } finally {
       setTopUpBusy(false);
     }
@@ -505,7 +544,7 @@ export function SettingsPage() {
         {wcStatus ? <p className="muted">{wcStatus}</p> : null}
       </div>
 
-      <div className="card stack">
+      <div className="card stack" id="account-credits">
         <div className="muted">{t("settings.billingTitle")}</div>
         {meLoading ? (
           <p className="muted">{t("settings.walletLoading")}</p>
@@ -514,7 +553,7 @@ export function SettingsPage() {
             <p>
               <strong>{t("settings.billingBalance")}</strong>{" "}
               {usdCreditBalance !== null ? (
-                <span>{usdCreditBalance} USD</span>
+                <span>{formatUsdCreditSettingsUpTo6dp(usdCreditBalance)} USD</span>
               ) : (
                 <span className="muted">—</span>
               )}

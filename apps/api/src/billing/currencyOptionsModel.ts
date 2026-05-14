@@ -4,6 +4,8 @@ export type BillingCurrencyOptionsPayload = {
   networks: BillingNetworkOption[];
   defaultNetworkId: string | null;
   defaultPayCurrency: string | null;
+  minTopUpUsd: number;
+  maxTopUpUsd: number;
 };
 
 export type FlatCurrencyRow = { code: string; name: string; network: string };

@@ -9,6 +9,7 @@ import {
   pickBillingDefaults,
   rowsFromPlainCodes,
 } from "./currencyOptionsModel.js";
+import { filterBillingRowsForSupportedChains } from "./billingChainFilter.js";
 
 export type { BillingCoinOption, BillingCurrencyOptionsPayload, BillingNetworkOption } from "./currencyOptionsModel.js";
 
@@ -35,12 +36,16 @@ export async function getBillingCurrencyOptions(
     rows = rowsFromPlainCodes(await nowpaymentsGetCurrenciesList(env));
   }
 
+  rows = filterBillingRowsForSupportedChains(rows);
+
   const { networks, validCodes } = buildNetworkPayload(rows, allowlist);
   const defaults = pickBillingDefaults(env.NOWPAYMENTS_DEFAULT_PAY_CURRENCY, networks, validCodes);
   const payload: BillingCurrencyOptionsPayload = {
     networks,
     defaultNetworkId: defaults.defaultNetworkId,
     defaultPayCurrency: defaults.defaultPayCurrency,
+    minTopUpUsd: env.NOWPAYMENTS_MIN_TOPUP_USD,
+    maxTopUpUsd: env.NOWPAYMENTS_MAX_TOPUP_USD,
   };
 
   cache = {

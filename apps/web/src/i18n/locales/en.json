@@ -7,7 +7,9 @@
     "balanceLoading": "Loading…",
     "balanceNoWallet": "No wallet",
     "balanceError": "Unavailable",
-    "chainUpdateError": "Failed to update network"
+    "chainUpdateError": "Failed to update network",
+    "usdCreditsTitle": "Account credits — open top-up",
+    "usdCreditsAmount": "{{amount}} USD"
   },
   "nav": {
     "positions": "Positions",
@@ -179,6 +181,7 @@
     "billingOpenInvoice": "Open invoice page",
     "billingNotConfigured": "Billing is not configured on the server (NOWPayments / API URL).",
     "billingInvalidAmount": "Enter a valid positive amount.",
+    "billingAmountOutOfRange": "Amount must be between {{min}} and {{max}} USD.",
     "billingInvoiceCreated": "Invoice created. Pay from your wallet, then refresh status.",
     "billingStatus": "Deposit status: {{status}}"
   },

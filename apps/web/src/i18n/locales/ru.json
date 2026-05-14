@@ -7,7 +7,9 @@
     "balanceLoading": "Загрузка…",
     "balanceNoWallet": "Нет кошелька",
     "balanceError": "Недоступно",
-    "chainUpdateError": "Не удалось сменить сеть"
+    "chainUpdateError": "Не удалось сменить сеть",
+    "usdCreditsTitle": "Кредиты — пополнение",
+    "usdCreditsAmount": "{{amount}} USD"
   },
   "nav": {
     "positions": "Позиции",
@@ -179,6 +181,7 @@
     "billingOpenInvoice": "Открыть страницу счёта",
     "billingNotConfigured": "Биллинг на сервере не настроен (NOWPayments / URL API).",
     "billingInvalidAmount": "Введите корректную положительную сумму.",
+    "billingAmountOutOfRange": "Сумма должна быть от {{min}} до {{max}} USD.",
     "billingInvoiceCreated": "Счёт создан. Оплатите из кошелька, затем обновите статус.",
     "billingStatus": "Статус депозита: {{status}}"
   },
