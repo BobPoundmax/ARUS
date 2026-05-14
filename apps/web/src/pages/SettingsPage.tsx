@@ -205,6 +205,22 @@ export function SettingsPage() {
     const requestId = ++minTopUpRequestGenRef.current;
     const isStale = () => requestId !== minTopUpRequestGenRef.current || ac.signal.aborted;
 
+    // #region agent log
+    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2d8b1d" },
+      body: JSON.stringify({
+        sessionId: "2d8b1d",
+        runId: "pre-fix",
+        hypothesisId: "H1",
+        location: "SettingsPage.tsx:minTopUpEffect:start",
+        message: "min-top-up effect run",
+        data: { requestId, selectedNetworkId, selectedPayCurrency, pay },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
+
     void (async () => {
       const path = `/billing/nowpayments/min-top-up-usd?pay_currency=${encodeURIComponent(pay)}`;
       const applyFloor = () => {
@@ -230,6 +246,21 @@ export function SettingsPage() {
         const d = (await res.json()) as { minTopUpUsd?: number };
         if (isStale()) return;
         const minUsd = Number.isFinite(d.minTopUpUsd ?? NaN) ? (d.minTopUpUsd as number) : billingMinTopUpUsd;
+        // #region agent log
+        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2d8b1d" },
+          body: JSON.stringify({
+            sessionId: "2d8b1d",
+            runId: "pre-fix",
+            hypothesisId: "H2",
+            location: "SettingsPage.tsx:minTopUpEffect:success",
+            message: "min-top-up API ok, before setState",
+            data: { requestId, pay, minUsd, staleAfterJson: isStale() },
+            timestamp: Date.now(),
+          }),
+        }).catch(() => {});
+        // #endregion
         setResolvedMinTopUpUsd(minUsd);
         setTopUpAmount(formatTopUpUsdInput(minUsd));
       } catch {
@@ -612,7 +643,23 @@ export function SettingsPage() {
                   const id = e.target.value;
                   setSelectedNetworkId(id);
                   const net = currencyNetworks.find((n) => n.id === id);
-                  setSelectedPayCurrency(net?.coins[0]?.code ?? "");
+                  const nextPay = net?.coins[0]?.code ?? "";
+                  // #region agent log
+                  fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2d8b1d" },
+                    body: JSON.stringify({
+                      sessionId: "2d8b1d",
+                      runId: "pre-fix",
+                      hypothesisId: "H1",
+                      location: "SettingsPage.tsx:networkSelect:onChange",
+                      message: "network changed",
+                      data: { networkId: id, nextPay, coinCount: net?.coins?.length ?? 0 },
+                      timestamp: Date.now(),
+                    }),
+                  }).catch(() => {});
+                  // #endregion
+                  setSelectedPayCurrency(nextPay);
                 }}
               >
                 {currencyNetworks.map((n) => (
@@ -627,7 +674,25 @@ export function SettingsPage() {
               <select
                 value={selectedPayCurrency}
                 disabled={topUpBusy || currenciesLoading || !selectedNetworkId}
-                onChange={(e) => setSelectedPayCurrency(e.target.value)}
+                onChange={(e) => {
+                  const v = e.target.value;
+                  // #region agent log
+                  fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2d8b1d" },
+                    body: JSON.stringify({
+                      sessionId: "2d8b1d",
+                      runId: "pre-fix",
+                      hypothesisId: "H1",
+                      location: "SettingsPage.tsx:coinSelect:onChange",
+                      message: "coin changed",
+                      data: { nextPayCurrency: v },
+                      timestamp: Date.now(),
+                    }),
+                  }).catch(() => {});
+                  // #endregion
+                  setSelectedPayCurrency(v);
+                }}
               >
                 {(currencyNetworks.find((n) => n.id === selectedNetworkId)?.coins ?? []).map((c) => (
                   <option key={c.code} value={c.code}>
