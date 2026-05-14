@@ -29,24 +29,7 @@ export async function resolveEffectiveMinTopUpUsdForPayCurrency(env: Env, payCur
     currency_to: code,
   });
   const npMin = parseMinAmountFromNowpaymentsResponse(body);
-  const effective = mergeEffectiveMinTopUpUsd(envFloor, npMin);
-  // #region agent log
-  const rawMin = body.min_amount;
-  fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2d8b1d" },
-    body: JSON.stringify({
-      sessionId: "2d8b1d",
-      runId: "pre-fix",
-      hypothesisId: "H4",
-      location: "effectiveMinTopUpUsd.ts:resolveEffectiveMinTopUpUsdForPayCurrency",
-      message: "NP min-amount merged",
-      data: { code, envFloor, npMin, effective, rawMinType: typeof rawMin },
-      timestamp: Date.now(),
-    }),
-  }).catch(() => {});
-  // #endregion
-  return effective;
+  return mergeEffectiveMinTopUpUsd(envFloor, npMin);
 }
 
 /** Reserved for symmetry with currency list refresh; min amounts are not cached server-side. */

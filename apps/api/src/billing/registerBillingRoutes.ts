@@ -77,21 +77,6 @@ export function registerBillingRoutes(
           return reply.status(400).send({ error: "invalid_pay_currency" });
         }
         const minTopUpUsd = await resolveEffectiveMinTopUpUsdForPayCurrency(env, payCurrency);
-        // #region agent log
-        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2d8b1d" },
-          body: JSON.stringify({
-            sessionId: "2d8b1d",
-            runId: "pre-fix",
-            hypothesisId: "H4",
-            location: "registerBillingRoutes.ts:GET_min-top-up-usd",
-            message: "resolved min top-up",
-            data: { payCurrency, minTopUpUsd },
-            timestamp: Date.now(),
-          }),
-        }).catch(() => {});
-        // #endregion
         return { minTopUpUsd };
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
