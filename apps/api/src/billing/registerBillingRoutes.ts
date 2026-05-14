@@ -7,6 +7,7 @@ import { accountLedgerEntries, depositIntents } from "../db/schema.js";
 import type { Env } from "../lib/env.js";
 import { isBillingConfigured } from "./billingEnv.js";
 import { getBillingCurrencyOptions, invalidateBillingCurrencyOptionsCache } from "./currencyOptions.js";
+import { resolveEffectiveMinTopUpUsdForPayCurrency } from "./effectiveMinTopUpUsd.js";
 import { nowpaymentsCreatePayment } from "./nowpaymentsClient.js";
 import {
   npPaymentIdFromBody,
@@ -55,6 +56,36 @@ export function registerBillingRoutes(
     },
   );
 
+  app.get(
+    "/billing/nowpayments/min-top-up-usd",
+    { preHandler: requireUser },
+    async (req, reply) => {
+      if (!env.NOWPAYMENTS_API_KEY) {
+        return reply.status(503).send({ error: "billing_not_configured" });
+      }
+      const q = req.query as { pay_currency?: string };
+      const payCurrency = typeof q.pay_currency === "string" ? q.pay_currency.trim().toLowerCase() : "";
+      if (!payCurrency) {
+        return reply.status(400).send({ error: "missing_pay_currency" });
+      }
+      try {
+        const { validCodes } = await getBillingCurrencyOptions(env, false);
+        if (validCodes.size === 0) {
+          return reply.status(503).send({ error: "no_pay_currencies_available" });
+        }
+        if (!validCodes.has(payCurrency)) {
+          return reply.status(400).send({ error: "invalid_pay_currency" });
+        }
+        const minTopUpUsd = await resolveEffectiveMinTopUpUsdForPayCurrency(env, payCurrency);
+        return { minTopUpUsd };
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        app.log.warn({ err: msg }, "nowpayments_min_top_up_usd_failed");
+        return reply.status(502).send({ error: "min_top_up_usd_failed", detail: msg.slice(0, 400) });
+      }
+    },
+  );
+
   app.post(
     "/billing/deposit-intents",
     { preHandler: requireUser },
@@ -65,12 +96,8 @@ export function registerBillingRoutes(
       const parsed = depositBodySchema.safeParse(req.body);
       if (!parsed.success) return reply.status(400).send({ error: "invalid_body" });
 
-      const min = env.NOWPAYMENTS_MIN_TOPUP_USD;
       const max = env.NOWPAYMENTS_MAX_TOPUP_USD;
       const amt = parsed.data.priceAmountUsd;
-      if (amt < min || amt > max) {
-        return reply.status(400).send({ error: "amount_out_of_range", min, max });
-      }
 
       const expectedStr = toUsdCreditDecimalString(amt);
       const payCurrency = parsed.data.payCurrency.trim().toLowerCase();
@@ -81,6 +108,18 @@ export function registerBillingRoutes(
       }
       if (!validCodes.has(payCurrency)) {
         return reply.status(400).send({ error: "invalid_pay_currency" });
+      }
+
+      let effectiveMin: number;
+      try {
+        effectiveMin = await resolveEffectiveMinTopUpUsdForPayCurrency(env, payCurrency);
+      } catch (e) {
+        const msg = e instanceof Error ? e.message : String(e);
+        app.log.warn({ err: msg }, "nowpayments_effective_min_failed");
+        return reply.status(502).send({ error: "min_top_up_usd_failed", detail: msg.slice(0, 400) });
+      }
+      if (amt < effectiveMin || amt > max) {
+        return reply.status(400).send({ error: "amount_out_of_range", min: effectiveMin, max });
       }
 
       const orderId = randomUUID();

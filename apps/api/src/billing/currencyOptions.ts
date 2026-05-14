@@ -10,6 +10,7 @@ import {
   rowsFromPlainCodes,
 } from "./currencyOptionsModel.js";
 import { tagBillingRowsWithChainId } from "./billingChainFilter.js";
+import { invalidateEffectiveMinTopUpUsdCache } from "./effectiveMinTopUpUsd.js";
 
 export type { BillingCoinOption, BillingCurrencyOptionsPayload, BillingNetworkOption } from "./currencyOptionsModel.js";
 
@@ -58,6 +59,7 @@ export async function getBillingCurrencyOptions(
 
 export function invalidateBillingCurrencyOptionsCache(): void {
   cache = null;
+  invalidateEffectiveMinTopUpUsdCache();
 }
 
 export { parsePayCurrencyAllowlist } from "./currencyOptionsModel.js";

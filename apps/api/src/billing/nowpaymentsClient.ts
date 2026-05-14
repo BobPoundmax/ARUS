@@ -95,3 +95,36 @@ export async function nowpaymentsGetCurrenciesList(env: Env): Promise<string[]> 
   if (Array.isArray(json)) return (json as unknown[]).map((c) => String(c).toLowerCase());
   return [];
 }
+
+export type NowpaymentsMinAmountInput = {
+  currency_from: string;
+  currency_to: string;
+};
+
+/** GET /min-amount — minimum amount for a currency pair (no payment created). */
+export async function nowpaymentsGetMinimumPaymentAmount(
+  env: Env,
+  input: NowpaymentsMinAmountInput,
+): Promise<Record<string, unknown>> {
+  const key = env.NOWPAYMENTS_API_KEY;
+  if (!key) throw new Error("nowpayments_missing_api_key");
+  const base = nowpaymentsApiBase(env);
+  const params = new URLSearchParams({
+    currency_from: input.currency_from.trim().toLowerCase(),
+    currency_to: input.currency_to.trim().toLowerCase(),
+  });
+  const res = await fetch(`${base}/min-amount?${params.toString()}`, {
+    headers: { "x-api-key": key },
+  });
+  const text = await res.text();
+  let json: Record<string, unknown>;
+  try {
+    json = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+  } catch {
+    throw new Error(`nowpayments_min_amount_invalid_json:${res.status}:${text.slice(0, 500)}`);
+  }
+  if (!res.ok) {
+    throw new Error(`nowpayments_min_amount_http_${res.status}:${JSON.stringify(json).slice(0, 800)}`);
+  }
+  return json;
+}

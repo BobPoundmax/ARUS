@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { useLocation } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { privateKeyToAccount } from "viem/accounts";
@@ -54,6 +54,7 @@ export function SettingsPage() {
   const [usdCreditBalance, setUsdCreditBalance] = useState<string | null>(null);
   const [topUpAmount, setTopUpAmount] = useState("10");
   const [billingMinTopUpUsd, setBillingMinTopUpUsd] = useState(1);
+  const [resolvedMinTopUpUsd, setResolvedMinTopUpUsd] = useState(1);
   const [billingMaxTopUpUsd, setBillingMaxTopUpUsd] = useState(50_000);
   const [currencyNetworks, setCurrencyNetworks] = useState<BillingNetworkOption[]>([]);
   const [selectedNetworkId, setSelectedNetworkId] = useState("");
@@ -69,8 +70,6 @@ export function SettingsPage() {
     payCurrency: string;
     invoiceUrl: string | null;
   } | null>(null);
-
-  const topUpMinSyncKeyRef = useRef<string>("");
 
   const refreshMe = useCallback(async () => {
     setMeLoading(true);
@@ -147,7 +146,9 @@ export function SettingsPage() {
       }
       const data = (await res.json()) as CurrencyOptionsResponse;
       setCurrencyNetworks(data.networks);
-      setBillingMinTopUpUsd(Number.isFinite(data.minTopUpUsd ?? NaN) ? (data.minTopUpUsd as number) : 1);
+      const floor = Number.isFinite(data.minTopUpUsd ?? NaN) ? (data.minTopUpUsd as number) : 1;
+      setBillingMinTopUpUsd(floor);
+      setResolvedMinTopUpUsd(floor);
       setBillingMaxTopUpUsd(Number.isFinite(data.maxTopUpUsd ?? NaN) ? (data.maxTopUpUsd as number) : 50_000);
       const netId = data.defaultNetworkId ?? data.networks[0]?.id ?? "";
       let pay = "";
@@ -195,13 +196,44 @@ export function SettingsPage() {
 
   useEffect(() => {
     if (currenciesLoading || currencyNetworks.length === 0 || !selectedPayCurrency) return;
-    const key = `${billingMinTopUpUsd}|${selectedNetworkId}|${selectedPayCurrency}`;
-    if (topUpMinSyncKeyRef.current === key) return;
-    topUpMinSyncKeyRef.current = key;
-    setTopUpAmount(formatTopUpUsdInput(billingMinTopUpUsd));
+    const ac = new AbortController();
+    const pay = selectedPayCurrency.trim().toLowerCase();
+    if (!pay) return;
+
+    void (async () => {
+      const path = `/billing/nowpayments/min-top-up-usd?pay_currency=${encodeURIComponent(pay)}`;
+      const applyFloor = () => {
+        setResolvedMinTopUpUsd(billingMinTopUpUsd);
+        setTopUpAmount(formatTopUpUsdInput(billingMinTopUpUsd));
+      };
+      try {
+        let res = await apiFetch(path, { signal: ac.signal });
+        if (res.status === 401) {
+          if (!(await waitUntilMeAuthorized(22_000)) || ac.signal.aborted) return;
+          res = await apiFetch(path, { signal: ac.signal });
+        }
+        if (ac.signal.aborted) return;
+        if (res.status === 503) {
+          applyFloor();
+          return;
+        }
+        if (!res.ok) {
+          applyFloor();
+          return;
+        }
+        const d = (await res.json()) as { minTopUpUsd?: number };
+        const minUsd = Number.isFinite(d.minTopUpUsd ?? NaN) ? (d.minTopUpUsd as number) : billingMinTopUpUsd;
+        setResolvedMinTopUpUsd(minUsd);
+        setTopUpAmount(formatTopUpUsdInput(minUsd));
+      } catch {
+        if (ac.signal.aborted) return;
+        applyFloor();
+      }
+    })();
+
+    return () => ac.abort();
   }, [
     billingMinTopUpUsd,
-    selectedNetworkId,
     selectedPayCurrency,
     currenciesLoading,
     currencyNetworks.length,
@@ -404,9 +436,9 @@ export function SettingsPage() {
         setTopUpMessage(t("settings.billingInvalidAmount"));
         return;
       }
-      if (priceAmountUsd < billingMinTopUpUsd || priceAmountUsd > billingMaxTopUpUsd) {
+      if (priceAmountUsd < resolvedMinTopUpUsd || priceAmountUsd > billingMaxTopUpUsd) {
         setTopUpMessage(
-          t("settings.billingAmountOutOfRange", { min: billingMinTopUpUsd, max: billingMaxTopUpUsd }),
+          t("settings.billingAmountOutOfRange", { min: resolvedMinTopUpUsd, max: billingMaxTopUpUsd }),
         );
         return;
       }
