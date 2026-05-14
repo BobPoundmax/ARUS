@@ -45,6 +45,27 @@ export function rowsFromPlainCodes(codes: string[]): FlatCurrencyRow[] {
   }));
 }
 
+/**
+ * NOWPayments `full-currencies` rows sometimes include both a short ticker (`currency: usdc`)
+ * and a unique pay slug (`code: usdcbase`). Payment + min-amount APIs need the **unique** slug;
+ * otherwise `usd`→`usdc` resolves to one global minimum for every chain.
+ */
+export function pickPayCodeFromFullCurrencyRow(row: Record<string, unknown>): string {
+  const keys = ["pay_currency", "payment_currency", "currency", "code", "ticker", "id"] as const;
+  const candidates: string[] = [];
+  for (const k of keys) {
+    const v = row[k];
+    if (typeof v === "string" && v.trim().length > 0) candidates.push(v.trim().toLowerCase());
+  }
+  const plausible = candidates.filter(
+    (s) => s.length >= 3 && s.length <= 64 && /^[a-z0-9]+$/.test(s) && !/^\d+$/.test(s),
+  );
+  const pool = plausible.length > 0 ? plausible : candidates;
+  if (pool.length === 0) return "";
+  pool.sort((a, b) => b.length - a.length || a.localeCompare(b));
+  return pool[0]!;
+}
+
 export function extractRowsFromFullCurrencies(data: unknown): FlatCurrencyRow[] {
   let list: unknown[] = [];
   if (Array.isArray(data)) list = data;
@@ -57,8 +78,7 @@ export function extractRowsFromFullCurrencies(data: unknown): FlatCurrencyRow[] 
   for (const item of list) {
     if (!item || typeof item !== "object") continue;
     const row = item as Record<string, unknown>;
-    const codeRaw = row.currency ?? row.ticker ?? row.id;
-    const code = typeof codeRaw === "string" ? codeRaw.trim().toLowerCase() : String(codeRaw ?? "").trim().toLowerCase();
+    const code = pickPayCodeFromFullCurrencyRow(row);
     if (!code) continue;
     const nameRaw = row.name ?? row.pretty_name ?? row.full_name ?? code;
     const name = typeof nameRaw === "string" ? nameRaw.trim() : String(nameRaw);

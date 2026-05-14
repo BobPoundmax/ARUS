@@ -6,9 +6,25 @@ import {
   extractRowsFromFullCurrencies,
   guessNetworkFromPayCode,
   parsePayCurrencyAllowlist,
+  pickPayCodeFromFullCurrencyRow,
   rowsFromPlainCodes,
 } from "../src/billing/currencyOptionsModel.ts";
 import { resolveSupportedChainId, tagBillingRowsWithChainId } from "../src/billing/billingChainFilter.ts";
+
+test("pickPayCodeFromFullCurrencyRow prefers unique slug over short ticker", () => {
+  assert.equal(
+    pickPayCodeFromFullCurrencyRow({ currency: "usdc", code: "usdcbase", name: "USDC", network: "BASE" }),
+    "usdcbase",
+  );
+});
+
+test("extractRowsFromFullCurrencies uses pickPayCodeFromFullCurrencyRow", () => {
+  const rows = extractRowsFromFullCurrencies({
+    currencies: [{ currency: "usdc", code: "usdcarb", name: "USDC", network: "ARBITRUM" }],
+  });
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0]!.code, "usdcarb");
+});
 
 test("parsePayCurrencyAllowlist parses CSV", () => {
   const s = parsePayCurrencyAllowlist(" usdtbsc , USDTTRC20 ");
