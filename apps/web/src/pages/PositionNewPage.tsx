@@ -10,6 +10,8 @@ import {
   MIN_TICK,
 } from "@arus/domain";
 import { apiFetch, ME_SYNCED_EVENT, readApiErrorBody, SESSION_READY_EVENT } from "../lib/api";
+import { IconMenuSelect } from "../components/IconMenuSelect";
+import { TokenWithChainBadge } from "../components/TokenWithChainBadge";
 import { sendWcTransaction } from "../lib/walletconnect";
 
 const UINT256_MAX = (1n << 256n) - 1n;
@@ -851,33 +853,42 @@ export function PositionNewPage() {
       <div className="card stack" style={{ marginTop: "0.75rem" }}>
         <label className="stack">
           <span className="muted">{t("positions.new.tokenA")}</span>
-          <select
+          <IconMenuSelect
+            aria-label={t("positions.new.tokenA")}
             value={tokenASymbol}
-            onChange={(e) => setTokenASymbol(e.target.value as TokenSymbol | "")}
-          >
-            <option value="">{t("positions.new.selectToken")}</option>
-            {chainTokens.map((token) => (
-              <option key={token.symbol} value={token.symbol}>
-                {tokenDisplayLabel(token)}
-              </option>
-            ))}
-          </select>
+            disabled={busy}
+            onChange={(v) => setTokenASymbol((v as TokenSymbol) || "")}
+            options={[
+              { value: "", label: t("positions.new.selectToken") },
+              ...chainTokens.map((token) => ({
+                value: token.symbol,
+                label: tokenDisplayLabel(token),
+                renderLeading: (
+                  <TokenWithChainBadge chainId={meChainId} symbol={token.symbol} size={28} />
+                ),
+              })),
+            ]}
+          />
         </label>
 
         <label className="stack">
           <span className="muted">{t("positions.new.tokenB")}</span>
-          <select
+          <IconMenuSelect
+            aria-label={t("positions.new.tokenB")}
             value={tokenBSymbol}
-            onChange={(e) => setTokenBSymbol(e.target.value as TokenSymbol | "")}
-            disabled={!tokenASymbol}
-          >
-            <option value="">{t("positions.new.selectToken")}</option>
-            {tokenBOptions.map((token) => (
-              <option key={token.symbol} value={token.symbol}>
-                {tokenDisplayLabel(token)}
-              </option>
-            ))}
-          </select>
+            disabled={busy || !tokenASymbol}
+            onChange={(v) => setTokenBSymbol((v as TokenSymbol) || "")}
+            options={[
+              { value: "", label: t("positions.new.selectToken") },
+              ...tokenBOptions.map((token) => ({
+                value: token.symbol,
+                label: tokenDisplayLabel(token),
+                renderLeading: (
+                  <TokenWithChainBadge chainId={meChainId} symbol={token.symbol} size={28} />
+                ),
+              })),
+            ]}
+          />
         </label>
 
         <label className="stack">

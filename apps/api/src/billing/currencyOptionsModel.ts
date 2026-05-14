@@ -1,5 +1,10 @@
-export type BillingCoinOption = { code: string; label: string };
-export type BillingNetworkOption = { id: string; label: string; coins: BillingCoinOption[] };
+export type BillingCoinOption = { code: string; label: string; coinIconUrl?: string | null };
+export type BillingNetworkOption = {
+  id: string;
+  label: string;
+  coins: BillingCoinOption[];
+  chainIdHint?: number | null;
+};
 export type BillingCurrencyOptionsPayload = {
   networks: BillingNetworkOption[];
   defaultNetworkId: string | null;
@@ -8,7 +13,7 @@ export type BillingCurrencyOptionsPayload = {
   maxTopUpUsd: number;
 };
 
-export type FlatCurrencyRow = { code: string; name: string; network: string };
+export type FlatCurrencyRow = { code: string; name: string; network: string; coinIconUrl?: string | null };
 
 export function parsePayCurrencyAllowlist(raw: string | undefined): Set<string> | null {
   if (!raw?.trim()) return null;
@@ -47,6 +52,15 @@ export function rowsFromPlainCodes(codes: string[]): FlatCurrencyRow[] {
   }));
 }
 
+function pickCoinIconUrl(row: Record<string, unknown>): string | null {
+  const keys = ["logo_url", "logo", "image", "icon", "img"] as const;
+  for (const k of keys) {
+    const v = row[k];
+    if (typeof v === "string" && /^https?:\/\//i.test(v.trim())) return v.trim();
+  }
+  return null;
+}
+
 export function extractRowsFromFullCurrencies(data: unknown): FlatCurrencyRow[] {
   let list: unknown[] = [];
   if (Array.isArray(data)) list = data;
@@ -67,7 +81,7 @@ export function extractRowsFromFullCurrencies(data: unknown): FlatCurrencyRow[] 
     const netRaw = row.network ?? row.network_name ?? row.chain ?? row.blockchain;
     const network =
       typeof netRaw === "string" && netRaw.trim().length > 0 ? netRaw.trim() : guessNetworkFromPayCode(code);
-    out.push({ code, name: name || code, network });
+    out.push({ code, name: name || code, network, coinIconUrl: pickCoinIconUrl(row) });
   }
   return out;
 }
@@ -75,6 +89,7 @@ export function extractRowsFromFullCurrencies(data: unknown): FlatCurrencyRow[] 
 export function buildNetworkPayload(
   rows: FlatCurrencyRow[],
   allowlist: Set<string> | null,
+  resolveChain?: (row: FlatCurrencyRow) => number | null,
 ): { networks: BillingNetworkOption[]; validCodes: Set<string> } {
   const filtered = allowlist ? rows.filter((r) => allowlist.has(r.code)) : rows.slice();
   const byNet = new Map<string, FlatCurrencyRow[]>();
@@ -90,14 +105,27 @@ export function buildNetworkPayload(
     const coinsRaw = byNet.get(label)!;
     const byCode = new Map<string, FlatCurrencyRow>();
     for (const r of coinsRaw) {
-      if (!byCode.has(r.code)) byCode.set(r.code, r);
+      const prev = byCode.get(r.code);
+      if (!prev) byCode.set(r.code, r);
+      else if (!prev.coinIconUrl && r.coinIconUrl) byCode.set(r.code, r);
     }
     const coins: BillingCoinOption[] = [...byCode.values()]
       .sort((a, b) => a.name.localeCompare(b.name, "en") || a.code.localeCompare(b.code, "en"))
       .map((r) => ({
         code: r.code,
         label: `${r.name} (${r.code})`,
+        coinIconUrl: r.coinIconUrl ?? undefined,
       }));
+    let chainIdHint: number | null = null;
+    if (resolveChain) {
+      for (const r of byCode.values()) {
+        const cid = resolveChain(r);
+        if (cid != null) {
+          chainIdHint = cid;
+          break;
+        }
+      }
+    }
     let id = slugNetworkId(label);
     let n = 0;
     while (usedIds.has(id)) {
@@ -105,7 +133,7 @@ export function buildNetworkPayload(
       id = `${slugNetworkId(label)}-${n}`;
     }
     usedIds.add(id);
-    networks.push({ id, label, coins });
+    networks.push({ id, label, coins, chainIdHint });
   }
   const validCodes = new Set(filtered.map((r) => r.code));
   return { networks, validCodes };
