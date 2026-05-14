@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
 import { NavLink, Outlet, Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { CHAIN_REGISTRY, SUPPORTED_CHAIN_IDS } from "@arus/contracts";
@@ -13,8 +13,6 @@ import {
   SESSION_READY_EVENT,
 } from "../lib/api";
 import { writeCachedPkWallet } from "../lib/walletCache";
-import { ChainIcon } from "../components/ChainIcon";
-import { IconMenuSelect } from "../components/IconMenuSelect";
 import { MiddleEllipsisCode } from "../components/MiddleEllipsisCode";
 import { formatUsdCreditHeader2dp } from "../lib/billingFormat";
 
@@ -152,7 +150,8 @@ export function AppLayout() {
   );
 
   const onChainChange = useCallback(
-    async (nextChainId: number) => {
+    async (event: ChangeEvent<HTMLSelectElement>) => {
+      const nextChainId = Number(event.target.value);
       if (!Number.isInteger(nextChainId) || !isSupportedChainId(nextChainId) || nextChainId === chainId) {
         return;
       }
@@ -262,17 +261,17 @@ export function AppLayout() {
         <div className="row" style={{ alignItems: "flex-start", width: "100%", minWidth: 0 }}>
           <div style={{ minWidth: 0 }}>
             <div className="muted">{t("header.selectNetwork")}</div>
-            <IconMenuSelect
-              aria-label={t("header.selectNetwork")}
+            <select
               value={String(chainId)}
+              onChange={(event) => void onChainChange(event)}
               disabled={updatingChain}
-              onChange={(v) => void onChainChange(Number(v))}
-              options={SUPPORTED_UI_CHAIN_IDS.map((id) => ({
-                value: String(id),
-                label: `${CHAIN_REGISTRY[String(id)]?.name ?? `Chain ${id}`} (${id})`,
-                renderLeading: <ChainIcon chainId={id} size={22} />,
-              }))}
-            />
+            >
+              {SUPPORTED_UI_CHAIN_IDS.map((id) => (
+                <option key={id} value={id}>
+                  {(CHAIN_REGISTRY[String(id)]?.name ?? `Chain ${id}`) + ` (${id})`}
+                </option>
+              ))}
+            </select>
             {chainUpdateError && <div className="muted">{chainUpdateError}</div>}
           </div>
           <div style={{ textAlign: "right", flexShrink: 0 }}>

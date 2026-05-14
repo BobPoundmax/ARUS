@@ -48,7 +48,7 @@ function chainFromPayCode(code: string): SupportedChainId | null {
   return null;
 }
 
-export function resolveBillingRowChainId(row: FlatCurrencyRow): SupportedChainId | null {
+function resolveChainId(row: FlatCurrencyRow): SupportedChainId | null {
   const fromNet = chainFromNetworkString(row.network);
   if (fromNet !== null && SUPPORTED.has(fromNet)) return fromNet;
   const fromCode = chainFromPayCode(row.code);
@@ -60,7 +60,7 @@ export function resolveBillingRowChainId(row: FlatCurrencyRow): SupportedChainId
 }
 
 export function isBillingRowOnSupportedChain(row: FlatCurrencyRow): boolean {
-  return resolveBillingRowChainId(row) !== null;
+  return resolveChainId(row) !== null;
 }
 
 export function filterBillingRowsForSupportedChains(rows: FlatCurrencyRow[]): FlatCurrencyRow[] {

@@ -14,9 +14,6 @@ import {
 } from "../lib/api";
 import { writeCachedPkWallet } from "../lib/walletCache";
 import { MiddleEllipsisCode } from "../components/MiddleEllipsisCode";
-import { ChainIcon } from "../components/ChainIcon";
-import { IconMenuSelect } from "../components/IconMenuSelect";
-import { TokenWithChainBadge } from "../components/TokenWithChainBadge";
 import { getWcFirstAccount, initWcProvider, requestWcSessionJson } from "../lib/walletconnect";
 import { formatTopUpUsdInput, formatUsdCreditSettingsUpTo6dp } from "../lib/billingFormat";
 
@@ -25,13 +22,8 @@ type MeProfile = { uiDefaultChainId?: number } | null;
 type MeBilling = { usdCreditBalance: string };
 type SavePkResponse = { executorAddress?: string; nativeBalanceRefreshed?: boolean; ok?: boolean };
 
-type BillingCoinOption = { code: string; label: string; coinIconUrl?: string | null };
-type BillingNetworkOption = {
-  id: string;
-  label: string;
-  coins: BillingCoinOption[];
-  chainIdHint?: number | null;
-};
+type BillingCoinOption = { code: string; label: string };
+type BillingNetworkOption = { id: string; label: string; coins: BillingCoinOption[] };
 type CurrencyOptionsResponse = {
   networks: BillingNetworkOption[];
   defaultNetworkId: string | null;
@@ -39,16 +31,6 @@ type CurrencyOptionsResponse = {
   minTopUpUsd?: number;
   maxTopUpUsd?: number;
 };
-
-function guessBillingTokenSymbolFromPayCode(code: string): string | null {
-  const c = code.toLowerCase();
-  if (c.includes("usdc")) return "USDC";
-  if (c.includes("usdt")) return "USDT";
-  if (c.includes("wbtc")) return "WBTC";
-  if (c.includes("btc") && !c.includes("wbtc")) return "WBTC";
-  if (c === "eth" || (c.includes("eth") && !c.includes("usdt"))) return "WETH";
-  return null;
-}
 
 function normalizePrivateKeyInput(raw: string): `0x${string}` | null {
   const s = raw.trim();
@@ -583,61 +565,36 @@ export function SettingsPage() {
             ) : null}
             <label className="stack">
               <span className="muted">{t("settings.billingNetwork")}</span>
-              <IconMenuSelect
-                aria-label={t("settings.billingNetwork")}
+              <select
                 value={selectedNetworkId}
                 disabled={topUpBusy || currenciesLoading || currencyNetworks.length === 0}
-                onChange={(id) => {
+                onChange={(e) => {
+                  const id = e.target.value;
                   setSelectedNetworkId(id);
                   const net = currencyNetworks.find((n) => n.id === id);
                   setSelectedPayCurrency(net?.coins[0]?.code ?? "");
                 }}
-                options={currencyNetworks.map((n) => ({
-                  value: n.id,
-                  label: n.label,
-                  renderLeading:
-                    n.chainIdHint != null ? (
-                      <ChainIcon chainId={n.chainIdHint} size={22} />
-                    ) : (
-                      <span
-                        className="chain-icon chain-icon--placeholder"
-                        style={{ width: 22, height: 22, fontSize: 10 }}
-                        aria-hidden
-                      >
-                        ?
-                      </span>
-                    ),
-                }))}
-              />
+              >
+                {currencyNetworks.map((n) => (
+                  <option key={n.id} value={n.id}>
+                    {n.label}
+                  </option>
+                ))}
+              </select>
             </label>
             <label className="stack">
               <span className="muted">{t("settings.billingCoin")}</span>
-              <IconMenuSelect
-                aria-label={t("settings.billingCoin")}
+              <select
                 value={selectedPayCurrency}
                 disabled={topUpBusy || currenciesLoading || !selectedNetworkId}
-                onChange={(code) => setSelectedPayCurrency(code)}
-                options={(currencyNetworks.find((n) => n.id === selectedNetworkId)?.coins ?? []).map(
-                  (c) => {
-                    const net = currencyNetworks.find((n) => n.id === selectedNetworkId);
-                    const hint = net?.chainIdHint ?? null;
-                    const sym = guessBillingTokenSymbolFromPayCode(c.code);
-                    return {
-                      value: c.code,
-                      label: c.label,
-                      renderLeading: (
-                        <TokenWithChainBadge
-                          chainId={hint ?? 8453}
-                          symbol={sym}
-                          tokenSrc={c.coinIconUrl ?? undefined}
-                          hideChainBadge={hint == null}
-                          size={28}
-                        />
-                      ),
-                    };
-                  },
-                )}
-              />
+                onChange={(e) => setSelectedPayCurrency(e.target.value)}
+              >
+                {(currencyNetworks.find((n) => n.id === selectedNetworkId)?.coins ?? []).map((c) => (
+                  <option key={c.code} value={c.code}>
+                    {c.label}
+                  </option>
+                ))}
+              </select>
             </label>
             <label className="stack">
               <span className="muted">{t("settings.billingAmountUsd")}</span>

@@ -8,8 +8,6 @@ import { formatUsdApproxFromAmounts } from "../lib/positionUsd";
 import { useTelegram } from "../hooks/useTelegram";
 import { syncPositionWithRetry } from "../lib/positionSync";
 import { sendWcTransaction } from "../lib/walletconnect";
-import { ChainIcon } from "../components/ChainIcon";
-import { TokenWithChainBadge } from "../components/TokenWithChainBadge";
 
 type LastSyncJob = {
   status: string;
@@ -1265,21 +1263,9 @@ export function PositionsListPage() {
                         ) : null}
                       </div>
                       <div className="position-summary muted">
-                        <span className="position-summary-item position-summary-inline">
-                          <span className="position-summary-chain">
-                            <ChainIcon chainId={p.chainId} size={18} />
-                            <span>{chainName}</span>
-                          </span>
-                        </span>
-                        {symbolPair && sym0 && sym1 ? (
-                          <span className="position-summary-item position-summary-inline">
-                            <span className="position-pair-icons">
-                              <TokenWithChainBadge chainId={p.chainId} symbol={sym0} size={22} />
-                              <span className="position-pair-icons__sep">/</span>
-                              <TokenWithChainBadge chainId={p.chainId} symbol={sym1} size={22} />
-                            </span>
-                            <span>{symbolPair}</span>
-                          </span>
+                        <span className="position-summary-item">{chainName}</span>
+                        {symbolPair ? (
+                          <span className="position-summary-item">{symbolPair}</span>
                         ) : (
                           <span className="position-summary-item">
                             {t("positions.list.pairUnknown")}

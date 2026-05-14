@@ -7,8 +7,6 @@ import { apiFetch, ME_SYNCED_EVENT, readApiErrorBody, SESSION_READY_EVENT } from
 import { formatUsdApproxFromAmounts } from "../lib/positionUsd";
 import { syncPositionWithRetry } from "../lib/positionSync";
 import { sendWcTransaction } from "../lib/walletconnect";
-import { ChainIcon } from "../components/ChainIcon";
-import { TokenWithChainBadge } from "../components/TokenWithChainBadge";
 
 type ApiPosition = {
   id: string;
@@ -462,23 +460,13 @@ export function PositionDetailPage() {
           <span className={`pill pill-kind-${kind}`}>{kindLabel}</span>
         </div>
         <div className="position-summary muted">
-          <span className="position-summary-item position-summary-inline">
-            <span className="position-summary-chain">
-              <ChainIcon chainId={position.chainId} size={18} />
-              <span>{chainName}</span>
-            </span>
-          </span>
-          {symbolPair && sym0 && sym1 ? (
-            <span className="position-summary-item position-summary-inline">
-              <span className="position-pair-icons">
-                <TokenWithChainBadge chainId={position.chainId} symbol={sym0} size={22} />
-                <span className="position-pair-icons__sep">/</span>
-                <TokenWithChainBadge chainId={position.chainId} symbol={sym1} size={22} />
-              </span>
-              <span>{symbolPair}</span>
-            </span>
+          <span className="position-summary-item">{chainName}</span>
+          {symbolPair ? (
+            <span className="position-summary-item">{symbolPair}</span>
           ) : (
-            <span className="position-summary-item">{t("positions.list.pairUnknown")}</span>
+            <span className="position-summary-item">
+              {t("positions.list.pairUnknown")}
+            </span>
           )}
           <span className="position-summary-item">
             {t("positions.list.fee", { value: feeText })}
