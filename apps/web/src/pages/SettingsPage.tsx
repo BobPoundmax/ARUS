@@ -23,7 +23,7 @@ type MeBilling = { usdCreditBalance: string };
 type SavePkResponse = { executorAddress?: string; nativeBalanceRefreshed?: boolean; ok?: boolean };
 
 type BillingCoinOption = { code: string; label: string };
-type BillingNetworkOption = { id: string; label: string; coins: BillingCoinOption[] };
+type BillingNetworkOption = { id: string; chainId: number; label: string; coins: BillingCoinOption[] };
 type CurrencyOptionsResponse = {
   networks: BillingNetworkOption[];
   defaultNetworkId: string | null;

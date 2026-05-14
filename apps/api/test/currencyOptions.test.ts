@@ -1,12 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { CHAIN_REGISTRY } from "@arus/contracts";
 import {
-  buildNetworkPayload,
+  buildNetworkPayloadFromTagged,
   extractRowsFromFullCurrencies,
   guessNetworkFromPayCode,
   parsePayCurrencyAllowlist,
   rowsFromPlainCodes,
 } from "../src/billing/currencyOptionsModel.ts";
+import { resolveSupportedChainId, tagBillingRowsWithChainId } from "../src/billing/billingChainFilter.ts";
 
 test("parsePayCurrencyAllowlist parses CSV", () => {
   const s = parsePayCurrencyAllowlist(" usdtbsc , USDTTRC20 ");
@@ -31,13 +33,26 @@ test("extractRowsFromFullCurrencies reads wrapped array", () => {
   assert.equal(rows[0]!.code, "usdtbsc");
 });
 
-test("buildNetworkPayload groups and allowlists", () => {
-  const rows = rowsFromPlainCodes(["usdtbsc", "usdttrc20", "btc"]);
-  const { networks, validCodes } = buildNetworkPayload(rows, new Set(["usdtbsc", "btc"]));
-  assert.equal(validCodes.size, 2);
-  assert.ok(networks.length >= 1);
-  const allCodes = networks.flatMap((n) => n.coins.map((c) => c.code));
-  assert.ok(allCodes.includes("usdtbsc"));
-  assert.ok(allCodes.includes("btc"));
-  assert.ok(!allCodes.includes("usdttrc20"));
+test("buildNetworkPayloadFromTagged groups by chainId and allowlists", () => {
+  const rows = rowsFromPlainCodes(["usdtbsc", "usdttrc20", "btc", "usdtmatic", "usdterc20"]);
+  const tagged = tagBillingRowsWithChainId(rows);
+  const { networks, validCodes } = buildNetworkPayloadFromTagged(tagged, new Set(["usdtbsc", "btc", "usdtmatic"]));
+  assert.equal(validCodes.size, 1);
+  assert.equal(validCodes.has("usdtmatic"), true);
+  const baseNet = networks.find((n) => n.id === "137");
+  assert.ok(baseNet);
+  assert.equal(baseNet!.coins.length, 1);
+  assert.equal(baseNet!.coins[0]!.code, "usdtmatic");
+});
+
+test("buildNetworkPayloadFromTagged uses registry label for Base", () => {
+  const tagged = tagBillingRowsWithChainId([
+    { code: "usdtbase", name: "USDT", network: "Ethereum / L2" },
+  ]);
+  const { networks } = buildNetworkPayloadFromTagged(tagged, null);
+  const base = networks.find((n) => n.id === "8453");
+  assert.ok(base);
+  assert.equal(base!.id, "8453");
+  const expected = `${CHAIN_REGISTRY["8453"].name} (8453)`;
+  assert.equal(base!.label, expected);
 });

@@ -1,5 +1,5 @@
 import { SUPPORTED_CHAIN_IDS, type SupportedChainId } from "@arus/contracts";
-import type { FlatCurrencyRow } from "./currencyOptionsModel.js";
+import type { FlatCurrencyRow, TaggedBillingRow } from "./currencyOptionsModel.js";
 
 const SUPPORTED = new Set<number>(SUPPORTED_CHAIN_IDS);
 
@@ -18,6 +18,11 @@ function isExcludedPayCode(code: string): boolean {
   return false;
 }
 
+function isAmbiguousNetworkLabel(networkRaw: string): boolean {
+  const k = networkRaw.trim().toLowerCase().replace(/\s+/g, " ");
+  return k === "ethereum / l2" || k === "other";
+}
+
 function chainFromNetworkString(networkRaw: string): SupportedChainId | null {
   const s = networkRaw.trim().toLowerCase();
   if (!s) return null;
@@ -34,35 +39,145 @@ function chainFromNetworkString(networkRaw: string): SupportedChainId | null {
   return null;
 }
 
-function chainFromPayCode(code: string): SupportedChainId | null {
+const OPTIMISM_STEMS = new Set([
+  "usdt",
+  "usdc",
+  "dai",
+  "eth",
+  "weth",
+  "wbtc",
+  "frax",
+  "mim",
+  "tusd",
+  "lusd",
+  "busd",
+  "gusd",
+  "pyusd",
+  "eurc",
+  "crv",
+  "snx",
+  "link",
+  "aave",
+  "op",
+]);
+
+const ARBITRUM_STEMS = new Set([
+  "usdt",
+  "usdc",
+  "dai",
+  "eth",
+  "weth",
+  "wbtc",
+  "frax",
+  "arb",
+  "gmx",
+  "magic",
+  "link",
+  "crv",
+]);
+
+const BASE_STEMS = new Set([
+  "usdt",
+  "usdc",
+  "dai",
+  "eth",
+  "weth",
+  "wbtc",
+  "cbeth",
+  "frax",
+  "aave",
+  "crv",
+  "link",
+  "op",
+  "snx",
+]);
+
+function stemMatchesKnown(stem: string, roots: Set<string>): boolean {
+  for (const r of roots) {
+    if (stem === r) return true;
+    if (stem.startsWith(r) && stem.length <= r.length + 4) return true;
+  }
+  return false;
+}
+
+/** Map NOWPayments `pay_currency` to a supported chain; default deny. */
+function chainFromPayCodeStrict(code: string): SupportedChainId | null {
   const c = code.toLowerCase();
   if (isExcludedPayCode(c)) return null;
-  if (c.includes("matic") || c.includes("polygon")) return 137;
-  if (c.includes("arbitrum") || c.includes("arb")) return 42161;
-  if (c.includes("optimism") || c.includes("optim") || c.includes("opeth")) return 10;
-  if (c.endsWith("op") && c.length >= 5) return 10;
-  if (c.includes("base") && !c.includes("coinbase")) return 8453;
   if (c.includes("zksync") || c.includes("linea") || c.includes("scroll") || c.includes("blast")) return null;
-  if (c === "eth") return 1;
+
+  if (c.includes("polygon") || c.includes("matic")) return 137;
+
+  if (c.includes("arbitrum")) return 42161;
+  if (c.endsWith("arb")) {
+    const stem = c.slice(0, -3);
+    if (stem.length < 2) return null;
+    return stemMatchesKnown(stem, ARBITRUM_STEMS) ? 42161 : null;
+  }
+
+  if (c.includes("optimism") || c.includes("opeth")) return 10;
+  if (c === "op") return 10;
+  if (c.endsWith("op")) {
+    const stem = c.slice(0, -2);
+    if (stem.length < 2) return null;
+    return stemMatchesKnown(stem, OPTIMISM_STEMS) ? 10 : null;
+  }
+
+  if (c.includes("coinbase")) return null;
+  if (c === "base") return 8453;
+  if (c.endsWith("base")) {
+    const stem = c.slice(0, -4);
+    if (stem.length < 2) return null;
+    return stemMatchesKnown(stem, BASE_STEMS) ? 8453 : null;
+  }
+
   if (c.includes("erc20")) return 1;
+
   return null;
 }
 
-function resolveChainId(row: FlatCurrencyRow): SupportedChainId | null {
+/**
+ * Resolve a NOWPayments currency row to a single supported EVM chain id, or null.
+ * Ambiguous bucket labels ("Ethereum / L2", "Other") never use the network string alone.
+ */
+export function resolveSupportedChainId(row: FlatCurrencyRow): SupportedChainId | null {
+  const ambiguous = isAmbiguousNetworkLabel(row.network);
+  const fromCode = chainFromPayCodeStrict(row.code);
+
+  if (ambiguous) {
+    if (fromCode === null || !SUPPORTED.has(fromCode)) return null;
+    return fromCode;
+  }
+
   const fromNet = chainFromNetworkString(row.network);
-  if (fromNet !== null && SUPPORTED.has(fromNet)) return fromNet;
-  const fromCode = chainFromPayCode(row.code);
-  if (fromCode !== null && SUPPORTED.has(fromCode)) return fromCode;
-  if (row.network === "Ethereum / L2") {
-    return chainFromPayCode(row.code);
+
+  if (fromCode !== null && fromNet !== null) {
+    if (!SUPPORTED.has(fromCode) || !SUPPORTED.has(fromNet)) return null;
+    if (fromCode !== fromNet) return null;
+    return fromCode;
+  }
+  if (fromCode !== null) {
+    return SUPPORTED.has(fromCode) ? fromCode : null;
+  }
+  if (fromNet !== null) {
+    return SUPPORTED.has(fromNet) ? fromNet : null;
   }
   return null;
 }
 
+export function tagBillingRowsWithChainId(rows: FlatCurrencyRow[]): TaggedBillingRow[] {
+  const out: TaggedBillingRow[] = [];
+  for (const row of rows) {
+    const chainId = resolveSupportedChainId(row);
+    if (chainId !== null) out.push({ row, chainId });
+  }
+  return out;
+}
+
 export function isBillingRowOnSupportedChain(row: FlatCurrencyRow): boolean {
-  return resolveChainId(row) !== null;
+  return resolveSupportedChainId(row) !== null;
 }
 
 export function filterBillingRowsForSupportedChains(rows: FlatCurrencyRow[]): FlatCurrencyRow[] {
-  return rows.filter(isBillingRowOnSupportedChain);
+  return tagBillingRowsWithChainId(rows).map((t) => t.row);
 }

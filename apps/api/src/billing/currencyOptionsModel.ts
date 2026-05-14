@@ -1,5 +1,7 @@
+import { CHAIN_REGISTRY, SUPPORTED_CHAIN_IDS, type SupportedChainId } from "@arus/contracts";
+
 export type BillingCoinOption = { code: string; label: string };
-export type BillingNetworkOption = { id: string; label: string; coins: BillingCoinOption[] };
+export type BillingNetworkOption = { id: string; chainId: SupportedChainId; label: string; coins: BillingCoinOption[] };
 export type BillingCurrencyOptionsPayload = {
   networks: BillingNetworkOption[];
   defaultNetworkId: string | null;
@@ -9,6 +11,7 @@ export type BillingCurrencyOptionsPayload = {
 };
 
 export type FlatCurrencyRow = { code: string; name: string; network: string };
+export type TaggedBillingRow = { row: FlatCurrencyRow; chainId: SupportedChainId };
 
 export function parsePayCurrencyAllowlist(raw: string | undefined): Set<string> | null {
   if (!raw?.trim()) return null;
@@ -19,11 +22,6 @@ export function parsePayCurrencyAllowlist(raw: string | undefined): Set<string> 
       .filter((s) => s.length > 0),
   );
   return set.size > 0 ? set : null;
-}
-
-function slugNetworkId(network: string): string {
-  const s = network.trim().toLowerCase().replace(/\s+/g, "-").replace(/[^a-z0-9-]/g, "");
-  return s.length > 0 ? s : "other";
 }
 
 /** Guess network label from NOWPayments `pay_currency` code when only flat list is available. */
@@ -72,22 +70,21 @@ export function extractRowsFromFullCurrencies(data: unknown): FlatCurrencyRow[] 
   return out;
 }
 
-export function buildNetworkPayload(
-  rows: FlatCurrencyRow[],
+/** Group NOWPayments currencies by supported `chainId`; network `id` is `String(chainId)`. */
+export function buildNetworkPayloadFromTagged(
+  tagged: TaggedBillingRow[],
   allowlist: Set<string> | null,
 ): { networks: BillingNetworkOption[]; validCodes: Set<string> } {
-  const filtered = allowlist ? rows.filter((r) => allowlist.has(r.code)) : rows.slice();
-  const byNet = new Map<string, FlatCurrencyRow[]>();
-  for (const r of filtered) {
-    const k = r.network || "Other";
-    if (!byNet.has(k)) byNet.set(k, []);
-    byNet.get(k)!.push(r);
+  const filtered = allowlist ? tagged.filter((t) => allowlist.has(t.row.code)) : tagged.slice();
+  const byChain = new Map<number, FlatCurrencyRow[]>();
+  for (const t of filtered) {
+    if (!byChain.has(t.chainId)) byChain.set(t.chainId, []);
+    byChain.get(t.chainId)!.push(t.row);
   }
   const networks: BillingNetworkOption[] = [];
-  const netKeys = [...byNet.keys()].sort((a, b) => a.localeCompare(b, "en"));
-  const usedIds = new Set<string>();
-  for (const label of netKeys) {
-    const coinsRaw = byNet.get(label)!;
+  for (const chainId of SUPPORTED_CHAIN_IDS) {
+    const coinsRaw = byChain.get(chainId);
+    if (!coinsRaw || coinsRaw.length === 0) continue;
     const byCode = new Map<string, FlatCurrencyRow>();
     for (const r of coinsRaw) {
       if (!byCode.has(r.code)) byCode.set(r.code, r);
@@ -98,16 +95,11 @@ export function buildNetworkPayload(
         code: r.code,
         label: `${r.name} (${r.code})`,
       }));
-    let id = slugNetworkId(label);
-    let n = 0;
-    while (usedIds.has(id)) {
-      n += 1;
-      id = `${slugNetworkId(label)}-${n}`;
-    }
-    usedIds.add(id);
-    networks.push({ id, label, coins });
+    const meta = CHAIN_REGISTRY[String(chainId)];
+    const name = meta?.name ?? `Chain ${chainId}`;
+    networks.push({ id: String(chainId), chainId, label: `${name} (${chainId})`, coins });
   }
-  const validCodes = new Set(filtered.map((r) => r.code));
+  const validCodes = new Set(filtered.map((t) => t.row.code));
   return { networks, validCodes };
 }
 

@@ -4,6 +4,7 @@ import { extractRowsFromFullCurrencies } from "../src/billing/currencyOptionsMod
 import {
   filterBillingRowsForSupportedChains,
   isBillingRowOnSupportedChain,
+  resolveSupportedChainId,
 } from "../src/billing/billingChainFilter.ts";
 
 test("isBillingRowOnSupportedChain accepts Ethereum / Polygon / Arbitrum / OP / Base rows", () => {
@@ -36,4 +37,27 @@ test("filterBillingRowsForSupportedChains keeps only supported-chain rows from f
 
 test("pay codes with polygon substring are not rejected as TON", () => {
   assert.equal(isBillingRowOnSupportedChain({ code: "usdtpolygon", name: "USDT", network: "Polygon" }), true);
+});
+
+test("ambiguous Ethereum / L2 bucket resolves Base from pay code not mainnet", () => {
+  assert.equal(
+    resolveSupportedChainId({ code: "usdtbase", name: "USDT", network: "Ethereum / L2" }),
+    8453,
+  );
+  assert.equal(resolveSupportedChainId({ code: "usdterc20", name: "USDT", network: "Ethereum / L2" }), 1);
+});
+
+test("reject false optimism match on arbitrary ...op suffix", () => {
+  assert.equal(isBillingRowOnSupportedChain({ code: "mobishop", name: "?", network: "Other" }), false);
+});
+
+test("reject nearb as Arbitrum", () => {
+  assert.equal(isBillingRowOnSupportedChain({ code: "nearb", name: "?", network: "Other" }), false);
+});
+
+test("reject network vs pay_currency mismatch", () => {
+  assert.equal(
+    isBillingRowOnSupportedChain({ code: "usdtmatic", name: "USDT", network: "BASE" }),
+    false,
+  );
 });

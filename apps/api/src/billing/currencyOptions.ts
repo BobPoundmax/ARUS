@@ -3,13 +3,13 @@ import { nowpaymentsGetCurrenciesList, nowpaymentsGetFullCurrencies } from "./no
 import {
   type BillingCurrencyOptionsPayload,
   type FlatCurrencyRow,
-  buildNetworkPayload,
+  buildNetworkPayloadFromTagged,
   extractRowsFromFullCurrencies,
   parsePayCurrencyAllowlist,
   pickBillingDefaults,
   rowsFromPlainCodes,
 } from "./currencyOptionsModel.js";
-import { filterBillingRowsForSupportedChains } from "./billingChainFilter.js";
+import { tagBillingRowsWithChainId } from "./billingChainFilter.js";
 
 export type { BillingCoinOption, BillingCurrencyOptionsPayload, BillingNetworkOption } from "./currencyOptionsModel.js";
 
@@ -36,9 +36,9 @@ export async function getBillingCurrencyOptions(
     rows = rowsFromPlainCodes(await nowpaymentsGetCurrenciesList(env));
   }
 
-  rows = filterBillingRowsForSupportedChains(rows);
+  const tagged = tagBillingRowsWithChainId(rows);
 
-  const { networks, validCodes } = buildNetworkPayload(rows, allowlist);
+  const { networks, validCodes } = buildNetworkPayloadFromTagged(tagged, allowlist);
   const defaults = pickBillingDefaults(env.NOWPAYMENTS_DEFAULT_PAY_CURRENCY, networks, validCodes);
   const payload: BillingCurrencyOptionsPayload = {
     networks,
