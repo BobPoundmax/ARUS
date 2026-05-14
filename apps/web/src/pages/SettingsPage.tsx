@@ -80,7 +80,7 @@ export function SettingsPage() {
     billingMinTopUpUsdRef.current = billingMinTopUpUsd;
   }, [billingMinTopUpUsd]);
 
-  const fetchMinTopUpForPayCode = useCallback((payRaw: string) => {
+  const fetchMinTopUpForPayCode = useCallback((payRaw: string, envFloorSnapshot?: number) => {
     const pay = payRaw.trim().toLowerCase();
     if (!pay) return;
     minTopUpAbortRef.current?.abort();
@@ -88,12 +88,18 @@ export function SettingsPage() {
     minTopUpAbortRef.current = ac;
     const requestId = ++minTopUpRequestGenRef.current;
     const isStale = () => requestId !== minTopUpRequestGenRef.current || ac.signal.aborted;
+    const floorForRequest = () => {
+      if (typeof envFloorSnapshot === "number" && Number.isFinite(envFloorSnapshot) && envFloorSnapshot > 0) {
+        return envFloorSnapshot;
+      }
+      return billingMinTopUpUsdRef.current;
+    };
 
     void (async () => {
       const path = `/billing/nowpayments/min-top-up-usd?pay_currency=${encodeURIComponent(pay)}`;
       const applyFloor = () => {
         if (isStale()) return;
-        const floor = billingMinTopUpUsdRef.current;
+        const floor = floorForRequest();
         setResolvedMinTopUpUsd(floor);
         setTopUpAmount(formatTopUpUsdInput(floor));
       };
@@ -114,7 +120,7 @@ export function SettingsPage() {
         }
         const d = (await res.json()) as { minTopUpUsd?: number };
         if (isStale()) return;
-        const floor = billingMinTopUpUsdRef.current;
+        const floor = floorForRequest();
         const minUsd = Number.isFinite(d.minTopUpUsd ?? NaN) ? (d.minTopUpUsd as number) : floor;
         setResolvedMinTopUpUsd(minUsd);
         setTopUpAmount(formatTopUpUsdInput(minUsd));
@@ -220,7 +226,7 @@ export function SettingsPage() {
       }
       setSelectedNetworkId(netId);
       setSelectedPayCurrency(pay);
-      if (pay) fetchMinTopUpForPayCode(pay);
+      if (pay) fetchMinTopUpForPayCode(pay, floor);
     } catch (e) {
       setCurrenciesError(e instanceof Error ? e.message : String(e));
       setCurrencyNetworks([]);
