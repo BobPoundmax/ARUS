@@ -32,6 +32,17 @@ type CurrencyOptionsResponse = {
   maxTopUpUsd?: number;
 };
 
+/** Prefer USDC, then USDT, else first coin (NOWPayments `pay_currency` codes). */
+function pickDefaultPayCurrency(coins: BillingCoinOption[]): string {
+  if (coins.length === 0) return "";
+  const lc = (c: BillingCoinOption) => c.code.toLowerCase();
+  const usdc = coins.find((c) => lc(c).includes("usdc"));
+  if (usdc) return usdc.code;
+  const usdt = coins.find((c) => lc(c).includes("usdt"));
+  if (usdt) return usdt.code;
+  return coins[0]!.code;
+}
+
 function normalizePrivateKeyInput(raw: string): `0x${string}` | null {
   const s = raw.trim();
   const hex = s.startsWith("0x") || s.startsWith("0X") ? s.slice(2) : s;
@@ -217,13 +228,30 @@ export function SettingsPage() {
       setBillingMinTopUpUsd(floor);
       setResolvedMinTopUpUsd(floor);
       setBillingMaxTopUpUsd(Number.isFinite(data.maxTopUpUsd ?? NaN) ? (data.maxTopUpUsd as number) : 50_000);
-      const netId = data.defaultNetworkId ?? data.networks[0]?.id ?? "";
-      let pay = "";
-      if (data.defaultPayCurrency && data.networks.some((n) => n.coins.some((c) => c.code === data.defaultPayCurrency))) {
-        pay = data.defaultPayCurrency;
+
+      const preferredNet = data.networks.find((n) => n.id === String(uiChainId) && n.coins.length > 0);
+      let netId: string;
+      let pay: string;
+
+      if (preferredNet) {
+        netId = preferredNet.id;
+        const defLc = data.defaultPayCurrency?.trim().toLowerCase() ?? "";
+        const onPreferred =
+          defLc && preferredNet.coins.some((c) => c.code.toLowerCase() === defLc)
+            ? preferredNet.coins.find((c) => c.code.toLowerCase() === defLc)!.code
+            : "";
+        pay = onPreferred || pickDefaultPayCurrency(preferredNet.coins);
       } else {
-        pay = data.networks.find((n) => n.id === netId)?.coins[0]?.code ?? "";
+        netId = data.defaultNetworkId ?? data.networks[0]?.id ?? "";
+        const netForId = data.networks.find((n) => n.id === netId);
+        const defLc = data.defaultPayCurrency?.trim().toLowerCase() ?? "";
+        const onNet =
+          defLc && netForId?.coins.some((c) => c.code.toLowerCase() === defLc)
+            ? netForId.coins.find((c) => c.code.toLowerCase() === defLc)!.code
+            : "";
+        pay = onNet || (netForId ? pickDefaultPayCurrency(netForId.coins) : "");
       }
+
       setSelectedNetworkId(netId);
       setSelectedPayCurrency(pay);
       if (pay) fetchMinTopUpForPayCode(pay, floor);
@@ -233,7 +261,7 @@ export function SettingsPage() {
     } finally {
       setCurrenciesLoading(false);
     }
-  }, [t, fetchMinTopUpForPayCode]);
+  }, [t, fetchMinTopUpForPayCode, uiChainId]);
 
   const billingSettingsLoadKeyRef = useRef<string | null>(null);
 
@@ -250,20 +278,20 @@ export function SettingsPage() {
     if (currencyNetworks.length === 0) return;
     if (!selectedNetworkId || !currencyNetworks.some((n) => n.id === selectedNetworkId)) {
       const first = currencyNetworks[0]!;
-      const nextPay = first.coins[0]?.code ?? "";
+      const nextPay = pickDefaultPayCurrency(first.coins);
       setSelectedNetworkId(first.id);
       setSelectedPayCurrency(nextPay);
-      if (nextPay) fetchMinTopUpForPayCode(nextPay);
+      if (nextPay) fetchMinTopUpForPayCode(nextPay, billingMinTopUpUsd);
       return;
     }
     const net = currencyNetworks.find((n) => n.id === selectedNetworkId);
     if (!net || net.coins.length === 0) return;
     if (!selectedPayCurrency || !net.coins.some((c) => c.code === selectedPayCurrency)) {
-      const next = net.coins[0]!.code;
+      const next = pickDefaultPayCurrency(net.coins);
       setSelectedPayCurrency(next);
-      fetchMinTopUpForPayCode(next);
+      fetchMinTopUpForPayCode(next, billingMinTopUpUsd);
     }
-  }, [currencyNetworks, selectedNetworkId, selectedPayCurrency, fetchMinTopUpForPayCode]);
+  }, [currencyNetworks, selectedNetworkId, selectedPayCurrency, billingMinTopUpUsd, fetchMinTopUpForPayCode]);
 
   useEffect(() => {
     if (location.hash !== "#account-credits") return;
@@ -637,9 +665,9 @@ export function SettingsPage() {
                   const id = e.target.value;
                   setSelectedNetworkId(id);
                   const net = currencyNetworks.find((n) => n.id === id);
-                  const nextPay = net?.coins[0]?.code ?? "";
+                  const nextPay = net ? pickDefaultPayCurrency(net.coins) : "";
                   setSelectedPayCurrency(nextPay);
-                  if (nextPay) fetchMinTopUpForPayCode(nextPay);
+                  if (nextPay) fetchMinTopUpForPayCode(nextPay, billingMinTopUpUsd);
                 }}
               >
                 {currencyNetworks.map((n) => (
@@ -657,7 +685,7 @@ export function SettingsPage() {
                 onChange={(e) => {
                   const v = e.target.value;
                   setSelectedPayCurrency(v);
-                  fetchMinTopUpForPayCode(v);
+                  fetchMinTopUpForPayCode(v, billingMinTopUpUsd);
                 }}
               >
                 {(currencyNetworks.find((n) => n.id === selectedNetworkId)?.coins ?? []).map((c) => (
