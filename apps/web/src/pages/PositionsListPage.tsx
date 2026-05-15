@@ -1246,6 +1246,18 @@ export function PositionsListPage() {
                           </button>
                         ) : null}
                       </div>
+                      {!isClosedRow ? (
+                        <div className="position-manual-row">
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            title={t("positions.list.manualRebalanceHint")}
+                            onClick={() => void runManualRebalance(p)}
+                          >
+                            {t("positions.list.manualRebalance")}
+                          </button>
+                        </div>
+                      ) : null}
                       <div className="position-summary muted">
                         <span className="position-summary-item">{chainName}</span>
                         {symbolPair ? (
@@ -1333,44 +1345,36 @@ export function PositionsListPage() {
                       {p.label ? <div className="muted">{p.label}</div> : null}
                     </div>
                   </div>
-                  <div className="position-actions">
-                    {isClosedRow ? null : (
-                      <>
-                        <button
-                          type="button"
-                          className={autoEnabled ? "rebalance-toggle-enabled" : "rebalance-toggle-disabled"}
-                          disabled={isBusy}
-                          title={
-                            autoEnabled
-                              ? t("positions.list.disableAutoRebalanceHint")
-                              : t("positions.list.enableAutoRebalanceHint")
-                          }
-                          onClick={() => void toggleAutoRebalance(p)}
-                        >
-                          {autoEnabled
-                            ? t("positions.list.disableAutoRebalance")
-                            : t("positions.list.enableAutoRebalance")}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          title={t("positions.list.manualRebalanceHint")}
-                          onClick={() => void runManualRebalance(p)}
-                        >
-                          {t("positions.list.manualRebalance")}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={isBusy}
-                          title={t("positions.list.autoRebalanceSettingsHint")}
-                          onClick={() => toggleSettingsEditor(p)}
-                        >
-                          {t("positions.list.autoRebalanceSettings")}
-                        </button>
-                      </>
-                    )}
-                  </div>
                 </div>
+
+                {!isClosedRow ? (
+                  <div className="position-automation-bar">
+                    <button
+                      type="button"
+                      className={autoEnabled ? "rebalance-toggle-enabled" : "rebalance-toggle-disabled"}
+                      disabled={isBusy}
+                      title={
+                        autoEnabled
+                          ? t("positions.list.disableAutoRebalanceHint")
+                          : t("positions.list.enableAutoRebalanceHint")
+                      }
+                      onClick={() => void toggleAutoRebalance(p)}
+                    >
+                      {autoEnabled
+                        ? t("positions.list.disableAutoRebalance")
+                        : t("positions.list.enableAutoRebalance")}
+                    </button>
+                    <button
+                      type="button"
+                      className="position-automation-settings"
+                      disabled={isBusy}
+                      title={t("positions.list.autoRebalanceSettingsHint")}
+                      onClick={() => toggleSettingsEditor(p)}
+                    >
+                      {t("positions.list.autoRebalanceSettings")}
+                    </button>
+                  </div>
+                ) : null}
 
                 {isClosedRow && closedExpanded ? (
                   <div className="position-closed-actions">

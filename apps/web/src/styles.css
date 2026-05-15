@@ -520,11 +520,24 @@ button:not(.primary) {
   margin-top: 0.5rem;
 }
 
-.position-actions {
+.position-manual-row {
   display: flex;
+  justify-content: flex-start;
+  margin: 0.15rem 0 0.25rem;
+}
+
+.position-automation-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
   flex-wrap: wrap;
-  justify-content: flex-end;
-  gap: 0.4rem;
+  width: 100%;
+  margin-top: 0.25rem;
+}
+
+.position-automation-bar .position-automation-settings {
+  margin-left: auto;
 }
 
 button.rebalance-toggle-enabled {
