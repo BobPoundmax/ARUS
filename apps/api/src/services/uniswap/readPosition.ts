@@ -1,5 +1,5 @@
 import type { PublicClient } from "viem";
-import { getUniswapV3Addresses } from "@arus/contracts";
+import { getUniswapV3Addresses } from "../registry.js";
 import { getAmountsForLiquidity } from "@arus/domain";
 import { factoryAbi, npmAbi, poolAbi } from "./abis.js";
 

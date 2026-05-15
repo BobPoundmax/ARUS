@@ -1,5 +1,6 @@
 import {
   bigint,
+  boolean,
   integer,
   jsonb,
   numeric,
@@ -138,5 +139,88 @@ export const depositIntents = pgTable(
   },
   (table) => ({
     npPaymentIdUidx: uniqueIndex("deposit_intents_np_payment_uidx").on(table.nowpaymentsPaymentId),
+  }),
+);
+
+/** EVM network + Uniswap v3 deployment metadata. */
+export const networks = pgTable("networks", {
+  chainId: integer("chain_id").primaryKey(),
+  name: text("name").notNull(),
+  nativeSymbol: text("native_symbol").notNull(),
+  sortOrder: integer("sort_order").notNull(),
+  enabled: boolean("enabled").notNull().default(true),
+  factory: text("factory"),
+  nonfungiblePositionManager: text("nonfungible_position_manager"),
+  swapRouter02: text("swap_router02"),
+  quoterV2: text("quoter_v2"),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
+/** tier: `core` | `extended` */
+export const tokens = pgTable(
+  "tokens",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    chainId: integer("chain_id")
+      .notNull()
+      .references(() => networks.chainId, { onDelete: "cascade" }),
+    symbol: text("symbol").notNull(),
+    address: text("address").notNull(),
+    decimals: integer("decimals").notNull(),
+    sortOrder: integer("sort_order").notNull(),
+    tier: text("tier").notNull().default("core"),
+    uiLabel: text("ui_label"),
+    enabled: boolean("enabled").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    chainSymbolUidx: uniqueIndex("tokens_chain_symbol_uidx").on(table.chainId, table.symbol),
+    chainAddressUidx: uniqueIndex("tokens_chain_address_uidx").on(table.chainId, table.address),
+  }),
+);
+
+export const pairs = pgTable(
+  "pairs",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    chainId: integer("chain_id")
+      .notNull()
+      .references(() => networks.chainId, { onDelete: "cascade" }),
+    token0Id: uuid("token0_id")
+      .notNull()
+      .references(() => tokens.id, { onDelete: "cascade" }),
+    token1Id: uuid("token1_id")
+      .notNull()
+      .references(() => tokens.id, { onDelete: "cascade" }),
+    uiLabel: text("ui_label").notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    chainTokensUidx: uniqueIndex("pairs_chain_tokens_uidx").on(
+      table.chainId,
+      table.token0Id,
+      table.token1Id,
+    ),
+  }),
+);
+
+export const pools = pgTable(
+  "pools",
+  {
+    id: uuid("id").primaryKey().defaultRandom(),
+    pairId: uuid("pair_id")
+      .notNull()
+      .references(() => pairs.id, { onDelete: "cascade" }),
+    fee: integer("fee").notNull(),
+    poolAddress: text("pool_address").notNull(),
+    enabled: boolean("enabled").notNull().default(true),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => ({
+    pairFeeUidx: uniqueIndex("pools_pair_fee_uidx").on(table.pairId, table.fee),
   }),
 );

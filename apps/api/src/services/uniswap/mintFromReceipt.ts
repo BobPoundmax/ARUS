@@ -1,4 +1,4 @@
-import { getUniswapV3Addresses } from "@arus/contracts";
+import { getUniswapV3Addresses } from "../registry.js";
 import type { Hex, PublicClient } from "viem";
 import { getAddress, parseEventLogs } from "viem";
 

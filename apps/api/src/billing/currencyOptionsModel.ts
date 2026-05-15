@@ -1,7 +1,8 @@
-import { CHAIN_REGISTRY, SUPPORTED_CHAIN_IDS, type SupportedChainId } from "@arus/contracts";
+import type { SupportedChainId } from "@arus/contracts";
+import { getChainRegistryRecord, getSupportedChainIds } from "../services/registry.js";
 
 export type BillingCoinOption = { code: string; label: string };
-export type BillingNetworkOption = { id: string; chainId: SupportedChainId; label: string; coins: BillingCoinOption[] };
+export type BillingNetworkOption = { id: string; chainId: number; label: string; coins: BillingCoinOption[] };
 export type BillingCurrencyOptionsPayload = {
   networks: BillingNetworkOption[];
   defaultNetworkId: string | null;
@@ -102,7 +103,8 @@ export function buildNetworkPayloadFromTagged(
     byChain.get(t.chainId)!.push(t.row);
   }
   const networks: BillingNetworkOption[] = [];
-  for (const chainId of SUPPORTED_CHAIN_IDS) {
+  const chainRegistry = getChainRegistryRecord();
+  for (const chainId of getSupportedChainIds()) {
     const coinsRaw = byChain.get(chainId);
     if (!coinsRaw || coinsRaw.length === 0) continue;
     const byCode = new Map<string, FlatCurrencyRow>();
@@ -115,7 +117,7 @@ export function buildNetworkPayloadFromTagged(
         code: r.code,
         label: `${r.name} (${r.code})`,
       }));
-    const meta = CHAIN_REGISTRY[String(chainId)];
+    const meta = chainRegistry[String(chainId)];
     const name = meta?.name ?? `Chain ${chainId}`;
     networks.push({ id: String(chainId), chainId, label: `${name} (${chainId})`, coins });
   }

@@ -1,5 +1,5 @@
 import type { PublicClient } from "viem";
-import { getUniswapV3Addresses } from "@arus/contracts";
+import { getUniswapV3Addresses } from "../registry.js";
 import { npmAbi } from "./abis.js";
 
 /** Enumerate Uniswap v3 position NFT tokenIds owned by `owner` on `chainId`. */

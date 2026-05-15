@@ -1,6 +1,6 @@
 import { decodeEventLog, parseAbi } from "viem";
 import type { TransactionReceipt } from "viem";
-import { getUniswapV3Addresses } from "@arus/contracts";
+import { getUniswapV3Addresses } from "../registry.js";
 
 const erc721TransferAbi = parseAbi([
   "event Transfer(address indexed from, address indexed to, uint256 indexed tokenId)",

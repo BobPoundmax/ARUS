@@ -28,13 +28,18 @@ import { createDb } from "./db/client.js";
 import { loadEnv } from "./lib/env.js";
 import { signSession } from "./lib/jwt.js";
 import { decryptPrivateKey, encryptPrivateKey } from "./lib/pkCrypto.js";
+import { type TokenSymbol } from "@arus/contracts";
+import { registerRegistryRoutes } from "./routes/registryRoutes.js";
 import {
-  SUPPORTED_CHAIN_IDS,
-  STANDARD_UNISWAP_V3_FEE_TIERS,
+  getFeesForPairSymbols,
+  getPoolAddress,
   getTokenBySymbol,
   getUniswapV3Addresses,
-  type TokenSymbol,
-} from "@arus/contracts";
+  hydrateRegistryContracts,
+  isSupportedChainId,
+  isTokenSymbol,
+  loadRegistry,
+} from "./services/registry.js";
 import { AUTO_REBALANCE_FALLBACK_BUFFER_TICKS } from "@arus/domain";
 import { getChain, getPublicClient, getWalletClient } from "./lib/rpc.js";
 import { parseInitDataUser, validateTelegramInitData } from "./lib/telegram.js";
@@ -57,6 +62,8 @@ import { prepareExactInSwapForMint } from "./services/uniswap/swapPrepare.js";
 import { userHasActivePkWallet } from "./lib/autoRebalancePolicy.js";
 import { runWorkerTick } from "./worker/runTick.js";
 import { runMigrations } from "./migrate.js";
+import { runRegistrySeed } from "./db/seed/registry.js";
+import { networks } from "./db/schema.js";
 import { erc20Abi, factoryAbi, npmAbi, poolAbi, quoterV2Abi } from "./services/uniswap/abis.js";
 
 const env = loadEnv();
@@ -64,6 +71,17 @@ if (process.env.RUN_MIGRATIONS === "1") {
   await runMigrations(env.DATABASE_URL);
 }
 const db = createDb(env);
+const existingNetworks = await db.select({ chainId: networks.chainId }).from(networks);
+if (existingNetworks.length === 0) {
+  console.warn("[registry] empty — seeding (or run: npm run db:seed -w @arus/api)");
+  try {
+    await runRegistrySeed(env.DATABASE_URL);
+  } catch (e) {
+    console.warn("[registry] auto-seed failed:", e instanceof Error ? e.message : e);
+  }
+}
+await loadRegistry(db, true);
+await hydrateRegistryContracts(db);
 const requireUser = makeAuthMiddleware(env);
 
 /** Strict 32-byte secp256k1 private key hex (with or without 0x). */
@@ -119,13 +137,8 @@ async function getActiveWalletForUser(userId: string) {
   return wallet ?? null;
 }
 
-const TOKEN_SYMBOLS = ["WETH", "WBTC", "USDC", "USDT"] as const satisfies readonly TokenSymbol[];
 const EXECUTE_GAS_BUFFER_BPS = 2_500n; // +25%
 const EXECUTE_GAS_BUFFER_FLOOR = 25_000n;
-
-function isTokenSymbol(s: string): s is TokenSymbol {
-  return (TOKEN_SYMBOLS as readonly string[]).includes(s);
-}
 
 /** Uniswap v3: token0 < token1 (lowercase hex). */
 function sortTokensLowercase(a: `0x${string}`, b: `0x${string}`): [`0x${string}`, `0x${string}`] {
@@ -169,6 +182,7 @@ await app.register(cors, {
 });
 
 registerBillingRoutes(app, { db, env, requireUser });
+registerRegistryRoutes(app, db);
 
 const isProd = env.NODE_ENV === "production";
 const cookieOpts = {
@@ -238,7 +252,7 @@ app.patch("/me", { preHandler: requireUser }, async (req, reply) => {
   }
   if (
     body.data.uiDefaultChainId !== undefined &&
-    !(SUPPORTED_CHAIN_IDS as readonly number[]).includes(body.data.uiDefaultChainId)
+    !isSupportedChainId(body.data.uiDefaultChainId)
   ) {
     return reply.status(400).send({ error: "unsupported_chain" });
   }
@@ -321,7 +335,7 @@ app.post("/wallet/pk", { preHandler: requireUser }, async (req, reply) => {
   let nativeBalanceRefreshed = false;
   if (
     wallet &&
-    (SUPPORTED_CHAIN_IDS as readonly number[]).includes(chainId) &&
+    isSupportedChainId(chainId) &&
     isAddress(wallet.executorAddress)
   ) {
     try {
@@ -348,7 +362,7 @@ app.delete("/wallet/pk", { preHandler: requireUser }, async (req) => {
 app.get("/wallet/native-balance", { preHandler: requireUser }, async (req, reply) => {
   const query = z.object({ chainId: z.coerce.number().int() }).safeParse(req.query);
   if (!query.success) return reply.status(400).send({ error: "invalid_query" });
-  if (!(SUPPORTED_CHAIN_IDS as readonly number[]).includes(query.data.chainId)) {
+  if (!isSupportedChainId(query.data.chainId)) {
     return reply.status(400).send({ error: "unsupported_chain" });
   }
   const wallet = await getActiveWalletForUser(req.userId!);
@@ -377,7 +391,7 @@ app.get("/wallet/native-balance", { preHandler: requireUser }, async (req, reply
 app.post("/wallet/native-balance/refresh", { preHandler: requireUser }, async (req, reply) => {
   const body = z.object({ chainId: z.number().int() }).safeParse(req.body);
   if (!body.success) return reply.status(400).send({ error: "invalid_body" });
-  if (!(SUPPORTED_CHAIN_IDS as readonly number[]).includes(body.data.chainId)) {
+  if (!isSupportedChainId(body.data.chainId)) {
     return reply.status(400).send({ error: "unsupported_chain" });
   }
   const wallet = await getActiveWalletForUser(req.userId!);
@@ -414,7 +428,7 @@ app.get("/positions/available-fees", { preHandler: requireUser }, async (req, re
     .safeParse(req.query);
   if (!query.success) return reply.status(400).send({ error: "invalid_query" });
   const { chainId, tokenA, tokenB } = query.data;
-  if (!(SUPPORTED_CHAIN_IDS as readonly number[]).includes(chainId)) {
+  if (!isSupportedChainId(chainId)) {
     return reply.status(400).send({ error: "unsupported_chain" });
   }
   if (!isTokenSymbol(tokenA) || !isTokenSymbol(tokenB)) {
@@ -426,34 +440,10 @@ app.get("/positions/available-fees", { preHandler: requireUser }, async (req, re
   const infoB = getTokenBySymbol(chainId, tokenB);
   if (!infoA || !infoB) return reply.status(400).send({ error: "token_not_on_chain" });
 
-  const [token0, token1] = sortTokensLowercase(infoA.address, infoB.address);
-  const { factory } = getUniswapV3Addresses(chainId);
-  const client = getPublicClient(chainId, env);
-
-  try {
-    const poolAddresses = await Promise.all(
-      STANDARD_UNISWAP_V3_FEE_TIERS.map((fee) =>
-        client.readContract({
-          address: factory,
-          abi: factoryAbi,
-          functionName: "getPool",
-          args: [token0, token1, fee],
-        }),
-      ),
-    );
-    const fees: number[] = [];
-    for (let i = 0; i < STANDARD_UNISWAP_V3_FEE_TIERS.length; i++) {
-      const pool = poolAddresses[i];
-      if (pool && pool.toLowerCase() !== ZERO_POOL.toLowerCase()) {
-        fees.push(STANDARD_UNISWAP_V3_FEE_TIERS[i]);
-      }
-    }
-    fees.sort((a, b) => b - a);
-    return { chainId, tokenA, tokenB, fees };
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    return reply.status(502).send({ error: "rpc_available_fees_failed", detail: msg });
-  }
+  await loadRegistry(db);
+  const fees = getFeesForPairSymbols(chainId, tokenA, tokenB);
+  if (fees.length === 0) return reply.status(404).send({ error: "pool_not_found" });
+  return { chainId, tokenA, tokenB, fees };
 });
 
 app.get("/positions/pool-state", { preHandler: requireUser }, async (req, reply) => {
@@ -467,7 +457,7 @@ app.get("/positions/pool-state", { preHandler: requireUser }, async (req, reply)
     .safeParse(req.query);
   if (!query.success) return reply.status(400).send({ error: "invalid_query" });
   const { chainId, tokenA, tokenB, fee } = query.data;
-  if (!(SUPPORTED_CHAIN_IDS as readonly number[]).includes(chainId)) {
+  if (!isSupportedChainId(chainId)) {
     return reply.status(400).send({ error: "unsupported_chain" });
   }
   if (!isTokenSymbol(tokenA) || !isTokenSymbol(tokenB)) {
@@ -480,24 +470,26 @@ app.get("/positions/pool-state", { preHandler: requireUser }, async (req, reply)
   if (!infoA || !infoB) return reply.status(400).send({ error: "token_not_on_chain" });
 
   const [token0, token1] = sortTokensLowercase(infoA.address, infoB.address);
-  const { factory } = getUniswapV3Addresses(chainId);
   const client = getPublicClient(chainId, env);
 
-  let pool: `0x${string}`;
-  try {
-    pool = await client.readContract({
-      address: factory,
-      abi: factoryAbi,
-      functionName: "getPool",
-      args: [token0, token1, fee],
-    });
-  } catch (e) {
-    const msg = e instanceof Error ? e.message : String(e);
-    return reply.status(502).send({ error: "rpc_pool_failed", detail: msg });
-  }
-
-  if (!pool || pool.toLowerCase() === ZERO_POOL.toLowerCase()) {
-    return reply.status(404).send({ error: "pool_not_found" });
+  await loadRegistry(db);
+  let pool = getPoolAddress(chainId, tokenA, tokenB, fee);
+  if (!pool) {
+    const { factory } = getUniswapV3Addresses(chainId);
+    try {
+      pool = await client.readContract({
+        address: factory,
+        abi: factoryAbi,
+        functionName: "getPool",
+        args: [token0, token1, fee],
+      });
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      return reply.status(502).send({ error: "rpc_pool_failed", detail: msg });
+    }
+    if (!pool || pool.toLowerCase() === ZERO_POOL.toLowerCase()) {
+      return reply.status(404).send({ error: "pool_not_found" });
+    }
   }
 
   try {
@@ -539,7 +531,7 @@ app.get("/wallet/erc20-balances", { preHandler: requireUser }, async (req, reply
     .safeParse(req.query);
   if (!query.success) return reply.status(400).send({ error: "invalid_query" });
   const { chainId, tokenA, tokenB } = query.data;
-  if (!(SUPPORTED_CHAIN_IDS as readonly number[]).includes(chainId)) {
+  if (!isSupportedChainId(chainId)) {
     return reply.status(400).send({ error: "unsupported_chain" });
   }
   if (!isTokenSymbol(tokenA) || !isTokenSymbol(tokenB)) {
@@ -662,7 +654,7 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
     .safeParse(req.body);
   if (!body.success) return reply.status(400).send({ error: "invalid_body" });
   if (!isAddress(body.data.address)) return reply.status(400).send({ error: "bad_address" });
-  if (!(SUPPORTED_CHAIN_IDS as readonly number[]).includes(body.data.chainId)) {
+  if (!isSupportedChainId(body.data.chainId)) {
     return reply.status(400).send({ error: "unsupported_chain" });
   }
   const [w] = await db
@@ -934,7 +926,7 @@ app.post("/positions/:id/prepare", { preHandler: requireUser }, async (req, repl
     .orderBy(desc(wallets.createdAt))
     .limit(1);
   if (!w) return reply.status(400).send({ error: "no_wallet" });
-  if (!(SUPPORTED_CHAIN_IDS as readonly number[]).includes(p.chainId)) {
+  if (!isSupportedChainId(p.chainId)) {
     return reply.status(400).send({ error: "unsupported_chain" });
   }
 
@@ -1068,7 +1060,7 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
   if (!w || w.mode !== "pk" || !w.encPayload) {
     return reply.status(400).send({ error: "pk_wallet_required" });
   }
-  if (!(SUPPORTED_CHAIN_IDS as readonly number[]).includes(p.chainId)) {
+  if (!isSupportedChainId(p.chainId)) {
     return reply.status(400).send({ error: "unsupported_chain" });
   }
   let pkHex: `0x${string}`;
@@ -1343,7 +1335,7 @@ app.post("/positions/mint/prepare", { preHandler: requireUser }, async (req, rep
   if (!body.success) return reply.status(400).send({ error: "invalid_body" });
   const b = body.data;
 
-  if (!(SUPPORTED_CHAIN_IDS as readonly number[]).includes(b.chainId)) {
+  if (!isSupportedChainId(b.chainId)) {
     return reply.status(400).send({ error: "unsupported_chain" });
   }
   if (!isAddress(b.token0) || !isAddress(b.token1)) return reply.status(400).send({ error: "bad_token" });

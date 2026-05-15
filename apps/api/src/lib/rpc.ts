@@ -1,6 +1,7 @@
 import {
   createPublicClient,
   createWalletClient,
+  defineChain,
   fallback,
   http,
   type Chain,
@@ -9,8 +10,29 @@ import {
   type WalletClient,
 } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
-import { arbitrum, base, mainnet, optimism, polygon } from "viem/chains";
+import { arbitrum, base, bsc, gnosis, mainnet, optimism, polygon } from "viem/chains";
 import type { Env } from "./env.js";
+
+const monad = defineChain({
+  id: 143,
+  name: "Monad",
+  nativeCurrency: { name: "Monad", symbol: "MON", decimals: 18 },
+  rpcUrls: { default: { http: ["https://rpc.monad.xyz"] } },
+});
+
+const unichain = defineChain({
+  id: 130,
+  name: "Unichain",
+  nativeCurrency: { name: "Ether", symbol: "ETH", decimals: 18 },
+  rpcUrls: { default: { http: ["https://mainnet.unichain.org"] } },
+});
+
+const xLayer = defineChain({
+  id: 196,
+  name: "X Layer",
+  nativeCurrency: { name: "OKB", symbol: "OKB", decimals: 18 },
+  rpcUrls: { default: { http: ["https://rpc.xlayer.tech"] } },
+});
 
 const CHAINS: Record<number, Chain> = {
   1: mainnet,
@@ -18,6 +40,11 @@ const CHAINS: Record<number, Chain> = {
   10: optimism,
   42161: arbitrum,
   137: polygon,
+  56: bsc,
+  143: monad,
+  130: unichain,
+  196: xLayer,
+  100: gnosis,
 };
 
 export function getChain(chainId: number): Chain | undefined {
@@ -27,19 +54,19 @@ export function getChain(chainId: number): Chain | undefined {
 function defaultPublicRpcs(chainId: number): string[] {
   const map: Record<number, string[]> = {
     1: ["https://eth.llamarpc.com"],
-    /** Official Base + extra public fallback (free tiers like 1rpc often rate-limit). */
     8453: ["https://mainnet.base.org", "https://base-rpc.publicnode.com"],
     10: ["https://mainnet.optimism.io"],
     42161: ["https://arb1.arbitrum.io/rpc"],
     137: ["https://polygon-rpc.com"],
+    56: ["https://bsc-dataseed.binance.org"],
+    143: ["https://rpc.monad.xyz"],
+    130: ["https://mainnet.unichain.org"],
+    196: ["https://rpc.xlayer.tech"],
+    100: ["https://rpc.gnosischain.com"],
   };
   return map[chainId] ?? ["https://eth.llamarpc.com"];
 }
 
-/**
- * RPC URLs for viem: env list first (primary), then built-in public fallbacks not already listed.
- * Ensures a single entry like `https://1rpc.io/base` is not the only transport when quotas hit.
- */
 export function getRpcUrls(chainId: number, env: Env): string[] {
   const key = `RPC_URL_${chainId}` as keyof Env;
   const raw = env[key] as string | undefined;
@@ -60,12 +87,10 @@ export function getRpcUrls(chainId: number, env: Env): string[] {
   return merged;
 }
 
-/** @deprecated prefer getRpcUrls for fallback support. */
 export function getRpcUrl(chainId: number, env: Env): string {
   return getRpcUrls(chainId, env)[0]!;
 }
 
-/** viem default HTTP timeout is 10s; Base public RPCs often exceed that on `eth_sendRawTransaction` under load. */
 const JSON_RPC_HTTP_TIMEOUT_MS = 120_000;
 const JSON_RPC_HTTP_RETRY_COUNT = 4;
 

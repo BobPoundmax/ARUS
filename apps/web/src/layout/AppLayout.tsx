@@ -1,7 +1,8 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from "react";
 import { NavLink, Outlet, Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { CHAIN_REGISTRY, SUPPORTED_CHAIN_IDS } from "@arus/contracts";
+import { SUPPORTED_CHAIN_IDS } from "@arus/contracts";
+import { useRegistryNetworks } from "../hooks/useRegistry";
 import { useTelegram } from "../hooks/useTelegram";
 import {
   apiFetch,
@@ -17,10 +18,9 @@ import { MiddleEllipsisCode } from "../components/MiddleEllipsisCode";
 import { formatUsdCreditHeader2dp } from "../lib/billingFormat";
 
 const DEFAULT_CHAIN_ID = 8453;
-const SUPPORTED_UI_CHAIN_IDS = SUPPORTED_CHAIN_IDS as readonly number[];
 
-function isSupportedChainId(value: number): boolean {
-  return SUPPORTED_UI_CHAIN_IDS.includes(value);
+function isSupportedChainId(value: number, supported: readonly number[]): boolean {
+  return supported.includes(value);
 }
 
 function formatNativeWei(wei: string): string {
@@ -35,6 +35,21 @@ function formatNativeWei(wei: string): string {
 export function AppLayout() {
   const { t, i18n } = useTranslation();
   const { user } = useTelegram();
+  const { data: registryNetworks } = useRegistryNetworks();
+  const supportedChainIds = useMemo(
+    () =>
+      registryNetworks?.length
+        ? registryNetworks.map((n) => n.chainId)
+        : ([...SUPPORTED_CHAIN_IDS] as number[]),
+    [registryNetworks],
+  );
+  const chainNameById = useMemo(() => {
+    const m = new Map<number, string>();
+    for (const n of registryNetworks ?? []) {
+      m.set(n.chainId, n.name);
+    }
+    return m;
+  }, [registryNetworks]);
   const [chainId, setChainId] = useState(DEFAULT_CHAIN_ID);
   const [nativeWei, setNativeWei] = useState<string | null>(null);
   const [usdCreditBalance, setUsdCreditBalance] = useState<string | null>(null);
@@ -44,8 +59,8 @@ export function AppLayout() {
   );
   const [updatingChain, setUpdatingChain] = useState(false);
   const [chainUpdateError, setChainUpdateError] = useState<string | null>(null);
-  const chainMeta = CHAIN_REGISTRY[String(chainId)];
-  const native = chainMeta?.nativeSymbol ?? "?";
+  const native =
+    registryNetworks?.find((n) => n.chainId === chainId)?.nativeSymbol ?? "?";
   const nativeValue = nativeWei !== null ? formatNativeWei(nativeWei) : null;
   const lastKnownNativeWeiRef = useRef<string | null>(null);
 
@@ -79,7 +94,7 @@ export function AppLayout() {
         };
         setUsdCreditBalance(me.billing?.usdCreditBalance ?? null);
         const selectedChainIdRaw = me.profile?.uiDefaultChainId ?? DEFAULT_CHAIN_ID;
-        const selectedChainId = isSupportedChainId(selectedChainIdRaw)
+        const selectedChainId = isSupportedChainId(selectedChainIdRaw, supportedChainIds)
           ? selectedChainIdRaw
           : DEFAULT_CHAIN_ID;
         setChainId(selectedChainId);
@@ -146,13 +161,17 @@ export function AppLayout() {
         setBalanceState("error");
       }
     },
-    [applyNativeWei, clearNativeWei],
+    [applyNativeWei, clearNativeWei, supportedChainIds],
   );
 
   const onChainChange = useCallback(
     async (event: ChangeEvent<HTMLSelectElement>) => {
       const nextChainId = Number(event.target.value);
-      if (!Number.isInteger(nextChainId) || !isSupportedChainId(nextChainId) || nextChainId === chainId) {
+      if (
+        !Number.isInteger(nextChainId) ||
+        !isSupportedChainId(nextChainId, supportedChainIds) ||
+        nextChainId === chainId
+      ) {
         return;
       }
       const previousChainId = chainId;
@@ -170,7 +189,7 @@ export function AppLayout() {
         setUpdatingChain(false);
       }
     },
-    [chainId, loadBalance, t],
+    [chainId, loadBalance, supportedChainIds, t],
   );
 
   useEffect(() => {
@@ -278,9 +297,9 @@ export function AppLayout() {
               onChange={(event) => void onChainChange(event)}
               disabled={updatingChain}
             >
-              {SUPPORTED_UI_CHAIN_IDS.map((id) => (
+              {supportedChainIds.map((id) => (
                 <option key={id} value={id}>
-                  {(CHAIN_REGISTRY[String(id)]?.name ?? `Chain ${id}`) + ` (${id})`}
+                  {(chainNameById.get(id) ?? `Chain ${id}`) + ` (${id})`}
                 </option>
               ))}
             </select>

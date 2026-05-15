@@ -4,7 +4,8 @@ export type ChainMeta = { name: string; nativeSymbol: string };
 
 export const CHAIN_REGISTRY: Record<string, ChainMeta> = _chains;
 
-export const SUPPORTED_CHAIN_IDS = [1, 8453, 10, 42161, 137] as const;
+/** UI / billing order — must match `networks.sort_order` in DB. */
+export const SUPPORTED_CHAIN_IDS = [1, 8453, 42161, 56, 137, 143, 130, 10, 196, 100] as const;
 export type SupportedChainId = (typeof SUPPORTED_CHAIN_IDS)[number];
 
 export {
@@ -17,6 +18,8 @@ export {
   TOKENS_BY_CHAIN,
   getTokens,
   getTokenBySymbol,
+  isTokenSymbol,
+  ALL_TOKEN_SYMBOLS,
   type TokenInfo,
   type TokenSymbol,
 } from "./tokens.js";

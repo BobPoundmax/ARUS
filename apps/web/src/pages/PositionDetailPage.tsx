@@ -1,4 +1,4 @@
-import { CHAIN_REGISTRY, TOKENS_BY_CHAIN } from "@arus/contracts";
+import { useAllRegistryTokens, useRegistryNetworks, resolveTokenFromMap } from "../hooks/useRegistry";
 import { PositionPriceRangeBar } from "../components/PositionPriceRangeBar";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -117,18 +117,13 @@ function formatFeePercent(fee: number): string {
   return `${percent.toFixed(4).replace(/\.?0+$/, "")}%`;
 }
 
-function resolveToken(chainId: number, address: string | null): ResolvedToken {
-  if (!address) return { symbol: null, decimals: null };
-  const registry = TOKENS_BY_CHAIN[chainId];
-  if (registry) {
-    const target = address.toLowerCase();
-    for (const info of Object.values(registry)) {
-      if (info && info.address.toLowerCase() === target) {
-        return { symbol: info.symbol, decimals: info.decimals };
-      }
-    }
-  }
-  return { symbol: null, decimals: null };
+function resolveToken(
+  tokenMapByChain: Record<number, import("../hooks/useRegistry").RegistryToken[]> | undefined,
+  chainId: number,
+  address: string | null,
+): ResolvedToken {
+  const r = resolveTokenFromMap(tokenMapByChain, chainId, address);
+  return { symbol: r.symbol, decimals: r.decimals };
 }
 
 function truncateToHumanDecimalPlaces(value: bigint, tokenDecimals: number, humanPlaces: number): bigint {
@@ -161,6 +156,8 @@ function derivePositionKind(position: ApiPosition): PositionKind {
 }
 
 export function PositionDetailPage() {
+  const { data: tokenMapByChain } = useAllRegistryTokens();
+  const { data: registryNetworks } = useRegistryNetworks();
   const { id } = useParams();
   const navigate = useNavigate();
   const { t, i18n } = useTranslation();
@@ -407,14 +404,16 @@ export function PositionDetailPage() {
           : t("positions.list.kindUnsynced");
 
   const sync = parseSyncSnapshot(position.automation);
-  const token0Info = resolveToken(position.chainId, sync.token0);
-  const token1Info = resolveToken(position.chainId, sync.token1);
+  const token0Info = resolveToken(tokenMapByChain, position.chainId, sync.token0);
+  const token1Info = resolveToken(tokenMapByChain, position.chainId, sync.token1);
   const symbolPair =
     token0Info.symbol && token1Info.symbol
       ? `${token0Info.symbol} / ${token1Info.symbol}`
       : null;
   const feeText = sync.fee !== null ? formatFeePercent(sync.fee) : t("positions.list.feeUnknown");
-  const chainName = CHAIN_REGISTRY[String(position.chainId)]?.name ?? `${t("positions.list.chain")} ${position.chainId}`;
+  const chainName =
+    registryNetworks?.find((n) => n.chainId === position.chainId)?.name ??
+    `${t("positions.list.chain")} ${position.chainId}`;
   const canFormatAmounts =
     token0Info.decimals !== null && token1Info.decimals !== null;
   const sym0 = token0Info.symbol;

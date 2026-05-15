@@ -1,5 +1,5 @@
 import { encodeFunctionData, maxUint128 } from "viem";
-import { getUniswapV3Addresses } from "@arus/contracts";
+import { getUniswapV3Addresses } from "../registry.js";
 import { erc20Abi, npmAbi, swapRouter02Abi } from "./abis.js";
 
 export function encodeApproveCalldata(

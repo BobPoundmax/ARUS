@@ -15,8 +15,8 @@ test("isBillingRowOnSupportedChain accepts Ethereum / Polygon / Arbitrum / OP / 
   assert.equal(isBillingRowOnSupportedChain({ code: "usdtbase", name: "USDT", network: "BASE" }), true);
 });
 
-test("isBillingRowOnSupportedChain rejects BSC / TRON / BTC", () => {
-  assert.equal(isBillingRowOnSupportedChain({ code: "usdtbsc", name: "USDT", network: "BSC" }), false);
+test("isBillingRowOnSupportedChain accepts BSC and rejects TRON / BTC", () => {
+  assert.equal(isBillingRowOnSupportedChain({ code: "usdtbsc", name: "USDT", network: "BSC" }), true);
   assert.equal(isBillingRowOnSupportedChain({ code: "usdttrc20", name: "USDT", network: "TRON" }), false);
   assert.equal(isBillingRowOnSupportedChain({ code: "btc", name: "BTC", network: "BTC" }), false);
 });
@@ -32,7 +32,7 @@ test("filterBillingRowsForSupportedChains keeps only supported-chain rows from f
   });
   const filtered = filterBillingRowsForSupportedChains(rows);
   const codes = filtered.map((r) => r.code).sort();
-  assert.deepEqual(codes, ["usdterc20", "usdtmatic"]);
+  assert.deepEqual(codes, ["usdtbsc", "usdterc20", "usdtmatic"]);
 });
 
 test("pay codes with polygon substring are not rejected as TON", () => {

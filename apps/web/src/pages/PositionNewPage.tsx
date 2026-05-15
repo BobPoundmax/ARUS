@@ -1,7 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
-import { getTokenBySymbol, getTokens, type FeeTier, type TokenInfo, type TokenSymbol } from "@arus/contracts";
+import type { FeeTier, TokenSymbol } from "@arus/contracts";
+import {
+  getTokenBySymbolFromList,
+  useRegistryTokens,
+  type RegistryToken,
+} from "../hooks/useRegistry";
 import {
   getAmountsForLiquidity,
   getLiquidityForAmounts,
@@ -19,7 +24,7 @@ function sortTokensLowercase(a: `0x${string}`, b: `0x${string}`): [`0x${string}`
   return a.toLowerCase() < b.toLowerCase() ? [a, b] : [b, a];
 }
 
-function tokenDisplayLabel(info: TokenInfo): string {
+function tokenDisplayLabel(info: RegistryToken): string {
   return info.uiLabel ?? info.symbol;
 }
 
@@ -78,8 +83,8 @@ type BalancesApi = {
 };
 
 function mapSortedBalancesToAB(
-  tokenA: TokenInfo,
-  _tokenB: TokenInfo,
+  tokenA: RegistryToken,
+  _tokenB: RegistryToken,
   api: BalancesApi,
 ): { balanceAWei: bigint; balanceBWei: bigint } {
   const aIsToken0 = tokenA.address.toLowerCase() === api.token0.toLowerCase();
@@ -96,8 +101,8 @@ function mapSortedBalancesToAB(
 function computeCounterpartyWeiForRange(
   side: "A" | "B",
   weiFixed: bigint,
-  tokenAInfo: TokenInfo,
-  tokenBInfo: TokenInfo,
+  tokenAInfo: RegistryToken,
+  tokenBInfo: RegistryToken,
   tickLower: number,
   tickUpper: number,
   sqrtPriceX96: bigint,
@@ -185,7 +190,8 @@ export function PositionNewPage() {
   const [meChainId, setMeChainId] = useState<number>(8453);
   const [executorAddress, setExecutorAddress] = useState<string | null>(null);
 
-  const chainTokens = useMemo<TokenInfo[]>(() => getTokens(meChainId), [meChainId]);
+  const { data: registryTokens } = useRegistryTokens(meChainId);
+  const chainTokens = useMemo<RegistryToken[]>(() => registryTokens ?? [], [registryTokens]);
 
   const [tokenASymbol, setTokenASymbol] = useState<TokenSymbol | "">("");
   const [tokenBSymbol, setTokenBSymbol] = useState<TokenSymbol | "">("");
@@ -214,13 +220,13 @@ export function PositionNewPage() {
 
   const [priceQuoteInverted, setPriceQuoteInverted] = useState(false);
 
-  const tokenBOptions = useMemo<TokenInfo[]>(
+  const tokenBOptions = useMemo<RegistryToken[]>(
     () => chainTokens.filter((token) => token.symbol !== tokenASymbol),
     [chainTokens, tokenASymbol],
   );
 
-  const tokenAInfo = tokenASymbol ? getTokenBySymbol(meChainId, tokenASymbol) : null;
-  const tokenBInfo = tokenBSymbol ? getTokenBySymbol(meChainId, tokenBSymbol) : null;
+  const tokenAInfo = tokenASymbol ? getTokenBySymbolFromList(registryTokens, tokenASymbol) : null;
+  const tokenBInfo = tokenBSymbol ? getTokenBySymbolFromList(registryTokens, tokenBSymbol) : null;
 
   useEffect(() => {
     if (tokenASymbol && !chainTokens.some((token) => token.symbol === tokenASymbol)) {
