@@ -101,6 +101,41 @@ export type NowpaymentsMinAmountInput = {
   currency_to: string;
 };
 
+export type NowpaymentsEstimateInput = {
+  amount: number;
+  currency_from: string;
+  currency_to: string;
+};
+
+/** GET /estimate — conversion quote (used to turn min crypto pay amount into USD). */
+export async function nowpaymentsGetEstimate(
+  env: Env,
+  input: NowpaymentsEstimateInput,
+): Promise<Record<string, unknown>> {
+  const key = env.NOWPAYMENTS_API_KEY;
+  if (!key) throw new Error("nowpayments_missing_api_key");
+  const base = nowpaymentsApiBase(env);
+  const params = new URLSearchParams({
+    amount: String(input.amount),
+    currency_from: input.currency_from.trim().toLowerCase(),
+    currency_to: input.currency_to.trim().toLowerCase(),
+  });
+  const res = await fetch(`${base}/estimate?${params.toString()}`, {
+    headers: { "x-api-key": key },
+  });
+  const text = await res.text();
+  let json: Record<string, unknown>;
+  try {
+    json = text ? (JSON.parse(text) as Record<string, unknown>) : {};
+  } catch {
+    throw new Error(`nowpayments_estimate_invalid_json:${res.status}:${text.slice(0, 500)}`);
+  }
+  if (!res.ok) {
+    throw new Error(`nowpayments_estimate_http_${res.status}:${JSON.stringify(json).slice(0, 800)}`);
+  }
+  return json;
+}
+
 /** GET /min-amount — minimum amount for a currency pair (no payment created). */
 export async function nowpaymentsGetMinimumPaymentAmount(
   env: Env,

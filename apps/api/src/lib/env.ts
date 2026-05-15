@@ -27,6 +27,11 @@ const schema = z.object({
     z.string().min(1).optional(),
   ),
   NOWPAYMENTS_DEFAULT_PAY_CURRENCY: z.string().default("usdtbsc"),
+  /** `pay_currency` slug of your NOWPayments payout / outcome wallet (status page "To"). Used with min-amount pay→outcome + estimate→usd. Defaults to NOWPAYMENTS_DEFAULT_PAY_CURRENCY when unset. */
+  NOWPAYMENTS_OUTCOME_CURRENCY: z.preprocess(
+    (v) => (typeof v === "string" && v.trim().length > 0 ? v.trim() : undefined),
+    z.string().min(2).optional(),
+  ),
   NOWPAYMENTS_MIN_TOPUP_USD: z.coerce.number().positive().default(1),
   NOWPAYMENTS_MAX_TOPUP_USD: z.coerce.number().positive().default(50_000),
   /** Comma-separated `pay_currency` codes to show in top-up UI (e.g. `usdtbsc,usdttrc20`). Empty = all from NOWPayments. */
