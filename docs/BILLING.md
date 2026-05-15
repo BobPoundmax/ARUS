@@ -11,7 +11,9 @@
 
 ## Top-up flow (Mini App)
 
-1. The app calls **`GET /billing/nowpayments/currency-options`** (authenticated) to load networks and coins. The API reads **`GET /v1/full-currencies`** from NOWPayments (or falls back to **`GET /v1/currencies`** if needed), **filters currencies to ARUS-supported EVM chains** (same `chainId`s as the app: Ethereum, Base, Optimism, Arbitrum One, Polygon), optionally intersects with **`NOWPAYMENTS_ALLOWED_PAY_CURRENCIES`**, then groups rows by `network`. The JSON includes **`minTopUpUsd`** and **`maxTopUpUsd`** (from env) so the client can default the top-up field to the minimum.
+Entry point: **`/billing`** route in the Mini App (header balance or **+** button). Settings no longer loads payment options on every visit.
+
+1. The app calls **`GET /billing/nowpayments/currency-options`** (authenticated) to load networks and coins. The client caches this in TanStack Query (~10 min `staleTime`, aligned with the API in-memory cache); use **`?refresh=1`** only when the user taps “Refresh payment options” or after an invalid pay currency error. Per-coin minimums use **`GET /billing/nowpayments/min-top-up-usd`** with the same client cache. The API reads **`GET /v1/full-currencies`** from NOWPayments (or falls back to **`GET /v1/currencies`** if needed), **filters currencies to ARUS-supported EVM chains** (same `chainId`s as the app: Ethereum, Base, Optimism, Arbitrum One, Polygon), optionally intersects with **`NOWPAYMENTS_ALLOWED_PAY_CURRENCIES`**, then groups rows by `network`. The JSON includes **`minTopUpUsd`** and **`maxTopUpUsd`** (from env) so the client can default the top-up field to the minimum.
 2. The user picks **network**, then **coin** (`pay_currency` code such as `usdterc20`), enters **USD amount**, then **`POST /billing/deposit-intents`** creates the invoice.
 3. Prefer paying via **`invoice_url`**: primary action **“Pay in browser”** uses Telegram `openLink` when available; a normal link is kept as fallback. Embedding NOWPayments in an iframe often fails due to `X-Frame-Options`; use their **Payment widget** docs only if you confirm it works inside Telegram WebView.
 
@@ -57,7 +59,7 @@ Optional:
 
 ## Local development
 
-NOWPayments cannot call `localhost`. Use a tunnel (ngrok, Cloudflare Tunnel, etc.) so `API_PUBLIC_URL` points to your tunneled HTTPS URL, then create a deposit from the Settings page.
+NOWPayments cannot call `localhost`. Use a tunnel (ngrok, Cloudflare Tunnel, etc.) so `API_PUBLIC_URL` points to your tunneled HTTPS URL, then create a deposit from the **Billing** page (`/billing`).
 
 ## Credits model
 

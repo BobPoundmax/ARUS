@@ -6,6 +6,7 @@ import { PositionsListPage } from "./pages/PositionsListPage";
 import { PositionNewPage } from "./pages/PositionNewPage";
 import { PositionDetailPage } from "./pages/PositionDetailPage";
 import { SettingsPage } from "./pages/SettingsPage";
+import { BillingPage } from "./pages/BillingPage";
 
 function RedirectLegacyPositionDetail() {
   const { id } = useParams();
@@ -26,6 +27,7 @@ export default function App() {
         <Route path="/position" element={<Navigate to="/positions" replace />} />
         <Route path="/position/:id" element={<RedirectLegacyPositionDetail />} />
         <Route path="/settings" element={<SettingsPage />} />
+        <Route path="/billing" element={<BillingPage />} />
       </Route>
     </Routes>
   );

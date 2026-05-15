@@ -1,0 +1,87 @@
+import { useCallback, useEffect, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { BillingTopUpPanel } from "../components/BillingTopUpPanel";
+import {
+  apiFetch,
+  ME_SYNCED_EVENT,
+  notifyMeSynced,
+  SESSION_READY_EVENT,
+} from "../lib/api";
+import { formatUsdCreditSettingsUpTo6dp } from "../lib/billingFormat";
+import { writeCachedPkWallet } from "../lib/walletCache";
+
+type MeWallet = { mode: string; executorAddress: string } | null;
+type MeProfile = { uiDefaultChainId?: number } | null;
+type MeBilling = { usdCreditBalance: string };
+
+export function BillingPage() {
+  const { t } = useTranslation();
+  const [meLoading, setMeLoading] = useState(true);
+  const [usdCreditBalance, setUsdCreditBalance] = useState<string | null>(null);
+  const [uiChainId, setUiChainId] = useState(8453);
+
+  const refreshMe = useCallback(async () => {
+    setMeLoading(true);
+    try {
+      const res = await apiFetch("/me");
+      if (!res.ok) {
+        writeCachedPkWallet(null);
+        setUsdCreditBalance(null);
+        setUiChainId(8453);
+        return;
+      }
+      const data = (await res.json()) as {
+        wallet: MeWallet;
+        profile: MeProfile;
+        billing?: MeBilling;
+      };
+      if (data.wallet?.mode === "pk") {
+        writeCachedPkWallet({ mode: "pk", executorAddress: data.wallet.executorAddress });
+      } else {
+        writeCachedPkWallet(null);
+      }
+      setUsdCreditBalance(data.billing?.usdCreditBalance ?? null);
+      setUiChainId(data.profile?.uiDefaultChainId ?? 8453);
+      notifyMeSynced();
+    } finally {
+      setMeLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void refreshMe();
+  }, [refreshMe]);
+
+  useEffect(() => {
+    const handler = () => {
+      void refreshMe();
+    };
+    window.addEventListener(SESSION_READY_EVENT, handler);
+    window.addEventListener(ME_SYNCED_EVENT, handler);
+    return () => {
+      window.removeEventListener(SESSION_READY_EVENT, handler);
+      window.removeEventListener(ME_SYNCED_EVENT, handler);
+    };
+  }, [refreshMe]);
+
+  return (
+    <div className="stack">
+      <h2>{t("billing.pageTitle")}</h2>
+
+      <div className="card stack">
+        <div className="muted">{t("billing.sectionTitle")}</div>
+        <p>
+          <strong>{t("billing.balance")}</strong>{" "}
+          {meLoading ? (
+            <span className="muted">{t("settings.walletLoading")}</span>
+          ) : usdCreditBalance !== null ? (
+            <span>{formatUsdCreditSettingsUpTo6dp(usdCreditBalance)} USD</span>
+          ) : (
+            <span className="muted">—</span>
+          )}
+        </p>
+        <BillingTopUpPanel uiChainId={uiChainId} meLoading={meLoading} onBalanceUpdated={refreshMe} />
+      </div>
+    </div>
+  );
+}

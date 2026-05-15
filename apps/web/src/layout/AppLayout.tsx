@@ -210,13 +210,23 @@ export function AppLayout() {
           <NavLink className="logo" to="/positions">
             {t("header.brand")}
           </NavLink>
-          <Link
-            className="header-usd-credits"
-            to="/settings#account-credits"
-            title={t("header.usdCreditsTitle")}
-          >
-            {t("header.usdCreditsAmount", { amount: formatUsdCreditHeader2dp(usdCreditBalance) })}
-          </Link>
+          <div className="header-usd-credits-group">
+            <Link
+              className="header-usd-credits"
+              to="/billing"
+              title={t("header.usdCreditsTitle")}
+            >
+              {t("header.usdCreditsAmount", { amount: formatUsdCreditHeader2dp(usdCreditBalance) })}
+            </Link>
+            <Link
+              className="header-top-up-btn"
+              to="/billing"
+              aria-label={t("header.topUpButton")}
+              title={t("header.topUpButton")}
+            >
+              +
+            </Link>
+          </div>
         </div>
         <nav className="app-nav">
           <NavLink

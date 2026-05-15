@@ -1,0 +1,368 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useTranslation } from "react-i18next";
+import { useQueryClient } from "@tanstack/react-query";
+import { useTelegram } from "../hooks/useTelegram";
+import {
+  useBillingCurrencyOptions,
+  useBillingMinTopUpUsd,
+  refreshBillingCurrencyOptions,
+} from "../hooks/useBillingQueries";
+import {
+  apiFetch,
+  notifyMeSynced,
+  notifyNativeBalanceRefresh,
+  readApiErrorBody,
+  waitUntilMeAuthorized,
+} from "../lib/api";
+import { formatTopUpUsdInput } from "../lib/billingFormat";
+import {
+  pickDefaultPayCurrency,
+  resolveInitialBillingSelection,
+  type BillingNetworkOption,
+} from "../lib/billingUtils";
+import { MiddleEllipsisCode } from "./MiddleEllipsisCode";
+
+type Props = {
+  uiChainId: number;
+  meLoading: boolean;
+  onBalanceUpdated?: () => void | Promise<void>;
+};
+
+export function BillingTopUpPanel({ uiChainId, meLoading, onBalanceUpdated }: Props) {
+  const { t } = useTranslation();
+  const { webApp } = useTelegram();
+  const queryClient = useQueryClient();
+
+  const {
+    data: currencyData,
+    isLoading: currenciesLoading,
+    error: currenciesQueryError,
+    isError: currenciesIsError,
+  } = useBillingCurrencyOptions(!meLoading);
+
+  const currencyNetworks = currencyData?.networks ?? [];
+  const billingMinTopUpUsd = Number.isFinite(currencyData?.minTopUpUsd ?? NaN)
+    ? (currencyData!.minTopUpUsd as number)
+    : 1;
+  const billingMaxTopUpUsd = Number.isFinite(currencyData?.maxTopUpUsd ?? NaN)
+    ? (currencyData!.maxTopUpUsd as number)
+    : 50_000;
+
+  const [selectedNetworkId, setSelectedNetworkId] = useState("");
+  const [selectedPayCurrency, setSelectedPayCurrency] = useState("");
+  const [topUpAmount, setTopUpAmount] = useState("10");
+  const [topUpBusy, setTopUpBusy] = useState(false);
+  const [topUpMessage, setTopUpMessage] = useState<string | null>(null);
+  const [refreshingOptions, setRefreshingOptions] = useState(false);
+  const [lastDeposit, setLastDeposit] = useState<{
+    orderId: string;
+    payAddress: string;
+    payAmount: string;
+    payCurrency: string;
+    invoiceUrl: string | null;
+  } | null>(null);
+
+  const selectionInitializedRef = useRef(false);
+  const userEditedAmountRef = useRef(false);
+
+  const payForMinQuery = selectedPayCurrency.trim().toLowerCase();
+  const { data: minTopUpFromApi, isFetching: minTopUpFetching } = useBillingMinTopUpUsd(
+    payForMinQuery,
+    !meLoading && payForMinQuery.length > 0,
+  );
+
+  const resolvedMinTopUpUsd =
+    minTopUpFromApi !== null && minTopUpFromApi !== undefined
+      ? minTopUpFromApi
+      : billingMinTopUpUsd;
+
+  useEffect(() => {
+    if (!currencyData || currencyData.networks.length === 0) return;
+    if (selectionInitializedRef.current) return;
+    selectionInitializedRef.current = true;
+    const { networkId, payCurrency } = resolveInitialBillingSelection(currencyData, uiChainId);
+    setSelectedNetworkId(networkId);
+    setSelectedPayCurrency(payCurrency);
+  }, [currencyData, uiChainId]);
+
+  useEffect(() => {
+    if (currencyNetworks.length === 0) return;
+    if (!selectedNetworkId || !currencyNetworks.some((n) => n.id === selectedNetworkId)) {
+      const first = currencyNetworks[0]!;
+      setSelectedNetworkId(first.id);
+      setSelectedPayCurrency(pickDefaultPayCurrency(first.coins));
+      return;
+    }
+    const net = currencyNetworks.find((n) => n.id === selectedNetworkId);
+    if (!net || net.coins.length === 0) return;
+    if (!selectedPayCurrency || !net.coins.some((c) => c.code === selectedPayCurrency)) {
+      setSelectedPayCurrency(pickDefaultPayCurrency(net.coins));
+    }
+  }, [currencyNetworks, selectedNetworkId, selectedPayCurrency]);
+
+  useEffect(() => {
+    if (userEditedAmountRef.current || minTopUpFetching) return;
+    if (!payForMinQuery) return;
+    setTopUpAmount(formatTopUpUsdInput(resolvedMinTopUpUsd));
+  }, [resolvedMinTopUpUsd, payForMinQuery, minTopUpFetching]);
+
+  const currenciesError =
+    currenciesIsError && currenciesQueryError
+      ? currenciesQueryError instanceof Error
+        ? currenciesQueryError.message === "session_wait_timeout"
+          ? t("settings.sessionWaitTimeout")
+          : currenciesQueryError.message
+        : String(currenciesQueryError)
+      : null;
+
+  const handleRefreshOptions = useCallback(async () => {
+    setRefreshingOptions(true);
+    setTopUpMessage(null);
+    try {
+      const data = await refreshBillingCurrencyOptions(queryClient);
+      selectionInitializedRef.current = false;
+      if (data.networks.length > 0) {
+        const { networkId, payCurrency } = resolveInitialBillingSelection(data, uiChainId);
+        setSelectedNetworkId(networkId);
+        setSelectedPayCurrency(payCurrency);
+        userEditedAmountRef.current = false;
+      }
+    } catch (e) {
+      setTopUpMessage(e instanceof Error ? e.message : String(e));
+    } finally {
+      setRefreshingOptions(false);
+    }
+  }, [queryClient, uiChainId]);
+
+  async function createDepositIntent() {
+    setTopUpMessage(null);
+    setTopUpBusy(true);
+    try {
+      const priceAmountUsd = Number(topUpAmount);
+      if (!Number.isFinite(priceAmountUsd) || priceAmountUsd <= 0) {
+        setTopUpMessage(t("billing.invalidAmount"));
+        return;
+      }
+      if (priceAmountUsd < resolvedMinTopUpUsd || priceAmountUsd > billingMaxTopUpUsd) {
+        setTopUpMessage(
+          t("billing.amountOutOfRange", { min: resolvedMinTopUpUsd, max: billingMaxTopUpUsd }),
+        );
+        return;
+      }
+      const payCur = selectedPayCurrency.trim().toLowerCase();
+      if (!payCur) {
+        setTopUpMessage(t("billing.pickCoin"));
+        return;
+      }
+      const body = { priceAmountUsd, payCurrency: payCur };
+
+      let res = await apiFetch("/billing/deposit-intents", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      });
+      if (res.status === 401) {
+        if (!(await waitUntilMeAuthorized(22_000))) {
+          setTopUpMessage(t("settings.sessionWaitTimeout"));
+          return;
+        }
+        res = await apiFetch("/billing/deposit-intents", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+      }
+      if (res.status === 503) {
+        setTopUpMessage(t("billing.notConfigured"));
+        return;
+      }
+      if (!res.ok) {
+        const err = await readApiErrorBody(res);
+        if (err.includes("invalid_pay_currency")) {
+          setTopUpMessage(t("billing.invalidPayCurrency"));
+          void handleRefreshOptions();
+        } else {
+          setTopUpMessage(err);
+        }
+        return;
+      }
+      const d = (await res.json()) as {
+        orderId: string;
+        payAddress: string;
+        payAmount: string;
+        payCurrency: string;
+        invoiceUrl: string | null;
+      };
+      setLastDeposit({
+        orderId: d.orderId,
+        payAddress: d.payAddress,
+        payAmount: d.payAmount,
+        payCurrency: d.payCurrency,
+        invoiceUrl: d.invoiceUrl,
+      });
+      setTopUpMessage(t("billing.invoiceCreated"));
+    } finally {
+      setTopUpBusy(false);
+    }
+  }
+
+  function openInvoicePaymentUrl(url: string) {
+    if (webApp?.openLink) webApp.openLink(url, { try_instant_view: false });
+    else window.open(url, "_blank", "noopener,noreferrer");
+  }
+
+  async function refreshDepositStatus() {
+    if (!lastDeposit?.orderId) return;
+    setTopUpBusy(true);
+    setTopUpMessage(null);
+    try {
+      const res = await apiFetch(`/billing/deposit-intents/${lastDeposit.orderId}`);
+      if (!res.ok) {
+        setTopUpMessage(await readApiErrorBody(res));
+        return;
+      }
+      const d = (await res.json()) as { status: string };
+      setTopUpMessage(t("billing.status", { status: d.status }));
+      await onBalanceUpdated?.();
+      notifyMeSynced();
+      notifyNativeBalanceRefresh();
+    } finally {
+      setTopUpBusy(false);
+    }
+  }
+
+  const panelBusy = topUpBusy || refreshingOptions;
+
+  if (meLoading) {
+    return <p className="muted">{t("settings.walletLoading")}</p>;
+  }
+
+  return (
+    <>
+      {currenciesLoading ? <p className="muted">{t("billing.currenciesLoading")}</p> : null}
+      {currenciesError ? <p className="muted">{currenciesError}</p> : null}
+      {!currenciesLoading && currencyNetworks.length === 0 && !currenciesError ? (
+        <p className="muted">{t("billing.currenciesUnavailable")}</p>
+      ) : null}
+      <p>
+        <button
+          type="button"
+          disabled={panelBusy || currenciesLoading}
+          onClick={() => void handleRefreshOptions()}
+        >
+          {t("billing.refreshOptions")}
+        </button>
+      </p>
+      <label className="stack">
+        <span className="muted">{t("billing.network")}</span>
+        <select
+          value={selectedNetworkId}
+          disabled={panelBusy || currenciesLoading || currencyNetworks.length === 0}
+          onChange={(e) => {
+            const id = e.target.value;
+            setSelectedNetworkId(id);
+            const net = currencyNetworks.find((n: BillingNetworkOption) => n.id === id);
+            const nextPay = net ? pickDefaultPayCurrency(net.coins) : "";
+            setSelectedPayCurrency(nextPay);
+            userEditedAmountRef.current = false;
+          }}
+        >
+          {currencyNetworks.map((n) => (
+            <option key={n.id} value={n.id}>
+              {n.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="stack">
+        <span className="muted">{t("billing.coin")}</span>
+        <select
+          value={selectedPayCurrency}
+          disabled={panelBusy || currenciesLoading || !selectedNetworkId}
+          onChange={(e) => {
+            setSelectedPayCurrency(e.target.value);
+            userEditedAmountRef.current = false;
+          }}
+        >
+          {(currencyNetworks.find((n) => n.id === selectedNetworkId)?.coins ?? []).map((c) => (
+            <option key={c.code} value={c.code}>
+              {c.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      <label className="stack">
+        <span className="muted">{t("billing.amountUsd")}</span>
+        <input
+          type="text"
+          inputMode="decimal"
+          value={topUpAmount}
+          onChange={(e) => {
+            userEditedAmountRef.current = true;
+            setTopUpAmount(e.target.value);
+          }}
+          disabled={panelBusy}
+        />
+      </label>
+      <p>
+        <button type="button" className="primary" disabled={panelBusy} onClick={() => void createDepositIntent()}>
+          {t("billing.createInvoice")}
+        </button>
+        {lastDeposit ? (
+          <button
+            type="button"
+            style={{ marginLeft: "0.5rem" }}
+            disabled={panelBusy}
+            onClick={() => void refreshDepositStatus()}
+          >
+            {t("billing.refreshStatus")}
+          </button>
+        ) : null}
+      </p>
+      {topUpMessage ? <p className="muted">{topUpMessage}</p> : null}
+      {lastDeposit ? (
+        <DepositDetails lastDeposit={lastDeposit} openInvoicePaymentUrl={openInvoicePaymentUrl} t={t} />
+      ) : null}
+    </>
+  );
+}
+
+function DepositDetails({
+  lastDeposit,
+  openInvoicePaymentUrl,
+  t,
+}: {
+  lastDeposit: {
+    payAddress: string;
+    payAmount: string;
+    payCurrency: string;
+    invoiceUrl: string | null;
+  };
+  openInvoicePaymentUrl: (url: string) => void;
+  t: (key: string) => string;
+}) {
+  return (
+    <div className="stack" style={{ marginTop: "0.5rem" }}>
+      <div className="muted">{t("billing.payTo")}</div>
+      <MiddleEllipsisCode text={lastDeposit.payAddress} />
+      <p className="muted">
+        {t("billing.payAmount")}: {lastDeposit.payAmount} {lastDeposit.payCurrency}
+      </p>
+      {lastDeposit.invoiceUrl ? (
+        <p>
+          <button type="button" className="primary" onClick={() => openInvoicePaymentUrl(lastDeposit.invoiceUrl!)}>
+            {t("billing.payInBrowser")}
+          </button>
+          <a
+            href={lastDeposit.invoiceUrl}
+            target="_blank"
+            rel="noreferrer"
+            style={{ marginLeft: "0.75rem" }}
+          >
+            {t("billing.openInvoice")}
+          </a>
+        </p>
+      ) : null}
+    </div>
+  );
+}
