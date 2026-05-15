@@ -6,7 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "npm run build -w @arus/contracts && npm run build -w @arus/domain && tsc -b && vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test": "node --import tsx --test test/*.test.ts"
   },
   "dependencies": {
     "@arus/contracts": "0.0.0",
@@ -25,6 +26,7 @@
     "@types/react": "^18.3.18",
     "@types/react-dom": "^18.3.5",
     "@vitejs/plugin-react": "^4.3.4",
+    "tsx": "^4.19.2",
     "typescript": "^5.7.2",
     "vite": "^6.0.6"
   }

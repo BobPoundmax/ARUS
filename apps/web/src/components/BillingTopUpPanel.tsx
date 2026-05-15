@@ -63,7 +63,9 @@ export function BillingTopUpPanel({ uiChainId, meLoading, onBalanceUpdated }: Pr
   } | null>(null);
 
   const selectionInitializedRef = useRef(false);
+  const userPickedNetworkRef = useRef(false);
   const userEditedAmountRef = useRef(false);
+  const lastSyncedUiChainIdRef = useRef<number | null>(null);
 
   const payForMinQuery = selectedPayCurrency.trim().toLowerCase();
   const { data: minTopUpFromApi, isFetching: minTopUpFetching } = useBillingMinTopUpUsd(
@@ -83,14 +85,18 @@ export function BillingTopUpPanel({ uiChainId, meLoading, onBalanceUpdated }: Pr
     const { networkId, payCurrency } = resolveInitialBillingSelection(currencyData, uiChainId);
     setSelectedNetworkId(networkId);
     setSelectedPayCurrency(payCurrency);
+    lastSyncedUiChainIdRef.current = uiChainId;
   }, [currencyData, uiChainId]);
 
   useEffect(() => {
-    if (currencyNetworks.length === 0) return;
-    if (!selectedNetworkId || !currencyNetworks.some((n) => n.id === selectedNetworkId)) {
-      const first = currencyNetworks[0]!;
-      setSelectedNetworkId(first.id);
-      setSelectedPayCurrency(pickDefaultPayCurrency(first.coins));
+    if (!currencyData || currencyNetworks.length === 0) return;
+    if (!selectedNetworkId) return;
+
+    const networkValid = currencyNetworks.some((n) => n.id === selectedNetworkId);
+    if (!networkValid) {
+      const { networkId, payCurrency } = resolveInitialBillingSelection(currencyData, uiChainId);
+      setSelectedNetworkId(networkId);
+      setSelectedPayCurrency(payCurrency);
       return;
     }
     const net = currencyNetworks.find((n) => n.id === selectedNetworkId);
@@ -98,7 +104,28 @@ export function BillingTopUpPanel({ uiChainId, meLoading, onBalanceUpdated }: Pr
     if (!selectedPayCurrency || !net.coins.some((c) => c.code === selectedPayCurrency)) {
       setSelectedPayCurrency(pickDefaultPayCurrency(net.coins));
     }
-  }, [currencyNetworks, selectedNetworkId, selectedPayCurrency]);
+  }, [currencyData, currencyNetworks, selectedNetworkId, selectedPayCurrency, uiChainId]);
+
+  useEffect(() => {
+    if (!currencyData || currencyNetworks.length === 0) return;
+    if (!selectionInitializedRef.current) return;
+    if (userPickedNetworkRef.current) return;
+    if (lastSyncedUiChainIdRef.current === uiChainId) return;
+
+    const hasPreferred = currencyData.networks.some(
+      (n) => n.id === String(uiChainId) && n.coins.length > 0,
+    );
+    if (!hasPreferred) {
+      lastSyncedUiChainIdRef.current = uiChainId;
+      return;
+    }
+
+    const { networkId, payCurrency } = resolveInitialBillingSelection(currencyData, uiChainId);
+    setSelectedNetworkId(networkId);
+    setSelectedPayCurrency(payCurrency);
+    userEditedAmountRef.current = false;
+    lastSyncedUiChainIdRef.current = uiChainId;
+  }, [currencyData, currencyNetworks, uiChainId]);
 
   useEffect(() => {
     if (userEditedAmountRef.current || minTopUpFetching) return;
@@ -121,11 +148,14 @@ export function BillingTopUpPanel({ uiChainId, meLoading, onBalanceUpdated }: Pr
     try {
       const data = await refreshBillingCurrencyOptions(queryClient);
       selectionInitializedRef.current = false;
+      userPickedNetworkRef.current = false;
       if (data.networks.length > 0) {
         const { networkId, payCurrency } = resolveInitialBillingSelection(data, uiChainId);
         setSelectedNetworkId(networkId);
         setSelectedPayCurrency(payCurrency);
         userEditedAmountRef.current = false;
+        lastSyncedUiChainIdRef.current = uiChainId;
+        selectionInitializedRef.current = true;
       }
     } catch (e) {
       setTopUpMessage(e instanceof Error ? e.message : String(e));
@@ -251,6 +281,7 @@ export function BillingTopUpPanel({ uiChainId, meLoading, onBalanceUpdated }: Pr
           disabled={panelBusy || currenciesLoading || currencyNetworks.length === 0}
           onChange={(e) => {
             const id = e.target.value;
+            userPickedNetworkRef.current = true;
             setSelectedNetworkId(id);
             const net = currencyNetworks.find((n: BillingNetworkOption) => n.id === id);
             const nextPay = net ? pickDefaultPayCurrency(net.coins) : "";
