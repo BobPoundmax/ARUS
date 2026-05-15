@@ -108,16 +108,18 @@ button:not(.primary) {
 }
 
 .header-top-up-btn {
-  display: grid;
-  place-items: center;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
   width: 1.25rem;
   height: 1.25rem;
   border-radius: 50%;
   font-size: 0.8rem;
   font-weight: 700;
-  line-height: 0;
+  line-height: 1;
   letter-spacing: 0;
-  padding: 0 0 0.06em 0;
+  padding: 0;
   text-decoration: none;
   color: var(--arus-accent);
   border: 1px solid var(--arus-accent);
@@ -131,6 +133,12 @@ button:not(.primary) {
 .header-top-up-btn:focus-visible {
   outline: 2px solid var(--arus-accent);
   outline-offset: 2px;
+}
+
+.header-top-up-btn-icon {
+  display: block;
+  width: 0.65rem;
+  height: 0.65rem;
 }
 
 .app-header a.logo {
