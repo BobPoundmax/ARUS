@@ -160,7 +160,6 @@
       "close": "Close position",
       "loadError": "Failed to load position",
       "notFound": "Position not found",
-      "nft": "NFT token ID",
       "wcCollectHint": "WalletConnect signing is not wired in this build. Use private key mode in Settings to collect on-chain.",
       "txSent": "Transaction sent",
       "txHash": "Tx hash",

@@ -326,6 +326,62 @@ export function PositionDetailPage() {
     }
   }
 
+  async function rebalance() {
+    if (!id) return;
+    setBusy(true);
+    setActionMsg(null);
+    try {
+      const prep = await apiFetch(`/positions/${id}/prepare`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ operation: "rebalance" }),
+      });
+      if (!prep.ok) {
+        setActionMsg(await readApiErrorBody(prep));
+        return;
+      }
+      const plan = (await prep.json()) as PrepareRes;
+      if (plan.mode === "wc") {
+        if (plan.calls.length === 0) {
+          setActionMsg(t("positions.detail.actionError"));
+          return;
+        }
+        const txHashes: string[] = [];
+        for (const call of plan.calls) {
+          const txHash = await sendWcTransaction(call);
+          txHashes.push(txHash);
+          await apiFetch("/tx/notify", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ txHash, chainId: call.chainId }),
+          });
+        }
+        const lastHash = txHashes[txHashes.length - 1] ?? "unknown";
+        await refreshAfterTx(false, `${t("positions.detail.txSent")}: ${lastHash}`);
+        return;
+      }
+
+      const exec = await apiFetch(`/positions/${id}/execute`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ operation: "rebalance" }),
+      });
+      if (!exec.ok) {
+        setActionMsg(await readApiErrorBody(exec));
+        return;
+      }
+      const out = (await exec.json()) as { txHashes?: string[] };
+      const txHashes = Array.isArray(out.txHashes) ? out.txHashes : [];
+      const lastHash = txHashes[txHashes.length - 1] ?? "unknown";
+      await refreshAfterTx(true, `${t("positions.detail.txSent")}: ${lastHash}`);
+    } catch (error) {
+      const message = error instanceof Error && error.message ? error.message : t("errors.generic");
+      setActionMsg(message);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   if (loadError === "not_found") {
     return <p className="muted">{t("positions.detail.notFound")}</p>;
   }
@@ -517,10 +573,18 @@ export function PositionDetailPage() {
           </div>
         ) : null}
         {position.label ? <div>{position.label}</div> : null}
-        <div>
-          <span className="muted">{t("positions.detail.nft")}: </span>
-          <strong>{position.nftTokenId}</strong>
-        </div>
+        {kind !== "empty" && kind !== "closed" ? (
+          <div className="position-manual-row">
+            <button
+              type="button"
+              disabled={busy}
+              title={t("positions.list.manualRebalanceHint")}
+              onClick={() => void rebalance()}
+            >
+              {t("positions.list.manualRebalance")}
+            </button>
+          </div>
+        ) : null}
       </div>
       <div className="row">
         <button type="button" className="primary" disabled={busy} onClick={() => void collect()}>

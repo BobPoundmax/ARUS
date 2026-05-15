@@ -937,83 +937,6 @@ export function PositionsListPage() {
     setSettingsOpenId(position.id);
   }
 
-  async function runManualRebalance(position: ApiPosition) {
-    const positionId = position.id;
-    setRowBusy((prev) => ({ ...prev, [positionId]: true }));
-    setRowMessages((prev) => ({ ...prev, [positionId]: null }));
-    const afterTxSuccess = async (presumeMined: boolean, txLine: string) => {
-      setRowMessages((prev) => ({ ...prev, [positionId]: txLine }));
-      const syncResult = await syncPositionWithRetry(positionId, { presumeMined });
-      try {
-        setPositions(await fetchPositions());
-      } catch {
-        /* keep existing list */
-      }
-      if (!syncResult.ok) {
-        setRowMessages((prev) => ({
-          ...prev,
-          [positionId]: `${txLine} — ${t("positions.detail.syncAfterTxFailed")}`,
-        }));
-      }
-    };
-    try {
-      const prep = await apiFetch(`/positions/${positionId}/prepare`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ operation: "rebalance" }),
-      });
-      if (!prep.ok) {
-        const prepError = await readApiErrorBody(prep);
-        setRowMessages((prev) => ({ ...prev, [positionId]: prepError }));
-        return;
-      }
-      const plan = (await prep.json()) as PrepareRes;
-      if (plan.mode === "wc") {
-        if (plan.calls.length === 0) {
-          setRowMessages((prev) => ({ ...prev, [positionId]: t("positions.detail.actionError") }));
-          return;
-        }
-        const txHashes: string[] = [];
-        for (const call of plan.calls) {
-          const txHash = await sendWcTransaction(call);
-          txHashes.push(txHash);
-          await apiFetch("/tx/notify", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ txHash, chainId: call.chainId }),
-          });
-        }
-        await afterTxSuccess(
-          false,
-          `${t("positions.detail.txSent")}: ${txHashes[txHashes.length - 1] ?? "unknown"}`,
-        );
-        return;
-      }
-
-      const exec = await apiFetch(`/positions/${positionId}/execute`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ operation: "rebalance" }),
-      });
-      if (!exec.ok) {
-        const execError = await readApiErrorBody(exec);
-        setRowMessages((prev) => ({ ...prev, [positionId]: execError }));
-        return;
-      }
-      const out = (await exec.json()) as { txHashes?: string[] };
-      const txHashes = Array.isArray(out.txHashes) ? out.txHashes : [];
-      await afterTxSuccess(
-        true,
-        `${t("positions.detail.txSent")}: ${txHashes[txHashes.length - 1] ?? "unknown"}`,
-      );
-    } catch (error) {
-      const message = error instanceof Error && error.message ? error.message : t("errors.generic");
-      setRowMessages((prev) => ({ ...prev, [positionId]: message }));
-    } finally {
-      setRowBusy((prev) => ({ ...prev, [positionId]: false }));
-    }
-  }
-
   return (
     <div>
       <div className="position-list-toolbar">
@@ -1246,18 +1169,6 @@ export function PositionsListPage() {
                           </button>
                         ) : null}
                       </div>
-                      {!isClosedRow ? (
-                        <div className="position-manual-row">
-                          <button
-                            type="button"
-                            disabled={isBusy}
-                            title={t("positions.list.manualRebalanceHint")}
-                            onClick={() => void runManualRebalance(p)}
-                          >
-                            {t("positions.list.manualRebalance")}
-                          </button>
-                        </div>
-                      ) : null}
                       <div className="position-summary muted">
                         <span className="position-summary-item">{chainName}</span>
                         {symbolPair ? (
