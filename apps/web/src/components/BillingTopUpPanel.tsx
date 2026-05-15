@@ -244,15 +244,6 @@ export function BillingTopUpPanel({ uiChainId, meLoading, onBalanceUpdated }: Pr
       {!currenciesLoading && currencyNetworks.length === 0 && !currenciesError ? (
         <p className="muted">{t("billing.currenciesUnavailable")}</p>
       ) : null}
-      <p>
-        <button
-          type="button"
-          disabled={panelBusy || currenciesLoading}
-          onClick={() => void handleRefreshOptions()}
-        >
-          {t("billing.refreshOptions")}
-        </button>
-      </p>
       <label className="stack">
         <span className="muted">{t("billing.network")}</span>
         <select
