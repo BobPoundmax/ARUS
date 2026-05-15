@@ -305,6 +305,100 @@ button:not(.primary) {
   color: var(--arus-muted);
 }
 
+.position-price-range {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.35rem;
+  width: 100%;
+}
+
+.position-price-range-track-wrap {
+  position: relative;
+  width: 100%;
+  padding: 0.35rem 0;
+}
+
+.position-price-range-track {
+  position: relative;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--arus-border);
+}
+
+.position-price-range-marker {
+  position: absolute;
+  top: 50%;
+  width: 2px;
+  height: 10px;
+  margin-top: -5px;
+  background: var(--arus-accent);
+  border-radius: 1px;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
+.position-price-range-marker.out-of-range {
+  background: var(--arus-deficit);
+}
+
+.position-price-range-labels {
+  display: grid;
+  grid-template-columns: 1fr auto 1fr;
+  gap: 0.35rem 0.5rem;
+  align-items: start;
+}
+
+.position-price-range-col {
+  display: flex;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
+}
+
+.position-price-range-col--left {
+  text-align: left;
+  align-items: flex-start;
+}
+
+.position-price-range-col--center {
+  text-align: center;
+  align-items: center;
+}
+
+.position-price-range-col--right {
+  text-align: right;
+  align-items: flex-end;
+}
+
+.position-price-range-amount {
+  font-size: 0.875rem;
+  line-height: 1.25;
+  color: var(--arus-text);
+}
+
+.position-price-range-pair {
+  font-size: 0.75rem;
+  line-height: 1.2;
+}
+
+.position-price-range-caption {
+  font-size: 0.6875rem;
+  line-height: 1.2;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.position-price-range-flip {
+  display: flex;
+  justify-content: center;
+}
+
+.position-price-range-flip button {
+  font-size: 0.75rem;
+  padding: 0.25rem 0.5rem;
+}
+
 .position-title-line {
   display: flex;
   align-items: center;

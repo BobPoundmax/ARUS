@@ -1,5 +1,5 @@
 import { CHAIN_REGISTRY, TOKENS_BY_CHAIN } from "@arus/contracts";
-import { priceDisplayAtTick } from "@arus/domain";
+import { PositionPriceRangeBar } from "../components/PositionPriceRangeBar";
 import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
@@ -147,15 +147,6 @@ function formatAmountHumanFixed(value: bigint, tokenDecimals: number, humanPlace
   return humanPlaces > 0 ? `${whole.toString()}.${frac}` : whole.toString();
 }
 
-function formatPriceAmountString(valueStr: string, language: string): string {
-  const n = Number(valueStr);
-  if (!Number.isFinite(n)) return valueStr;
-  const loc = language.toLowerCase().startsWith("ru") ? "ru-RU" : "en-US";
-  const abs = Math.abs(n);
-  const maxFrac = abs >= 1000 ? 2 : abs >= 1 ? 5 : 8;
-  return new Intl.NumberFormat(loc, { maximumFractionDigits: maxFrac }).format(n);
-}
-
 function isClosedStatus(status: string): boolean {
   const normalized = status.trim().toLowerCase();
   return normalized === "closed" || normalized === "archived" || normalized === "inactive";
@@ -177,6 +168,7 @@ export function PositionDetailPage() {
   const [loadError, setLoadError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
+  const [priceQuoteInverted, setPriceQuoteInverted] = useState(false);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -381,15 +373,7 @@ export function PositionDetailPage() {
     canFormatAmounts &&
     sym0 !== null &&
     sym1 !== null;
-  const minPrice =
-    canShowRange
-      ? priceDisplayAtTick(tickLo, dec0!, dec1!, sym0, sym1)
-      : null;
-  const maxPrice =
-    canShowRange
-      ? priceDisplayAtTick(tickHi, dec0!, dec1!, sym0, sym1)
-      : null;
-  const showRange = Boolean(minPrice && maxPrice);
+  const showRange = canShowRange;
   const fee0 = sync.uncollectedFees0 ?? sync.tokensOwed0;
   const fee1 = sync.uncollectedFees1 ?? sync.tokensOwed1;
   const positionPairText =
@@ -516,33 +500,19 @@ export function PositionDetailPage() {
                 </div>
               </div>
             ) : null}
-            {showRange && minPrice && maxPrice ? (
-              <>
-                <div className="position-stat-row">
-                  <span className="position-stat-label">
-                    {t("positions.list.rangeMin")}
-                  </span>
-                  <span className="position-stat-value muted">
-                    {t("positions.list.priceAsPair", {
-                      amount: formatPriceAmountString(minPrice.valueStr, i18n.language),
-                      quote: minPrice.quoteSymbol,
-                      base: minPrice.baseSymbol,
-                    })}
-                  </span>
-                </div>
-                <div className="position-stat-row">
-                  <span className="position-stat-label">
-                    {t("positions.list.rangeMax")}
-                  </span>
-                  <span className="position-stat-value muted">
-                    {t("positions.list.priceAsPair", {
-                      amount: formatPriceAmountString(maxPrice.valueStr, i18n.language),
-                      quote: maxPrice.quoteSymbol,
-                      base: maxPrice.baseSymbol,
-                    })}
-                  </span>
-                </div>
-              </>
+            {showRange && tickLo !== null && tickHi !== null && sym0 && sym1 ? (
+              <PositionPriceRangeBar
+                tickLower={tickLo}
+                tickUpper={tickHi}
+                sqrtPriceX96={sync.sqrtPriceX96}
+                decimals0={dec0!}
+                decimals1={dec1!}
+                symbol0={sym0}
+                symbol1={sym1}
+                language={i18n.language}
+                quoteInverted={priceQuoteInverted}
+                onToggleQuoteInverted={() => setPriceQuoteInverted((v) => !v)}
+              />
             ) : null}
           </div>
         ) : null}

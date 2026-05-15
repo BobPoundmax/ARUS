@@ -1,5 +1,6 @@
 import { CHAIN_REGISTRY, TOKENS_BY_CHAIN } from "@arus/contracts";
-import { priceDisplayAtTick, resolveSuggestedAutoRebalanceTicks } from "@arus/domain";
+import { resolveSuggestedAutoRebalanceTicks } from "@arus/domain";
+import { PositionPriceRangeBar } from "../components/PositionPriceRangeBar";
 import { Link, useOutletContext } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
@@ -238,16 +239,6 @@ function formatAmountHumanFixed(value: bigint, tokenDecimals: number, humanPlace
   const remainder = t % base;
   const frac = remainder.toString().padStart(tokenDecimals, "0").slice(0, humanPlaces).padEnd(humanPlaces, "0");
   return humanPlaces > 0 ? `${whole.toString()}.${frac}` : whole.toString();
-}
-
-/** Locale-aware grouping for Uniswap-style price amounts (tick-derived decimal string). */
-function formatPriceAmountString(valueStr: string, language: string): string {
-  const n = Number(valueStr);
-  if (!Number.isFinite(n)) return valueStr;
-  const loc = language.toLowerCase().startsWith("ru") ? "ru-RU" : "en-US";
-  const abs = Math.abs(n);
-  const maxFrac = abs >= 1000 ? 2 : abs >= 1 ? 5 : 8;
-  return new Intl.NumberFormat(loc, { maximumFractionDigits: maxFrac }).format(n);
 }
 
 function deriveDotStatus(
@@ -559,6 +550,7 @@ export function PositionsListPage() {
   const [statusFilterOpen, setStatusFilterOpen] = useState(false);
   const statusFilterRef = useRef<HTMLDivElement | null>(null);
   const [expandedClosedIds, setExpandedClosedIds] = useState<Record<string, boolean>>({});
+  const [priceQuoteInvertedById, setPriceQuoteInvertedById] = useState<Record<string, boolean>>({});
   const autoSyncStateRef = useRef<{ chainId: number | null; at: number }>({
     chainId: null,
     at: 0,
@@ -1138,15 +1130,7 @@ export function PositionsListPage() {
               canFormatAmounts &&
               sym0 !== null &&
               sym1 !== null;
-            const minPrice =
-              canShowRange
-                ? priceDisplayAtTick(tickLo, dec0!, dec1!, sym0, sym1)
-                : null;
-            const maxPrice =
-              canShowRange
-                ? priceDisplayAtTick(tickHi, dec0!, dec1!, sym0, sym1)
-                : null;
-            const showRange = Boolean(minPrice && maxPrice);
+            const showRange = canShowRange;
             const fee0 = sync.uncollectedFees0 ?? sync.tokensOwed0;
             const fee1 = sync.uncollectedFees1 ?? sync.tokensOwed1;
             const positionPairText =
@@ -1325,33 +1309,24 @@ export function PositionsListPage() {
                               </div>
                             </div>
                           ) : null}
-                          {showRange && minPrice && maxPrice ? (
-                            <>
-                              <div className="position-stat-row">
-                                <span className="position-stat-label">
-                                  {t("positions.list.rangeMin")}
-                                </span>
-                                <span className="position-stat-value muted">
-                                  {t("positions.list.priceAsPair", {
-                                    amount: formatPriceAmountString(minPrice.valueStr, i18n.language),
-                                    quote: minPrice.quoteSymbol,
-                                    base: minPrice.baseSymbol,
-                                  })}
-                                </span>
-                              </div>
-                              <div className="position-stat-row">
-                                <span className="position-stat-label">
-                                  {t("positions.list.rangeMax")}
-                                </span>
-                                <span className="position-stat-value muted">
-                                  {t("positions.list.priceAsPair", {
-                                    amount: formatPriceAmountString(maxPrice.valueStr, i18n.language),
-                                    quote: maxPrice.quoteSymbol,
-                                    base: maxPrice.baseSymbol,
-                                  })}
-                                </span>
-                              </div>
-                            </>
+                          {showRange && tickLo !== null && tickHi !== null && sym0 && sym1 ? (
+                            <PositionPriceRangeBar
+                              tickLower={tickLo}
+                              tickUpper={tickHi}
+                              sqrtPriceX96={sync.sqrtPriceX96}
+                              decimals0={dec0!}
+                              decimals1={dec1!}
+                              symbol0={sym0}
+                              symbol1={sym1}
+                              language={i18n.language}
+                              quoteInverted={priceQuoteInvertedById[p.id] ?? false}
+                              onToggleQuoteInverted={() =>
+                                setPriceQuoteInvertedById((prev) => ({
+                                  ...prev,
+                                  [p.id]: !(prev[p.id] ?? false),
+                                }))
+                              }
+                            />
                           ) : null}
                         </div>
                       ) : null}

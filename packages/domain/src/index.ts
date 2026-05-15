@@ -11,9 +11,15 @@ export {
   getAmountsForLiquidity,
   getLiquidityForAmounts,
   getSqrtRatioAtTick,
+  invertPriceDisplay,
   MAX_TICK,
   MIN_TICK,
+  priceDisplayAtSqrtPriceX96,
   priceDisplayAtTick,
+  priceDisplayFromRational,
+  priceMarkerPercent,
+  type PriceDisplay,
+  type PriceMarkerResult,
 } from "./uniswapV3.js";
 export {
   resolveStableSide,

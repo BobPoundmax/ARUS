@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { getAmountsForLiquidity, getLiquidityForAmounts, getSqrtRatioAtTick } from "./uniswapV3.js";
+import {
+  getAmountsForLiquidity,
+  getLiquidityForAmounts,
+  getSqrtRatioAtTick,
+  invertPriceDisplay,
+  priceDisplayAtSqrtPriceX96,
+  priceDisplayAtTick,
+  priceMarkerPercent,
+} from "./uniswapV3.js";
 
 describe("getLiquidityForAmounts", () => {
   it("round-trips with getAmountsForLiquidity when price is inside the range", () => {
@@ -33,5 +41,62 @@ describe("getLiquidityForAmounts", () => {
     const { amount0: a0, amount1: a1 } = getAmountsForLiquidity(sqrtP, tickLower, tickUpper, L);
     expect(a1).toBe(0n);
     expect(a0 <= amount0).toBe(true);
+  });
+});
+
+describe("price display and range marker", () => {
+  const dec0 = 18;
+  const dec1 = 6;
+  const sym0 = "WETH";
+  const sym1 = "USDC";
+
+  it("priceDisplayAtSqrtPriceX96 matches priceDisplayAtTick at same sqrt", () => {
+    const tick = 0;
+    const sqrt = getSqrtRatioAtTick(tick);
+    const fromTick = priceDisplayAtTick(tick, dec0, dec1, sym0, sym1);
+    const fromSqrt = priceDisplayAtSqrtPriceX96(sqrt, dec0, dec1, sym0, sym1);
+    expect(fromTick).not.toBeNull();
+    expect(fromSqrt).not.toBeNull();
+    expect(fromSqrt!.valueStr).toBe(fromTick!.valueStr);
+    expect(fromSqrt!.quoteSymbol).toBe(fromTick!.quoteSymbol);
+    expect(fromSqrt!.baseSymbol).toBe(fromTick!.baseSymbol);
+  });
+
+  it("invertPriceDisplay swaps quote/base", () => {
+    const p = priceDisplayAtTick(0, dec0, dec1, sym0, sym1);
+    expect(p).not.toBeNull();
+    const inv = invertPriceDisplay(p!);
+    expect(inv).not.toBeNull();
+    expect(inv!.quoteSymbol).toBe(p!.baseSymbol);
+    expect(inv!.baseSymbol).toBe(p!.quoteSymbol);
+    const back = invertPriceDisplay(inv!);
+    expect(back!.valueStr).toBe(p!.valueStr);
+  });
+
+  it("priceMarkerPercent at bounds and midpoint", () => {
+    const lo = priceDisplayAtTick(-1000, dec0, dec1, sym0, sym1)!;
+    const hi = priceDisplayAtTick(1000, dec0, dec1, sym0, sym1)!;
+    const midTick = 0;
+    const cur = priceDisplayAtTick(midTick, dec0, dec1, sym0, sym1)!;
+
+    const atLo = priceMarkerPercent(lo, hi, lo);
+    expect(atLo).toEqual({ position: 0, outOfRange: false });
+
+    const atHi = priceMarkerPercent(lo, hi, hi);
+    expect(atHi).toEqual({ position: 100, outOfRange: false });
+
+    const mid = priceMarkerPercent(lo, hi, cur);
+    expect(mid).not.toBeNull();
+    expect(mid!.position).toBeGreaterThan(0);
+    expect(mid!.position).toBeLessThan(100);
+    expect(mid!.outOfRange).toBe(false);
+  });
+
+  it("priceMarkerPercent clamps and flags out of range", () => {
+    const lo = priceDisplayAtTick(0, dec0, dec1, sym0, sym1)!;
+    const hi = priceDisplayAtTick(500, dec0, dec1, sym0, sym1)!;
+    const below = priceDisplayAtTick(-500, dec0, dec1, sym0, sym1)!;
+    const r = priceMarkerPercent(lo, hi, below);
+    expect(r).toEqual({ position: 0, outOfRange: true });
   });
 });

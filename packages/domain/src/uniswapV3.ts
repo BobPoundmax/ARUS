@@ -1,6 +1,16 @@
+import { spotHuman1Per0Rational } from "./positionStableUsd.js";
+
 /** Uniswap v3 tick bounds (TickMath). */
 export const MIN_TICK = -887272;
 export const MAX_TICK = 887272;
+
+export type PriceDisplay = {
+  valueStr: string;
+  quoteSymbol: string;
+  baseSymbol: string;
+  num: bigint;
+  den: bigint;
+};
 
 const Q96 = 1n << 96n;
 const UINT256_MAX = (1n << 256n) - 1n;
@@ -154,33 +164,28 @@ function rationalToTrimmedDecimalString(num: bigint, den: bigint, maxFracDigits:
   return `${negative ? "-" : ""}${whole.toString()}.${frac}`;
 }
 
+function validateDecimals(decimalsToken0: number, decimalsToken1: number): boolean {
+  return (
+    decimalsToken0 >= 0 &&
+    decimalsToken1 >= 0 &&
+    decimalsToken0 <= 255 &&
+    decimalsToken1 <= 255
+  );
+}
+
 /**
- * Human-readable price at tick: token1 per token0, adjusted for decimals.
- * Returns display rational (numerator/denominator) with quote/base symbols for Uniswap-style "QUOTE / BASE" labeling.
+ * Human-readable price from token1/token0 rational (decimal-adjusted), with Uniswap-style "QUOTE / BASE" labeling.
  */
-export function priceDisplayAtTick(
-  tick: number,
-  decimalsToken0: number,
-  decimalsToken1: number,
+export function priceDisplayFromRational(
+  rawNum: bigint,
+  rawDen: bigint,
   symbol0: string,
   symbol1: string,
-): { valueStr: string; quoteSymbol: string; baseSymbol: string } | null {
-  if (!Number.isInteger(tick) || tick < MIN_TICK || tick > MAX_TICK) return null;
-  if (
-    decimalsToken0 < 0 ||
-    decimalsToken1 < 0 ||
-    decimalsToken0 > 255 ||
-    decimalsToken1 > 255
-  ) {
-    return null;
-  }
+): PriceDisplay | null {
+  if (rawDen === 0n || rawNum === 0n) return null;
 
-  const sqrt = getSqrtRatioAtTick(tick);
-  let num = sqrt * sqrt * 10n ** BigInt(decimalsToken0);
-  let den = Q192 * 10n ** BigInt(decimalsToken1);
-
-  if (num === 0n) return null;
-
+  let num = rawNum;
+  let den = rawDen;
   let quoteSymbol = symbol1;
   let baseSymbol = symbol0;
   if (num < den) {
@@ -193,5 +198,79 @@ export function priceDisplayAtTick(
 
   const valueStr = rationalToTrimmedDecimalString(num, den, 8);
   if (valueStr === null) return null;
-  return { valueStr, quoteSymbol, baseSymbol };
+  return { valueStr, quoteSymbol, baseSymbol, num, den };
+}
+
+/**
+ * Human-readable price at tick: token1 per token0, adjusted for decimals.
+ */
+export function priceDisplayAtTick(
+  tick: number,
+  decimalsToken0: number,
+  decimalsToken1: number,
+  symbol0: string,
+  symbol1: string,
+): PriceDisplay | null {
+  if (!Number.isInteger(tick) || tick < MIN_TICK || tick > MAX_TICK) return null;
+  if (!validateDecimals(decimalsToken0, decimalsToken1)) return null;
+
+  const sqrt = getSqrtRatioAtTick(tick);
+  const rawNum = sqrt * sqrt * 10n ** BigInt(decimalsToken0);
+  const rawDen = Q192 * 10n ** BigInt(decimalsToken1);
+  return priceDisplayFromRational(rawNum, rawDen, symbol0, symbol1);
+}
+
+/**
+ * Human-readable pool price from slot0 sqrtPriceX96 (same convention as priceDisplayAtTick).
+ */
+export function priceDisplayAtSqrtPriceX96(
+  sqrtPriceX96: bigint,
+  decimalsToken0: number,
+  decimalsToken1: number,
+  symbol0: string,
+  symbol1: string,
+): PriceDisplay | null {
+  if (!validateDecimals(decimalsToken0, decimalsToken1)) return null;
+  const spot = spotHuman1Per0Rational(sqrtPriceX96, decimalsToken0, decimalsToken1);
+  if (!spot) return null;
+  return priceDisplayFromRational(spot.num, spot.den, symbol0, symbol1);
+}
+
+/** Invert quote/base (reciprocal price). */
+export function invertPriceDisplay(display: PriceDisplay): PriceDisplay | null {
+  const valueStr = rationalToTrimmedDecimalString(display.den, display.num, 8);
+  if (valueStr === null) return null;
+  return {
+    valueStr,
+    quoteSymbol: display.baseSymbol,
+    baseSymbol: display.quoteSymbol,
+    num: display.den,
+    den: display.num,
+  };
+}
+
+export type PriceMarkerResult = {
+  /** Clamped 0–100 for bar placement. */
+  position: number;
+  /** True when raw fraction is outside [0, 100]. */
+  outOfRange: boolean;
+};
+
+/** Bar marker position between tickLower and tickUpper prices (same quote orientation). */
+export function priceMarkerPercent(
+  priceLo: PriceDisplay,
+  priceHi: PriceDisplay,
+  priceCurrent: PriceDisplay,
+): PriceMarkerResult | null {
+  const lo = Number(priceLo.valueStr);
+  const hi = Number(priceHi.valueStr);
+  const cur = Number(priceCurrent.valueStr);
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || !Number.isFinite(cur)) return null;
+  if (lo === hi) return { position: 50, outOfRange: false };
+  const raw = ((cur - lo) / (hi - lo)) * 100;
+  const outOfRange = raw < 0 || raw > 100;
+  return {
+    position: Math.min(100, Math.max(0, raw)),
+    outOfRange,
+  };
 }
