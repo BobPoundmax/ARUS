@@ -98,6 +98,19 @@ export function SettingsPage() {
     const ac = new AbortController();
     minTopUpAbortRef.current = ac;
     const requestId = ++minTopUpRequestGenRef.current;
+    // #region agent log
+    void fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "1a687c" },
+      body: JSON.stringify({
+        sessionId: "1a687c",
+        location: "SettingsPage.tsx:fetchMinTopUpForPayCode:start",
+        message: "min_topup_fetch_start",
+        data: { hypothesisId: "H3", pay, requestId },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
     const isStale = () => requestId !== minTopUpRequestGenRef.current || ac.signal.aborted;
     const floorForRequest = () => {
       if (typeof envFloorSnapshot === "number" && Number.isFinite(envFloorSnapshot) && envFloorSnapshot > 0) {
@@ -133,6 +146,27 @@ export function SettingsPage() {
         if (isStale()) return;
         const floor = floorForRequest();
         const minUsd = Number.isFinite(d.minTopUpUsd ?? NaN) ? (d.minTopUpUsd as number) : floor;
+        // #region agent log
+        void fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "1a687c" },
+          body: JSON.stringify({
+            sessionId: "1a687c",
+            location: "SettingsPage.tsx:fetchMinTopUpForPayCode",
+            message: "min_topup_applied_client",
+            data: {
+              hypothesisId: "H3_H4",
+              pay,
+              requestId,
+              staleGen: minTopUpRequestGenRef.current,
+              apiMinTopUpUsd: d.minTopUpUsd,
+              floor,
+              appliedMinUsd: minUsd,
+            },
+            timestamp: Date.now(),
+          }),
+        }).catch(() => {});
+        // #endregion
         setResolvedMinTopUpUsd(minUsd);
         setTopUpAmount(formatTopUpUsdInput(minUsd));
       } catch {
