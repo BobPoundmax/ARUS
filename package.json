@@ -11,7 +11,8 @@
     "build": "npm run -ws --if-present build",
     "lint": "npm run -ws --if-present lint",
     "dev:web": "npm run dev -w @arus/web",
-    "dev:api": "npm run dev -w @arus/api"
+    "dev:api": "npm run dev -w @arus/api",
+    "dev:admin": "npm run dev -w @arus/admin"
   },
   "engines": {
     "node": ">=20"

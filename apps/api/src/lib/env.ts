@@ -69,9 +69,22 @@ const schema = z.object({
   WORKER_MAX_PRIORITY_FEE_PER_GAS_GWEI: z.string().optional(),
   /** Added per worker tx attempt (basis points), capped at 10 attempts in formula. */
   WORKER_GAS_BUMP_BPS_PER_ATTEMPT: z.coerce.number().default(1000),
+  /** Optional: verify admin Mini App initData with a dedicated bot; defaults to `TELEGRAM_BOT_TOKEN` when unset. */
+  ADMIN_TELEGRAM_BOT_TOKEN: z.preprocess(
+    (v) => (typeof v === "string" && v.trim().length > 0 ? v.trim() : undefined),
+    z.string().min(1).optional(),
+  ),
+  /** Comma-separated Telegram usernames (no @), case-insensitive. */
+  ADMIN_ALLOWED_TELEGRAM_USERNAMES: z.string().default(""),
+  /** Comma-separated numeric Telegram user ids (stable allowlist). */
+  ADMIN_ALLOWED_TELEGRAM_IDS: z.string().default(""),
 });
 
 export type Env = z.infer<typeof schema>;
+
+export function getAdminTelegramBotToken(env: Env): string {
+  return env.ADMIN_TELEGRAM_BOT_TOKEN ?? env.TELEGRAM_BOT_TOKEN;
+}
 
 let cached: Env | null = null;
 

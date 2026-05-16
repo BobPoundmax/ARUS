@@ -710,3 +710,30 @@ button:disabled {
   overflow-wrap: anywhere;
   word-break: break-word;
 }
+
+.access-restricted-screen {
+  min-height: 100vh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1.5rem;
+  text-align: center;
+  background: var(--arus-bg);
+  color: var(--arus-text);
+}
+
+.access-restricted-inner {
+  max-width: 22rem;
+}
+
+.access-restricted-inner h1 {
+  font-size: 1.25rem;
+  margin: 0 0 0.75rem;
+}
+
+.access-restricted-inner p {
+  margin: 0;
+  color: var(--arus-muted);
+  font-size: 0.95rem;
+  line-height: 1.5;
+}

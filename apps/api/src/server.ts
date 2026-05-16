@@ -21,6 +21,7 @@ import {
   walletNativeBalances,
   wallets,
 } from "./db/schema.js";
+import { registerAdminRoutes } from "./admin/registerAdminRoutes.js";
 import { registerBillingRoutes } from "./billing/registerBillingRoutes.js";
 import { getUsdCreditBalance } from "./billing/balance.js";
 import { grantSignupPromo } from "./billing/promo.js";
@@ -43,7 +44,7 @@ import {
 import { AUTO_REBALANCE_FALLBACK_BUFFER_TICKS } from "@arus/domain";
 import { getChain, getPublicClient, getWalletClient } from "./lib/rpc.js";
 import { parseInitDataUser, validateTelegramInitData } from "./lib/telegram.js";
-import { makeAuthMiddleware } from "./middleware/auth.js";
+import { makeAuthMiddleware, makeRequireAdmin } from "./middleware/auth.js";
 import {
   encodeApproveCalldata,
   encodeBurnCalldata,
@@ -82,7 +83,7 @@ if (existingNetworks.length === 0) {
 }
 await loadRegistry(db, true);
 await hydrateRegistryContracts(db);
-const requireUser = makeAuthMiddleware(env);
+const requireUser = makeAuthMiddleware(env, db);
 
 /** Strict 32-byte secp256k1 private key hex (with or without 0x). */
 function normalizePrivateKeyInput(raw: string): { ok: true; pk: `0x${string}` } | { ok: false } {
@@ -175,9 +176,19 @@ async function refreshAndStoreNativeBalance(userId: string, walletId: string, ad
 
 const app = Fastify({ logger: true });
 
+function parseCorsOrigins(raw: string): string | boolean | RegExp | (string | RegExp)[] {
+  const parts = raw
+    .split(",")
+    .map((s) => s.trim())
+    .filter((s) => s.length > 0);
+  if (parts.length === 0) return false;
+  if (parts.length === 1) return parts[0]!;
+  return parts;
+}
+
 await app.register(cookie);
 await app.register(cors, {
-  origin: env.CORS_ORIGIN,
+  origin: parseCorsOrigins(env.CORS_ORIGIN),
   credentials: true,
 });
 
@@ -193,6 +204,9 @@ const cookieOpts = {
   maxAge: 60 * 60 * 24 * 7,
 };
 
+const requireAdmin = makeRequireAdmin();
+registerAdminRoutes(app, { db, env, requireUser, requireAdmin, cookieOpts });
+
 app.get("/health", async () => ({ ok: true, service: "arus-api" }));
 
 app.post("/auth/telegram", async (req, reply) => {
@@ -207,6 +221,9 @@ app.post("/auth/telegram", async (req, reply) => {
   const existing = await db.select().from(users).where(eq(users.telegramId, tg.id)).limit(1);
   let userId: string;
   if (existing[0]) {
+    if (existing[0].bannedAt) {
+      return reply.status(403).send({ error: "access_restricted" });
+    }
     userId = existing[0].id;
   } else {
     const [row] = await db.insert(users).values({ telegramId: tg.id }).returning();

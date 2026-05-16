@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { apiFetch, notifySessionReady, setSessionBearerToken } from "../lib/api";
+import { apiFetch, notifyAccessRestricted, notifySessionReady, setSessionBearerToken } from "../lib/api";
 
 /** Sends `initData` to API once when running inside Telegram (cookie session). */
 export function useTelegramSession(initData: string | undefined) {
@@ -33,6 +33,17 @@ export function useTelegramSession(initData: string | undefined) {
               }
               done.current = true;
               if (!cancelled) notifySessionReady();
+              return;
+            }
+            if (res.status === 403) {
+              try {
+                const payload = (await res.clone().json()) as { error?: string };
+                if (payload.error === "access_restricted") {
+                  notifyAccessRestricted();
+                }
+              } catch {
+                /* ignore */
+              }
               return;
             }
             const body = await res.text();

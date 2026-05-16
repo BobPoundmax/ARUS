@@ -1,4 +1,8 @@
 {
+  "access": {
+    "restrictedTitle": "Access restricted",
+    "restrictedBody": "Your access to this application has been limited. If you believe this is a mistake, contact support."
+  },
   "header": {
     "brand": "ARUS",
     "balance": "Native balance",

@@ -12,6 +12,14 @@ export function setSessionBearerToken(token: string | undefined) {
   sessionBearerToken = token && token.length > 0 ? token : undefined;
 }
 
+export const ACCESS_RESTRICTED_EVENT = "arus:access-restricted";
+
+export function notifyAccessRestricted() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new Event(ACCESS_RESTRICTED_EVENT));
+  }
+}
+
 export async function apiFetch(
   path: string,
   init?: RequestInit & { idempotencyKey?: string },
@@ -24,11 +32,26 @@ export async function apiFetch(
   const { idempotencyKey: _, ...rest } = init ?? {};
   const normalizedPath = path.startsWith("/") ? path : `/${path}`;
   const url = `${apiBase()}${normalizedPath}`;
-  return fetch(url, {
+  const res = await fetch(url, {
     ...rest,
     headers,
     credentials: "include",
   });
+  if (res.status === 403 && typeof window !== "undefined") {
+    void res
+      .clone()
+      .json()
+      .then((j: unknown) => {
+        const err = typeof j === "object" && j && "error" in j ? (j as { error?: string }).error : undefined;
+        if (err === "access_restricted") {
+          notifyAccessRestricted();
+        }
+      })
+      .catch(() => {
+        /* not JSON */
+      });
+  }
+  return res;
 }
 
 /** Readable message from API JSON `{ error, detail? }` or raw body text. */
