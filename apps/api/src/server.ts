@@ -27,6 +27,7 @@ import { getUsdCreditBalance } from "./billing/balance.js";
 import { createDb } from "./db/client.js";
 import { syncUserFromTelegramAuth } from "./db/syncUserFromTelegram.js";
 import { ensureBannedAtColumn } from "./db/ensureBannedAt.js";
+import { ensureTelegramUsernameColumn } from "./db/ensureTelegramUsername.js";
 import { loadEnv } from "./lib/env.js";
 import { PROD_CORS_ORIGINS } from "./lib/prodOrigins.js";
 import { signSession } from "./lib/jwt.js";
@@ -74,6 +75,7 @@ if (process.env.RUN_MIGRATIONS === "1") {
   await runMigrations(env.DATABASE_URL);
 }
 await ensureBannedAtColumn(env.DATABASE_URL);
+await ensureTelegramUsernameColumn(env.DATABASE_URL);
 const db = createDb(env);
 const existingNetworks = await db.select({ chainId: networks.chainId }).from(networks);
 if (existingNetworks.length === 0) {

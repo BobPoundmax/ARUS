@@ -9,9 +9,15 @@ export type SyncUserFromTelegramResult =
   | { ok: false; reason: "banned" }
   | { ok: true; userId: string; isNew: boolean };
 
+export type SyncUserFromTelegramOptions = {
+  /** Admin panel login must not be blocked by users.banned_at (operators may ban their own row while testing). */
+  skipBanCheck?: boolean;
+};
+
 export async function syncUserFromTelegramAuth(
   db: Db,
   tg: TelegramInitDataUser,
+  opts?: SyncUserFromTelegramOptions,
 ): Promise<SyncUserFromTelegramResult> {
   const telegramUsername = normalizeTelegramUsername(tg.username);
 
@@ -26,7 +32,7 @@ export async function syncUserFromTelegramAuth(
     .limit(1);
 
   if (existing[0]) {
-    if (isUserBanned(existing[0].bannedAt)) {
+    if (!opts?.skipBanCheck && isUserBanned(existing[0].bannedAt)) {
       return { ok: false, reason: "banned" };
     }
     if (existing[0].telegramUsername !== telegramUsername) {

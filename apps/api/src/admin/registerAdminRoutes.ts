@@ -51,7 +51,7 @@ export function registerAdminRoutes(
 
     let sync: Awaited<ReturnType<typeof syncUserFromTelegramAuth>>;
     try {
-      sync = await syncUserFromTelegramAuth(db, tg);
+      sync = await syncUserFromTelegramAuth(db, tg, { skipBanCheck: true });
     } catch {
       return reply.status(500).send({ error: "create_user" });
     }
