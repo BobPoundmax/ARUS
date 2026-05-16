@@ -10,7 +10,6 @@ import type { Env } from "../lib/env.js";
 import { getAdminTelegramBotToken } from "../lib/env.js";
 import { signSession } from "../lib/jwt.js";
 import { parseInitDataUser, validateTelegramInitData } from "../lib/telegram.js";
-import { USER_BAN_ENFORCEMENT_ENABLED } from "../lib/banPolicy.js";
 import { isAdminOperator } from "./isAdminOperator.js";
 
 function fingerprintEncPayload(encPayload: string | null): {
@@ -88,6 +87,7 @@ export function registerAdminRoutes(
       id: users.id,
       telegramId: users.telegramId,
       createdAt: users.createdAt,
+      bannedAt: users.bannedAt,
     }).from(users);
     const userIds = allUsers.map((u) => u.id);
     if (userIds.length === 0) return { users: [] };
@@ -159,7 +159,7 @@ export function registerAdminRoutes(
         return {
           userId: u.id,
           telegramId: u.telegramId,
-          bannedAt: null,
+          bannedAt: u.bannedAt,
           usdCreditBalance: balanceByUser.get(u.id) ?? "0",
           automatedPositionCount: autoCountByUser.get(u.id) ?? 0,
           wallet: pk
@@ -225,12 +225,10 @@ export function registerAdminRoutes(
     const [target] = await db.select({ id: users.id }).from(users).where(eq(users.id, targetId)).limit(1);
     if (!target) return reply.status(404).send({ error: "not_found" });
 
-    if (USER_BAN_ENFORCEMENT_ENABLED) {
-      await db
-        .update(users)
-        .set({ bannedAt: parsed.data.banned ? new Date() : null })
-        .where(eq(users.id, targetId));
-    }
+    await db
+      .update(users)
+      .set({ bannedAt: parsed.data.banned ? new Date() : null })
+      .where(eq(users.id, targetId));
 
     return { ok: true, userId: targetId, banned: parsed.data.banned };
   });

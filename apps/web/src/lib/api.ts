@@ -1,12 +1,14 @@
+/** From `apps/web/.env.production` at build time; fallback if Render omits `VITE_API_URL`. */
+const PROD_API_FALLBACK = "https://arus-api-7tzm.onrender.com";
+
 /** Base URL for API — use `/api` in dev (Vite proxy) or absolute URL in prod. */
 export function apiBase(): string {
   const env = import.meta.env.VITE_API_URL;
-  if (env) return env.replace(/\/$/, "");
-  if (import.meta.env.DEV) return "/api";
-  if (import.meta.env.PROD) {
-    console.error("[arus] VITE_API_URL is missing in production build — set it on Render Static Site env");
+  if (typeof env === "string" && env.trim().length > 0) {
+    return env.trim().replace(/\/$/, "");
   }
-  return "";
+  if (import.meta.env.DEV) return "/api";
+  return PROD_API_FALLBACK;
 }
 
 let sessionBearerToken: string | undefined;

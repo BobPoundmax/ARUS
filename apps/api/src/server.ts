@@ -27,7 +27,9 @@ import { getUsdCreditBalance } from "./billing/balance.js";
 import { grantSignupPromo } from "./billing/promo.js";
 import { createDb } from "./db/client.js";
 import { ensureBannedAtColumn } from "./db/ensureBannedAt.js";
+import { isUserBanned } from "./lib/banPolicy.js";
 import { loadEnv } from "./lib/env.js";
+import { PROD_CORS_ORIGINS } from "./lib/prodOrigins.js";
 import { signSession } from "./lib/jwt.js";
 import { decryptPrivateKey, encryptPrivateKey } from "./lib/pkCrypto.js";
 import { type TokenSymbol } from "@arus/contracts";
@@ -183,7 +185,9 @@ function parseCorsOrigins(raw: string): string | boolean | RegExp | (string | Re
     .split(",")
     .map((s) => s.trim())
     .filter((s) => s.length > 0);
-  if (parts.length === 0) return false;
+  if (parts.length === 0) {
+    return env.NODE_ENV === "production" ? [...PROD_CORS_ORIGINS] : false;
+  }
   if (parts.length === 1) return parts[0]!;
   return parts;
 }
@@ -221,12 +225,15 @@ app.post("/auth/telegram", async (req, reply) => {
   if (!tg?.id) return reply.status(400).send({ error: "no_user" });
 
   const existing = await db
-    .select({ id: users.id })
+    .select({ id: users.id, bannedAt: users.bannedAt })
     .from(users)
     .where(eq(users.telegramId, tg.id))
     .limit(1);
   let userId: string;
   if (existing[0]) {
+    if (isUserBanned(existing[0].bannedAt)) {
+      return reply.status(403).send({ error: "access_restricted" });
+    }
     userId = existing[0].id;
   } else {
     const [row] = await db.insert(users).values({ telegramId: tg.id }).returning();
