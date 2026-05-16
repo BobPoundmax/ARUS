@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTelegram } from "../hooks/useTelegram";
@@ -15,6 +15,7 @@ import {
   waitUntilMeAuthorized,
 } from "../lib/api";
 import { formatTopUpUsdInput } from "../lib/billingFormat";
+import { copyToClipboard } from "../lib/copyToClipboard";
 import {
   pickDefaultPayCurrency,
   resolveInitialBillingSelection,
@@ -391,13 +392,73 @@ function DepositDetails({
   openInvoicePaymentUrl: (url: string) => void;
   t: (key: string) => string;
 }) {
+  const [copyFeedback, setCopyFeedback] = useState<"success" | "error" | null>(null);
+  const feedbackTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (feedbackTimerRef.current !== null) clearTimeout(feedbackTimerRef.current);
+    };
+  }, []);
+
+  function scheduleFeedback(next: "success" | "error") {
+    if (feedbackTimerRef.current !== null) clearTimeout(feedbackTimerRef.current);
+    setCopyFeedback(next);
+    feedbackTimerRef.current = setTimeout(() => {
+      setCopyFeedback(null);
+      feedbackTimerRef.current = null;
+    }, 2000);
+  }
+
+  async function handleCopy(text: string) {
+    const ok = await copyToClipboard(text);
+    scheduleFeedback(ok ? "success" : "error");
+  }
+
+  const copyBtnStyle: CSSProperties = {
+    width: "100%",
+    margin: 0,
+    padding: 0,
+    border: "none",
+    background: "none",
+    font: "inherit",
+    textAlign: "left",
+    cursor: "pointer",
+    color: "inherit",
+    borderBottom: "1px dashed currentColor",
+    opacity: 0.95,
+    minWidth: 0,
+  };
+
   return (
     <div className="stack" style={{ marginTop: "0.5rem" }}>
       <div className="muted">{t("billing.payTo")}</div>
-      <MiddleEllipsisCode text={lastDeposit.payAddress} />
-      <p className="muted">
+      <button
+        type="button"
+        title={t("billing.copyHint")}
+        onClick={() => void handleCopy(lastDeposit.payAddress)}
+        style={copyBtnStyle}
+      >
+        <MiddleEllipsisCode text={lastDeposit.payAddress} />
+      </button>
+      <button
+        type="button"
+        className="muted"
+        title={t("billing.copyHint")}
+        onClick={() => void handleCopy(lastDeposit.payAmount)}
+        style={copyBtnStyle}
+      >
         {t("billing.payAmount")}: {lastDeposit.payAmount} {lastDeposit.payCurrency}
-      </p>
+      </button>
+      {copyFeedback === "success" ? (
+        <p className="muted" style={{ marginTop: "0.25rem", marginBottom: 0 }}>
+          {t("billing.copied")}
+        </p>
+      ) : copyFeedback === "error" ? (
+        <p className="muted" style={{ marginTop: "0.25rem", marginBottom: 0 }}>
+          {t("billing.copyFailed")}
+        </p>
+      ) : null}
       {lastDeposit.invoiceUrl ? (
         <p>
           <button type="button" className="primary" onClick={() => openInvoicePaymentUrl(lastDeposit.invoiceUrl!)}>
