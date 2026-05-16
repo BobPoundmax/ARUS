@@ -61,6 +61,14 @@ a.billing-copy-value code {
   color: inherit;
 }
 
+.billing-top-up-actions {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.5rem;
+  margin: 0;
+}
+
 .arus-deficit {
   color: var(--arus-deficit);
   font-weight: 600;

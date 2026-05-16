@@ -345,7 +345,7 @@ export function BillingTopUpPanel({ uiChainId, meLoading, onBalanceUpdated }: Pr
           disabled={panelBusy}
         />
       </label>
-      <p>
+      <div className="billing-top-up-actions">
         <button
           type="button"
           className="primary"
@@ -360,16 +360,11 @@ export function BillingTopUpPanel({ uiChainId, meLoading, onBalanceUpdated }: Pr
           {t("billing.createInvoice")}
         </button>
         {lastDeposit ? (
-          <button
-            type="button"
-            style={{ marginLeft: "0.5rem" }}
-            disabled={panelBusy}
-            onClick={() => void refreshDepositStatus()}
-          >
+          <button type="button" disabled={panelBusy} onClick={() => void refreshDepositStatus()}>
             {t("billing.refreshStatus")}
           </button>
         ) : null}
-      </p>
+      </div>
       {topUpMessage ? <p className="muted">{topUpMessage}</p> : null}
       {lastDeposit ? (
         <DepositDetails
