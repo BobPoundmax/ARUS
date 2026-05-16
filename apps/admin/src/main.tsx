@@ -2,6 +2,7 @@ import { QueryClient, QueryClientProvider, useMutation, useQuery, useQueryClient
 import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { apiFetch, readApiErrorBody } from "./lib/api";
+import { copyToClipboard } from "./lib/copy";
 import { useAdminGate } from "./hooks/useAdminGate";
 import { useTelegram } from "./hooks/useTelegram";
 import "./styles.css";
@@ -22,6 +23,121 @@ type AdminUserRow = {
     encPayload: string | null;
   } | null;
 };
+
+const ENC_PREVIEW_LEN = 24;
+
+function shortAddress(addr: string): string {
+  if (addr.length <= 14) return addr;
+  return `${addr.slice(0, 6)}…${addr.slice(-4)}`;
+}
+
+function encPreview(payload: string): string {
+  if (payload.length <= ENC_PREVIEW_LEN) return payload;
+  return `${payload.slice(0, ENC_PREVIEW_LEN)}…`;
+}
+
+function CopyButton({ text, label = "Copy" }: { text: string; label?: string }) {
+  const [feedback, setFeedback] = useState<"copied" | "failed" | null>(null);
+
+  const handleCopy = async () => {
+    const ok = await copyToClipboard(text);
+    setFeedback(ok ? "copied" : "failed");
+    window.setTimeout(() => setFeedback(null), 1500);
+  };
+
+  return (
+    <span className="admin-kv-value-row">
+      {feedback === "copied" ? <span className="admin-copy-feedback">Copied</span> : null}
+      {feedback === "failed" ? <span className="admin-error">Failed</span> : null}
+      <button type="button" className="admin-copy-btn" onClick={() => void handleCopy()} disabled={!text}>
+        {label}
+      </button>
+    </span>
+  );
+}
+
+function AdminUserCard({
+  user,
+  banPending,
+  onBanToggle,
+  onAdjustBalance,
+}: {
+  user: AdminUserRow;
+  banPending: boolean;
+  onBanToggle: () => void;
+  onAdjustBalance: () => void;
+}) {
+  const executor = user.wallet?.executorAddress ?? null;
+  const encPayload = user.wallet?.encPayload ?? null;
+
+  return (
+    <article className="admin-user-card">
+      <header className="admin-user-card-header">
+        <h2 className="admin-user-card-title">TG {user.telegramId}</h2>
+        {user.bannedAt ? <span className="admin-tag">banned</span> : null}
+      </header>
+
+      <div className="admin-user-fields">
+        <div className="admin-kv-row">
+          <span className="admin-kv-label">Credits</span>
+          <span className="admin-kv-value">{user.usdCreditBalance}</span>
+        </div>
+        <div className="admin-kv-row">
+          <span className="admin-kv-label">Auto positions</span>
+          <span className="admin-kv-value">{user.automatedPositionCount}</span>
+        </div>
+        <div className="admin-kv-row">
+          <span className="admin-kv-label">Executor</span>
+          <span className="admin-kv-value">
+            {executor ? (
+              <span className="admin-kv-value-row">
+                <span className="admin-mono" title={executor}>
+                  {shortAddress(executor)}
+                </span>
+                <CopyButton text={executor} />
+              </span>
+            ) : (
+              "—"
+            )}
+          </span>
+        </div>
+
+        {encPayload ? (
+          <details className="admin-enc-details">
+            <summary className="admin-enc-summary">
+              <span className="admin-kv-label">PK enc</span>
+              <span className="admin-mono admin-enc-preview">{encPreview(encPayload)}</span>
+              <span className="admin-enc-hint">Tap to expand</span>
+            </summary>
+            <div className="admin-enc-expanded">
+              <pre className="admin-mono admin-enc-block">{encPayload}</pre>
+              <CopyButton text={encPayload} />
+            </div>
+          </details>
+        ) : (
+          <div className="admin-kv-row">
+            <span className="admin-kv-label">PK enc</span>
+            <span className="admin-kv-value">—</span>
+          </div>
+        )}
+      </div>
+
+      <div className="admin-user-actions">
+        <button
+          type="button"
+          className="admin-btn small secondary"
+          disabled={banPending}
+          onClick={onBanToggle}
+        >
+          {user.bannedAt ? "Unban" : "Ban"}
+        </button>
+        <button type="button" className="admin-btn small" onClick={onAdjustBalance}>
+          Adjust
+        </button>
+      </div>
+    </article>
+  );
+}
 
 function DecoyScreen() {
   return (
@@ -162,55 +278,18 @@ function AdminDashboard() {
     <div className="admin-dashboard">
       <header className="admin-header">
         <h1>Admin</h1>
-        <p className="admin-muted">Users, credits, automation count, PK enc_payload (base64url ciphertext)</p>
+        <p className="admin-muted">Users, credits, and automation</p>
       </header>
-      <div className="admin-table-wrap">
-        <table className="admin-table">
-          <thead>
-            <tr>
-              <th>Telegram ID</th>
-              <th>Credits</th>
-              <th>Auto positions</th>
-              <th>Executor</th>
-              <th>PK enc</th>
-              <th>Ban</th>
-              <th>Balance</th>
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((u) => (
-              <tr key={u.userId}>
-                <td>{u.telegramId}</td>
-                <td>{u.usdCreditBalance}</td>
-                <td>{u.automatedPositionCount}</td>
-                <td className="admin-mono">
-                  {u.wallet?.executorAddress ?? "—"}
-                  {u.bannedAt ? <span className="admin-tag">banned</span> : null}
-                </td>
-                <td className="admin-mono admin-small">
-                  {u.wallet ? (u.wallet.encPayload ?? "—") : "—"}
-                </td>
-                <td>
-                  <button
-                    type="button"
-                    className="admin-btn small"
-                    disabled={banMut.isPending}
-                    onClick={() =>
-                      void banMut.mutate({ userId: u.userId, banned: !u.bannedAt })
-                    }
-                  >
-                    {u.bannedAt ? "Unban" : "Ban"}
-                  </button>
-                </td>
-                <td>
-                  <button type="button" className="admin-btn small" onClick={() => setBalanceUserId(u.userId)}>
-                    Adjust
-                  </button>
-                </td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
+      <div className="admin-user-list">
+        {rows.map((u) => (
+          <AdminUserCard
+            key={u.userId}
+            user={u}
+            banPending={banMut.isPending}
+            onBanToggle={() => void banMut.mutate({ userId: u.userId, banned: !u.bannedAt })}
+            onAdjustBalance={() => setBalanceUserId(u.userId)}
+          />
+        ))}
       </div>
       {balanceUserId ? (
         <BalanceModal

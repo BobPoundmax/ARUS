@@ -40,7 +40,7 @@ body {
 
 .admin-dashboard {
   padding: 0.75rem 0.5rem 2rem;
-  max-width: 1200px;
+  max-width: 32rem;
   margin: 0 auto;
 }
 
@@ -49,29 +49,72 @@ body {
   font-size: 1.25rem;
 }
 
-.admin-table-wrap {
-  overflow-x: auto;
-  border: 1px solid #38444d;
-  border-radius: 10px;
+.admin-user-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+  margin-top: 0.75rem;
 }
 
-.admin-table {
-  width: 100%;
-  border-collapse: collapse;
+.admin-user-card {
+  background: #15202b;
+  border: 1px solid #38444d;
+  border-radius: 10px;
+  padding: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.admin-user-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.admin-user-card-title {
+  margin: 0;
+  font-size: 1rem;
+  font-weight: 600;
+}
+
+.admin-user-fields {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.admin-kv-row {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.2rem 0.75rem;
+}
+
+.admin-kv-label {
+  flex: 0 0 6.25rem;
+  color: #8899a6;
   font-size: 0.8rem;
 }
 
-.admin-table th,
-.admin-table td {
-  padding: 0.5rem 0.45rem;
-  border-bottom: 1px solid #38444d;
-  text-align: left;
-  vertical-align: top;
+.admin-kv-value {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: right;
+  font-size: 0.85rem;
+  overflow-wrap: break-word;
 }
 
-.admin-table th {
-  background: #1a1f24;
-  font-weight: 600;
+.admin-kv-value-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.5rem;
+  min-width: 0;
 }
 
 .admin-mono {
@@ -79,18 +122,104 @@ body {
   word-break: break-all;
 }
 
-.admin-small {
-  font-size: 0.72rem;
-}
-
 .admin-tag {
   display: inline-block;
-  margin-left: 0.35rem;
-  padding: 0.1rem 0.35rem;
+  padding: 0.15rem 0.4rem;
   border-radius: 4px;
   background: #536471;
   font-size: 0.65rem;
-  vertical-align: middle;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.02em;
+}
+
+.admin-copy-btn {
+  border: none;
+  background: none;
+  padding: 0;
+  color: #1d9bf0;
+  font-size: 0.75rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.admin-copy-btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+.admin-copy-feedback {
+  font-size: 0.7rem;
+  color: #00ba7c;
+}
+
+.admin-enc-details {
+  width: 100%;
+}
+
+.admin-enc-details > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.admin-enc-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.admin-enc-summary {
+  display: flex;
+  flex-direction: row;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.2rem 0.75rem;
+}
+
+.admin-enc-preview {
+  flex: 1 1 auto;
+  min-width: 0;
+  text-align: right;
+  font-size: 0.75rem;
+}
+
+.admin-enc-hint {
+  display: block;
+  width: 100%;
+  text-align: right;
+  font-size: 0.68rem;
+  color: #8899a6;
+  margin-top: 0.15rem;
+}
+
+.admin-enc-expanded {
+  margin-top: 0.5rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  align-items: flex-end;
+}
+
+.admin-enc-block {
+  margin: 0;
+  width: 100%;
+  box-sizing: border-box;
+  max-height: 40vh;
+  overflow-y: auto;
+  padding: 0.5rem;
+  border-radius: 6px;
+  background: #0f1419;
+  border: 1px solid #38444d;
+  font-size: 0.68rem;
+  line-height: 1.35;
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.admin-user-actions {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
 }
 
 .admin-btn {
@@ -109,8 +238,13 @@ body {
 }
 
 .admin-btn.small {
-  padding: 0.25rem 0.5rem;
-  font-size: 0.75rem;
+  padding: 0.35rem 0.5rem;
+  font-size: 0.8rem;
+  min-height: 2.25rem;
+}
+
+.admin-user-actions .admin-btn {
+  width: 100%;
 }
 
 .admin-btn:disabled {
