@@ -40,17 +40,6 @@ export function BillingTopUpPanel({ uiChainId, meLoading, onBalanceUpdated }: Pr
     isError: currenciesIsError,
   } = useBillingCurrencyOptions(!meLoading);
 
-  const currencyNetworks = currencyData?.networks ?? [];
-  const hasAnyPayCurrency = currencyNetworks.some((n) => n.coins.length > 0);
-  const selectedNet = currencyNetworks.find((n) => n.id === selectedNetworkId);
-  const selectedNetCoins = selectedNet?.coins ?? [];
-  const billingMinTopUpUsd = Number.isFinite(currencyData?.minTopUpUsd ?? NaN)
-    ? (currencyData!.minTopUpUsd as number)
-    : 1;
-  const billingMaxTopUpUsd = Number.isFinite(currencyData?.maxTopUpUsd ?? NaN)
-    ? (currencyData!.maxTopUpUsd as number)
-    : 50_000;
-
   const [selectedNetworkId, setSelectedNetworkId] = useState("");
   const [selectedPayCurrency, setSelectedPayCurrency] = useState("");
   const [topUpAmount, setTopUpAmount] = useState("10");
@@ -69,6 +58,17 @@ export function BillingTopUpPanel({ uiChainId, meLoading, onBalanceUpdated }: Pr
   const userPickedNetworkRef = useRef(false);
   const userEditedAmountRef = useRef(false);
   const lastSyncedUiChainIdRef = useRef<number | null>(null);
+
+  const currencyNetworks = currencyData?.networks ?? [];
+  const hasAnyPayCurrency = currencyNetworks.some((n) => n.coins.length > 0);
+  const selectedNet = currencyNetworks.find((n) => n.id === selectedNetworkId);
+  const selectedNetCoins = selectedNet?.coins ?? [];
+  const billingMinTopUpUsd = Number.isFinite(currencyData?.minTopUpUsd ?? NaN)
+    ? (currencyData!.minTopUpUsd as number)
+    : 1;
+  const billingMaxTopUpUsd = Number.isFinite(currencyData?.maxTopUpUsd ?? NaN)
+    ? (currencyData!.maxTopUpUsd as number)
+    : 50_000;
 
   const payForMinQuery = selectedPayCurrency.trim().toLowerCase();
   const { data: minTopUpFromApi, isFetching: minTopUpFetching } = useBillingMinTopUpUsd(
