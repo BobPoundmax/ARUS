@@ -1,5 +1,18 @@
 import { z } from "zod";
 
+/** Strips accidental `/billing/nowpayments/ipn` suffixes from misconfigured bases. Exported for tests. */
+export function normalizeApiPublicUrl(raw: string): string {
+  let s = raw.trim();
+  const ipnSuffix = /\/billing\/nowpayments\/ipn$/;
+  for (;;) {
+    s = s.replace(/\/+$/, "");
+    const before = s;
+    s = s.replace(ipnSuffix, "");
+    if (before === s) break;
+  }
+  return s;
+}
+
 const schema = z.object({
   NODE_ENV: z.string().default("development"),
   PORT: z.coerce.number().default(3000),
@@ -11,7 +24,7 @@ const schema = z.object({
   INTERNAL_WORKER_SECRET: z.string().min(16),
   /** Public API base URL (no trailing slash). Required for NOWPayments IPN callback when billing is enabled. */
   API_PUBLIC_URL: z.preprocess(
-    (v) => (typeof v === "string" && v.trim().length > 0 ? v.trim().replace(/\/$/, "") : undefined),
+    (v) => (typeof v === "string" && v.trim().length > 0 ? normalizeApiPublicUrl(v) : undefined),
     z.string().min(1).optional(),
   ),
   NOWPAYMENTS_API_KEY: z.preprocess(

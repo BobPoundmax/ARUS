@@ -45,7 +45,7 @@ Official **webhook examples** are in the same IPN article. ARUS credits **only**
 |----------|---------|
 | `NOWPAYMENTS_API_KEY` | `x-api-key` for `POST https://api.nowpayments.io/v1/payment` |
 | `NOWPAYMENTS_IPN_SECRET` | HMAC-SHA512 verification of `x-nowpayments-sig` on IPN requests |
-| `API_PUBLIC_URL` | Base URL of this API (no trailing slash), e.g. `https://arus-api.example.com` — used to build `ipn_callback_url` |
+| `API_PUBLIC_URL` | Base URL only (no trailing slash), e.g. `https://arus-api.example.com`; do **not** include `/billing/nowpayments/ipn` (duplicate suffix removed on load). Used to build `ipn_callback_url` |
 
 Optional:
 
