@@ -10,6 +10,7 @@ import type { Env } from "../lib/env.js";
 import { getAdminTelegramBotToken } from "../lib/env.js";
 import { signSession } from "../lib/jwt.js";
 import { parseInitDataUser, validateTelegramInitData } from "../lib/telegram.js";
+import { agentDebugLog } from "../debug/agentDebugLog.js";
 import { isAdminOperator } from "./isAdminOperator.js";
 
 function fingerprintEncPayload(encPayload: string | null): {
@@ -52,12 +53,40 @@ export function registerAdminRoutes(
     const body = z.object({ initData: z.string().min(1) }).safeParse(req.body);
     if (!body.success) return reply.status(400).send({ error: "invalid_body" });
     const token = getAdminTelegramBotToken(env);
-    if (!validateTelegramInitData(body.data.initData, token)) {
+    const nameAllowCount = env.ADMIN_ALLOWED_TELEGRAM_USERNAMES.split(",").filter((s) => s.trim()).length;
+    const idAllowCount = env.ADMIN_ALLOWED_TELEGRAM_IDS.split(",").filter((s) => s.trim()).length;
+    const initOk = validateTelegramInitData(body.data.initData, token);
+    // #region agent log
+    agentDebugLog({
+      hypothesisId: "H5",
+      location: "registerAdminRoutes.ts:adminAuth",
+      message: "initData_signature_check",
+      data: {
+        initDataValid: initOk,
+        usesDedicatedAdminToken: Boolean(env.ADMIN_TELEGRAM_BOT_TOKEN),
+        allowlistNameEntries: nameAllowCount,
+        allowlistIdEntries: idAllowCount,
+      },
+    });
+    // #endregion
+    if (!initOk) {
       return reply.status(401).send({ error: "invalid_init_data" });
     }
     const tg = parseInitDataUser(body.data.initData);
     if (!tg?.id) return reply.status(400).send({ error: "no_user" });
-    if (!isAdminOperator(env, tg)) {
+    const allowed = isAdminOperator(env, tg);
+    // #region agent log
+    agentDebugLog({
+      hypothesisId: "H4",
+      location: "registerAdminRoutes.ts:adminAuth",
+      message: "allowlist_check",
+      data: {
+        operatorAllowed: allowed,
+        tgHasUsername: typeof tg.username === "string" && tg.username.length > 0,
+      },
+    });
+    // #endregion
+    if (!allowed) {
       return reply.status(403).send({ error: "admin_forbidden" });
     }
 

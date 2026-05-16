@@ -66,6 +66,7 @@ import { runMigrations } from "./migrate.js";
 import { runRegistrySeed } from "./db/seed/registry.js";
 import { networks } from "./db/schema.js";
 import { erc20Abi, factoryAbi, npmAbi, poolAbi, quoterV2Abi } from "./services/uniswap/abis.js";
+import { agentDebugLog } from "./debug/agentDebugLog.js";
 
 const env = loadEnv();
 if (process.env.RUN_MIGRATIONS === "1") {
@@ -175,6 +176,28 @@ async function refreshAndStoreNativeBalance(userId: string, walletId: string, ad
 }
 
 const app = Fastify({ logger: true });
+
+// #region agent log
+app.addHook("onRequest", async (req) => {
+  const pathname = (req.url.split("?")[0] ?? "").slice(0, 200);
+  if (
+    pathname.startsWith("/positions") ||
+    pathname === "/auth/telegram" ||
+    pathname.startsWith("/admin/")
+  ) {
+    agentDebugLog({
+      hypothesisId: "H2",
+      location: "server.ts:onRequest",
+      message: "incoming_request",
+      data: {
+        path: pathname,
+        origin: req.headers.origin ?? null,
+        method: req.method,
+      },
+    });
+  }
+});
+// #endregion
 
 function parseCorsOrigins(raw: string): string | boolean | RegExp | (string | RegExp)[] {
   const parts = raw
