@@ -26,6 +26,7 @@ import { registerBillingRoutes } from "./billing/registerBillingRoutes.js";
 import { getUsdCreditBalance } from "./billing/balance.js";
 import { grantSignupPromo } from "./billing/promo.js";
 import { createDb } from "./db/client.js";
+import { ensureBannedAtColumn } from "./db/ensureBannedAt.js";
 import { loadEnv } from "./lib/env.js";
 import { signSession } from "./lib/jwt.js";
 import { decryptPrivateKey, encryptPrivateKey } from "./lib/pkCrypto.js";
@@ -71,6 +72,7 @@ const env = loadEnv();
 if (process.env.RUN_MIGRATIONS === "1") {
   await runMigrations(env.DATABASE_URL);
 }
+await ensureBannedAtColumn(env.DATABASE_URL);
 const db = createDb(env);
 const existingNetworks = await db.select({ chainId: networks.chainId }).from(networks);
 if (existingNetworks.length === 0) {

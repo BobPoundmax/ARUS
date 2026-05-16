@@ -3,6 +3,9 @@ export function apiBase(): string {
   const env = import.meta.env.VITE_API_URL;
   if (env) return env.replace(/\/$/, "");
   if (import.meta.env.DEV) return "/api";
+  if (import.meta.env.PROD) {
+    console.error("[arus] VITE_API_URL is missing in production build — set it on Render Static Site env");
+  }
   return "";
 }
 

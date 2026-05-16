@@ -6,40 +6,37 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import postgres from "postgres";
+import { ensureBannedAtColumn } from "../src/db/ensureBannedAt.js";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(__dirname, "../../../.env") });
 
-function connectionUrl(): string {
+async function main(): Promise<void> {
   const raw = process.env.DATABASE_URL?.trim();
   if (!raw) throw new Error("DATABASE_URL is not set");
-  if (raw.includes("sslmode=")) return raw;
-  const sep = raw.includes("?") ? "&" : "?";
-  return `${raw}${sep}sslmode=require`;
-}
+  let url = raw;
+  if (!url.includes("sslmode=") && url.includes("render.com")) {
+    url += url.includes("?") ? "&sslmode=require" : "?sslmode=require";
+  }
 
-async function main(): Promise<void> {
-  const url = connectionUrl();
   const sql = postgres(url, { max: 1 });
-
   const before = await sql`
     SELECT column_name
     FROM information_schema.columns
     WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'banned_at'
   `;
   console.log("banned_at_before:", before.length > 0);
+  await sql.end();
 
-  await sql.unsafe(
-    `ALTER TABLE "users" ADD COLUMN IF NOT EXISTS "banned_at" timestamp with time zone`,
-  );
+  await ensureBannedAtColumn(raw);
 
-  const after = await sql`
+  const sql2 = postgres(url, { max: 1 });
+  const after = await sql2`
     SELECT column_name
     FROM information_schema.columns
     WHERE table_schema = 'public' AND table_name = 'users' AND column_name = 'banned_at'
   `;
   console.log("banned_at_after:", after.length > 0);
-
   const hostHint = (() => {
     try {
       return new URL(url.replace(/^postgres:/, "http:")).hostname;
@@ -48,8 +45,7 @@ async function main(): Promise<void> {
     }
   })();
   console.log("db_host:", hostHint);
-
-  await sql.end();
+  await sql2.end();
   if (after.length === 0) process.exit(1);
 }
 
