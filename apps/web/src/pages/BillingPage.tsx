@@ -7,7 +7,7 @@ import {
   notifyMeSynced,
   SESSION_READY_EVENT,
 } from "../lib/api";
-import { formatUsdCreditSettingsUpTo6dp } from "../lib/billingFormat";
+import { formatUsdCreditBalanceFixed8dp } from "../lib/billingFormat";
 import { writeCachedPkWallet } from "../lib/walletCache";
 
 type MeWallet = { mode: string; executorAddress: string } | null;
@@ -75,7 +75,7 @@ export function BillingPage() {
           {meLoading ? (
             <span className="muted">{t("settings.walletLoading")}</span>
           ) : usdCreditBalance !== null ? (
-            <span>{formatUsdCreditSettingsUpTo6dp(usdCreditBalance)} USD</span>
+            <span>{formatUsdCreditBalanceFixed8dp(usdCreditBalance)} USD</span>
           ) : (
             <span className="muted">—</span>
           )}

@@ -64,5 +64,5 @@ NOWPayments cannot call `localhost`. Use a tunnel (ngrok, Cloudflare Tunnel, etc
 ## Credits model
 
 - **USD_CREDIT** is an in-app ledger unit (not bank money).
-- New Telegram users receive a **one-time $0.99** promo row (`promo_signup`) idempotent per `user_id`.
+- New Telegram users receive a **one-time $0.99999999** promo row (`promo_signup`) idempotent per `user_id`.
 - Successful crypto payments append a `crypto_deposit` ledger row when IPN reports `payment_status === finished`, credited by the **expected** amount stored on `deposit_intents` at invoice creation.

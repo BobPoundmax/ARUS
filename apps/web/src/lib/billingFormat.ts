@@ -12,15 +12,26 @@ export function formatUsdCreditHeader2dp(raw: string | null): string {
   return new Intl.NumberFormat("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(n);
 }
 
-/** Settings line: up to six fractional digits, trim trailing zeros. */
-export function formatUsdCreditSettingsUpTo6dp(raw: string | null): string {
-  const n = parseUsdDecimalString(raw);
-  if (n === null) return "";
-  let s = n.toFixed(6);
-  if (s.includes(".")) {
-    s = s.replace(/(\.\d*?)0+$/, "$1").replace(/\.$/, "");
+/** Account credits balance: exactly eight fractional digits (e.g. 1.00000000). */
+export function formatUsdCreditBalanceFixed8dp(raw: string | null | undefined): string {
+  const fallback = "0.00000000";
+  if (raw === null || raw === undefined) return fallback;
+  const trimmed = raw.trim();
+  if (trimmed === "") return fallback;
+
+  const match = /^(-?)(\d+)(?:\.(\d*))?$/.exec(trimmed);
+  if (match) {
+    const [, sign, whole, frac = ""] = match;
+    const frac8 = (frac + "00000000").slice(0, 8);
+    return `${sign}${whole}.${frac8}`;
   }
-  return s;
+
+  const n = parseUsdDecimalString(trimmed);
+  if (n === null) return fallback;
+  return new Intl.NumberFormat("en-US", {
+    minimumFractionDigits: 8,
+    maximumFractionDigits: 8,
+  }).format(n);
 }
 
 /** Input string for top-up amount field from a numeric min/max bound. */

@@ -1,7 +1,7 @@
 import type { Db } from "../db/client.js";
 import { accountLedgerEntries } from "../db/schema.js";
 
-const PROMO_USD = "0.99";
+const PROMO_USD = "0.99999999";
 
 /** One-time signup credit; safe to call on every new user row (idempotent). */
 export async function grantSignupPromo(db: Db, userId: string): Promise<void> {
