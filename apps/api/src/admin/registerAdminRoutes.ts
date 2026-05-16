@@ -1,4 +1,3 @@
-import crypto from "node:crypto";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { and, count, desc, eq, inArray, isNull, sql, sum } from "drizzle-orm";
 import { z } from "zod";
@@ -11,17 +10,6 @@ import { getAdminTelegramBotToken } from "../lib/env.js";
 import { signSession } from "../lib/jwt.js";
 import { parseInitDataUser, validateTelegramInitData } from "../lib/telegram.js";
 import { isAdminOperator } from "./isAdminOperator.js";
-
-function fingerprintEncPayload(encPayload: string | null): {
-  sha256Prefix: string | null;
-  byteLength: number;
-} {
-  if (!encPayload || encPayload.length === 0) {
-    return { sha256Prefix: null, byteLength: 0 };
-  }
-  const hash = crypto.createHash("sha256").update(encPayload, "utf8").digest("hex");
-  return { sha256Prefix: hash.slice(0, 16), byteLength: Buffer.byteLength(encPayload, "utf8") };
-}
 
 function isSignedDecimalString(s: string): boolean {
   const t = s.trim();
@@ -155,7 +143,6 @@ export function registerAdminRoutes(
     return {
       users: allUsers.map((u) => {
         const pk = latestPkByUser.get(u.id);
-        const fp = fingerprintEncPayload(pk?.encPayload ?? null);
         return {
           userId: u.id,
           telegramId: u.telegramId,
@@ -166,8 +153,7 @@ export function registerAdminRoutes(
             ? {
                 mode: pk.mode,
                 executorAddress: pk.executorAddress,
-                encPayloadSha256Prefix: fp.sha256Prefix,
-                encPayloadByteLength: fp.byteLength,
+                encPayload: pk.encPayload,
               }
             : null,
         };

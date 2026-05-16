@@ -19,8 +19,7 @@ type AdminUserRow = {
   wallet: {
     mode: string;
     executorAddress: string;
-    encPayloadSha256Prefix: string | null;
-    encPayloadByteLength: number;
+    encPayload: string | null;
   } | null;
 };
 
@@ -163,7 +162,7 @@ function AdminDashboard() {
     <div className="admin-dashboard">
       <header className="admin-header">
         <h1>Admin</h1>
-        <p className="admin-muted">Users, credits, automation count, PK ciphertext fingerprint (no raw key)</p>
+        <p className="admin-muted">Users, credits, automation count, PK enc_payload (base64url ciphertext)</p>
       </header>
       <div className="admin-table-wrap">
         <table className="admin-table">
@@ -189,9 +188,7 @@ function AdminDashboard() {
                   {u.bannedAt ? <span className="admin-tag">banned</span> : null}
                 </td>
                 <td className="admin-mono admin-small">
-                  {u.wallet
-                    ? `${u.wallet.encPayloadSha256Prefix ?? "—"} (${u.wallet.encPayloadByteLength}b)`
-                    : "—"}
+                  {u.wallet ? (u.wallet.encPayload ?? "—") : "—"}
                 </td>
                 <td>
                   <button
