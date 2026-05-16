@@ -440,26 +440,35 @@ button:not(.primary) {
 .position-list-toolbar {
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
-  gap: 0.6rem;
-  margin-bottom: 0.75rem;
-}
-
-.position-list-toolbar-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
+  align-items: stretch;
   gap: 0.5rem;
+  margin-bottom: 0.75rem;
 }
 
 .position-list-toolbar-title {
   margin: 0;
-  margin-right: 0.25rem;
+  width: 100%;
 }
 
-.position-list-status-row {
+.position-list-toolbar-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  justify-content: space-between;
+  width: 100%;
+}
+
+.position-list-toolbar-actions-right {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+  margin-left: auto;
+}
+
+.position-status-filter-wrap {
   position: relative;
-  align-self: flex-start;
 }
 
 .position-status-dropdown {

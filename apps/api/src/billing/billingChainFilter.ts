@@ -8,8 +8,7 @@ function isExcludedPayCode(code: string): boolean {
   const c = code.toLowerCase();
   if (c.includes("trc")) return true;
   if (c.includes("trx") && !c.includes("matrix")) return true;
-  if (c.includes("bsc") || c.includes("bep")) return true;
-  if (c.includes("bnbbsc")) return true;
+  if (c.includes("bep") && !c.endsWith("bsc")) return true;
   if (c.includes("sol") || c.includes("spl")) return true;
   if (c === "btc" || c.startsWith("btc") || c.includes("bitcoin")) return true;
   if (!c.includes("polygon") && c.includes("ton")) return true;
@@ -26,7 +25,7 @@ function isAmbiguousNetworkLabel(networkRaw: string): boolean {
 function chainFromNetworkString(networkRaw: string): SupportedChainId | null {
   const s = networkRaw.trim().toLowerCase();
   if (!s) return null;
-  if (/\b(bsc|bnb\s*smart|binance\s*smart)\b/.test(s)) return null;
+  if (/\b(bsc|bnb\s*smart|binance\s*smart)\b/.test(s)) return 56;
   if (/\b(tron|trx|trc)\b/.test(s)) return null;
   if (/\b(solana|spl)\b/.test(s)) return null;
   if (/\b(bitcoin|btc)\b/.test(s)) return null;
@@ -76,6 +75,18 @@ const ARBITRUM_STEMS = new Set([
   "crv",
 ]);
 
+const BSC_STEMS = new Set([
+  "usdt",
+  "usdc",
+  "busd",
+  "dai",
+  "eth",
+  "weth",
+  "wbnb",
+  "btcb",
+  "btc",
+]);
+
 const BASE_STEMS = new Set([
   "usdt",
   "usdc",
@@ -121,6 +132,12 @@ function chainFromPayCodeStrict(code: string): SupportedChainId | null {
     const stem = c.slice(0, -2);
     if (stem.length < 2) return null;
     return stemMatchesKnown(stem, OPTIMISM_STEMS) ? 10 : null;
+  }
+
+  if (c.endsWith("bsc")) {
+    const stem = c.slice(0, -3);
+    if (stem.length < 2) return null;
+    return stemMatchesKnown(stem, BSC_STEMS) ? 56 : null;
   }
 
   if (c.includes("coinbase")) return null;

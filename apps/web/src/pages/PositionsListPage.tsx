@@ -937,66 +937,68 @@ export function PositionsListPage() {
   return (
     <div>
       <div className="position-list-toolbar">
-        <div className="position-list-toolbar-row">
-          <h2 className="position-list-toolbar-title">{t("positions.list.title")}</h2>
-          <button
-            type="button"
-            disabled={refreshing || loading}
-            onClick={() => void refreshSelectedNetwork()}
-          >
-            {refreshing ? t("positions.list.refreshing") : t("positions.list.refresh")}
-          </button>
-          <Link to="/positions/new">
-            <button type="button" className="primary">
-              {t("positions.list.new")}
-            </button>
-          </Link>
-        </div>
-        <div className="position-list-status-row" ref={statusFilterRef}>
-          <div className={`position-status-dropdown ${statusFilterOpen ? "is-open" : ""}`}>
+        <h2 className="position-list-toolbar-title">{t("positions.list.title")}</h2>
+        <div className="position-list-toolbar-actions">
+          <div className="position-status-filter-wrap" ref={statusFilterRef}>
+            <div className={`position-status-dropdown ${statusFilterOpen ? "is-open" : ""}`}>
+              <button
+                type="button"
+                className="position-status-dropdown-trigger"
+                disabled={loading}
+                aria-expanded={statusFilterOpen}
+                onClick={() => setStatusFilterOpen((o) => !o)}
+              >
+                {t("positions.list.statusFilterLabel")}
+              </button>
+              {statusFilterOpen ? (
+                <div className="position-status-dropdown-panel" role="group">
+                  <label className="position-status-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={statusFilter.inRange}
+                      onChange={(e) =>
+                        setStatusFilter((s) => ({ ...s, inRange: e.target.checked }))
+                      }
+                    />
+                    <span>{t("positions.list.statusInRange")}</span>
+                  </label>
+                  <label className="position-status-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={statusFilter.outOfRange}
+                      onChange={(e) =>
+                        setStatusFilter((s) => ({ ...s, outOfRange: e.target.checked }))
+                      }
+                    />
+                    <span>{t("positions.list.statusOutOfRange")}</span>
+                  </label>
+                  <label className="position-status-checkbox">
+                    <input
+                      type="checkbox"
+                      checked={statusFilter.closed}
+                      onChange={(e) =>
+                        setStatusFilter((s) => ({ ...s, closed: e.target.checked }))
+                      }
+                    />
+                    <span>{t("positions.list.statusClosed")}</span>
+                  </label>
+                </div>
+              ) : null}
+            </div>
+          </div>
+          <div className="position-list-toolbar-actions-right">
             <button
               type="button"
-              className="position-status-dropdown-trigger"
-              disabled={loading}
-              aria-expanded={statusFilterOpen}
-              onClick={() => setStatusFilterOpen((o) => !o)}
+              disabled={refreshing || loading}
+              onClick={() => void refreshSelectedNetwork()}
             >
-              {t("positions.list.statusFilterLabel")}
+              {refreshing ? t("positions.list.refreshing") : t("positions.list.refresh")}
             </button>
-            {statusFilterOpen ? (
-              <div className="position-status-dropdown-panel" role="group">
-                <label className="position-status-checkbox">
-                  <input
-                    type="checkbox"
-                    checked={statusFilter.inRange}
-                    onChange={(e) =>
-                      setStatusFilter((s) => ({ ...s, inRange: e.target.checked }))
-                    }
-                  />
-                  <span>{t("positions.list.statusInRange")}</span>
-                </label>
-                <label className="position-status-checkbox">
-                  <input
-                    type="checkbox"
-                    checked={statusFilter.outOfRange}
-                    onChange={(e) =>
-                      setStatusFilter((s) => ({ ...s, outOfRange: e.target.checked }))
-                    }
-                  />
-                  <span>{t("positions.list.statusOutOfRange")}</span>
-                </label>
-                <label className="position-status-checkbox">
-                  <input
-                    type="checkbox"
-                    checked={statusFilter.closed}
-                    onChange={(e) =>
-                      setStatusFilter((s) => ({ ...s, closed: e.target.checked }))
-                    }
-                  />
-                  <span>{t("positions.list.statusClosed")}</span>
-                </label>
-              </div>
-            ) : null}
+            <Link to="/positions/new">
+              <button type="button" className="primary">
+                {t("positions.list.new")}
+              </button>
+            </Link>
           </div>
         </div>
       </div>
