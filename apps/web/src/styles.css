@@ -44,6 +44,23 @@ a {
   color: var(--arus-link);
 }
 
+/* Billing: copy-on-click fields look like Telegram / web hyperlinks */
+a.billing-copy-value {
+  display: block;
+  width: 100%;
+  min-width: 0;
+  text-align: left;
+  font: inherit;
+  line-height: inherit;
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+  cursor: pointer;
+}
+
+a.billing-copy-value code {
+  color: inherit;
+}
+
 .arus-deficit {
   color: var(--arus-deficit);
   font-weight: 600;

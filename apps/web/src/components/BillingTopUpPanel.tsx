@@ -372,15 +372,28 @@ export function BillingTopUpPanel({ uiChainId, meLoading, onBalanceUpdated }: Pr
       </p>
       {topUpMessage ? <p className="muted">{topUpMessage}</p> : null}
       {lastDeposit ? (
-        <DepositDetails lastDeposit={lastDeposit} openInvoicePaymentUrl={openInvoicePaymentUrl} t={t} />
+        <DepositDetails
+          lastDeposit={lastDeposit}
+          openInvoicePaymentUrl={openInvoicePaymentUrl}
+          webApp={webApp}
+          t={t}
+        />
       ) : null}
     </>
   );
 }
 
+type WebAppBridge = ReturnType<typeof useTelegram>["webApp"];
+
+function tgHapticLight(webApp: WebAppBridge) {
+  const w = webApp as { HapticFeedback?: { impactOccurred?: (style: string) => void } } | undefined;
+  w?.HapticFeedback?.impactOccurred?.("light");
+}
+
 function DepositDetails({
   lastDeposit,
   openInvoicePaymentUrl,
+  webApp,
   t,
 }: {
   lastDeposit: {
@@ -390,6 +403,7 @@ function DepositDetails({
     invoiceUrl: string | null;
   };
   openInvoicePaymentUrl: (url: string) => void;
+  webApp: WebAppBridge;
   t: (key: string) => string;
 }) {
   const [copyFeedback, setCopyFeedback] = useState<"success" | "error" | null>(null);
@@ -412,44 +426,41 @@ function DepositDetails({
 
   async function handleCopy(text: string) {
     const ok = await copyToClipboard(text);
+    if (ok) tgHapticLight(webApp);
     scheduleFeedback(ok ? "success" : "error");
   }
 
-  const copyBtnStyle: CSSProperties = {
-    width: "100%",
-    margin: 0,
-    padding: 0,
-    border: "none",
-    background: "none",
-    font: "inherit",
-    textAlign: "left",
-    cursor: "pointer",
-    color: "inherit",
-    borderBottom: "1px dashed currentColor",
-    opacity: 0.95,
-    minWidth: 0,
-  };
+  const tgLinkColor = webApp?.themeParams?.link_color;
+  const copyLinkStyle: CSSProperties = tgLinkColor ? { color: tgLinkColor } : {};
 
   return (
     <div className="stack" style={{ marginTop: "0.5rem" }}>
       <div className="muted">{t("billing.payTo")}</div>
-      <button
-        type="button"
+      <a
+        href="#"
+        className="billing-copy-value"
         title={t("billing.copyHint")}
-        onClick={() => void handleCopy(lastDeposit.payAddress)}
-        style={copyBtnStyle}
+        style={copyLinkStyle}
+        onClick={(e) => {
+          e.preventDefault();
+          void handleCopy(lastDeposit.payAddress);
+        }}
       >
         <MiddleEllipsisCode text={lastDeposit.payAddress} />
-      </button>
-      <button
-        type="button"
-        className="muted"
+      </a>
+      <a
+        href="#"
+        className="billing-copy-value billing-copy-value_amount"
         title={t("billing.copyHint")}
-        onClick={() => void handleCopy(lastDeposit.payAmount)}
-        style={copyBtnStyle}
+        style={copyLinkStyle}
+        onClick={(e) => {
+          e.preventDefault();
+          void handleCopy(lastDeposit.payAmount);
+        }}
       >
-        {t("billing.payAmount")}: {lastDeposit.payAmount} {lastDeposit.payCurrency}
-      </button>
+        <span className="muted">{t("billing.payAmount")}:</span>{" "}
+        {lastDeposit.payAmount} {lastDeposit.payCurrency}
+      </a>
       {copyFeedback === "success" ? (
         <p className="muted" style={{ marginTop: "0.25rem", marginBottom: 0 }}>
           {t("billing.copied")}
