@@ -9,6 +9,7 @@
     "start": "node dist/server.js",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
+    "db:ensure-banned-at": "tsx scripts/ensure-banned-at.ts",
     "db:push": "drizzle-kit push",
     "db:seed": "tsx src/db/seed/registry.ts"
   },

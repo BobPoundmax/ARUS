@@ -28,23 +28,6 @@ export function useAdminGate(initData: string | undefined): AdminGate {
         });
         if (cancelled) return;
 
-        // #region agent log
-        if (!res.ok) {
-          void fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "1239ed" },
-            body: JSON.stringify({
-              sessionId: "1239ed",
-              hypothesisId: "H4b",
-              location: "useAdminGate.ts",
-              message: "admin_auth_http_response",
-              data: { status: res.status, ok: res.ok },
-              timestamp: Date.now(),
-            }),
-          }).catch(() => {});
-        }
-        // #endregion
-
         if (res.status === 403) {
           const text = await res.text();
           let err = "";
