@@ -1,7 +1,5 @@
-import { eq } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
 import type { Db } from "../db/client.js";
-import { users } from "../db/schema.js";
 import type { Env } from "../lib/env.js";
 import { verifySession } from "../lib/jwt.js";
 
@@ -12,7 +10,7 @@ declare module "fastify" {
   }
 }
 
-export function makeAuthMiddleware(env: Env, db: Db) {
+export function makeAuthMiddleware(env: Env, _db: Db) {
   return async function authMiddleware(req: FastifyRequest, reply: FastifyReply) {
     const auth = req.headers.authorization;
     const bearer =
@@ -24,10 +22,6 @@ export function makeAuthMiddleware(env: Env, db: Db) {
     const v = await verifySession(env, token);
     if (!v?.sub) {
       return reply.status(401).send({ error: "unauthorized" });
-    }
-    const [u] = await db.select({ bannedAt: users.bannedAt }).from(users).where(eq(users.id, v.sub)).limit(1);
-    if (u?.bannedAt) {
-      return reply.status(403).send({ error: "access_restricted" });
     }
     req.userId = v.sub;
     req.userIsAdmin = v.admin === true;

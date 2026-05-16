@@ -10,6 +10,7 @@ import type { Env } from "../lib/env.js";
 import { getAdminTelegramBotToken } from "../lib/env.js";
 import { signSession } from "../lib/jwt.js";
 import { parseInitDataUser, validateTelegramInitData } from "../lib/telegram.js";
+import { USER_BAN_ENFORCEMENT_ENABLED } from "../lib/banPolicy.js";
 import { isAdminOperator } from "./isAdminOperator.js";
 
 function fingerprintEncPayload(encPayload: string | null): {
@@ -61,12 +62,13 @@ export function registerAdminRoutes(
       return reply.status(403).send({ error: "admin_forbidden" });
     }
 
-    const existing = await db.select().from(users).where(eq(users.telegramId, tg.id)).limit(1);
+    const existing = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(eq(users.telegramId, tg.id))
+      .limit(1);
     let userId: string;
     if (existing[0]) {
-      if (existing[0].bannedAt) {
-        return reply.status(403).send({ error: "access_restricted" });
-      }
       userId = existing[0].id;
     } else {
       const [row] = await db.insert(users).values({ telegramId: tg.id }).returning();
@@ -82,7 +84,11 @@ export function registerAdminRoutes(
   });
 
   app.get("/admin/users", adminChain, async () => {
-    const allUsers = await db.select().from(users);
+    const allUsers = await db.select({
+      id: users.id,
+      telegramId: users.telegramId,
+      createdAt: users.createdAt,
+    }).from(users);
     const userIds = allUsers.map((u) => u.id);
     if (userIds.length === 0) return { users: [] };
 
@@ -153,7 +159,7 @@ export function registerAdminRoutes(
         return {
           userId: u.id,
           telegramId: u.telegramId,
-          bannedAt: u.bannedAt?.toISOString() ?? null,
+          bannedAt: null,
           usdCreditBalance: balanceByUser.get(u.id) ?? "0",
           automatedPositionCount: autoCountByUser.get(u.id) ?? 0,
           wallet: pk
@@ -219,10 +225,12 @@ export function registerAdminRoutes(
     const [target] = await db.select({ id: users.id }).from(users).where(eq(users.id, targetId)).limit(1);
     if (!target) return reply.status(404).send({ error: "not_found" });
 
-    await db
-      .update(users)
-      .set({ bannedAt: parsed.data.banned ? new Date() : null })
-      .where(eq(users.id, targetId));
+    if (USER_BAN_ENFORCEMENT_ENABLED) {
+      await db
+        .update(users)
+        .set({ bannedAt: parsed.data.banned ? new Date() : null })
+        .where(eq(users.id, targetId));
+    }
 
     return { ok: true, userId: targetId, banned: parsed.data.banned };
   });

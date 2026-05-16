@@ -220,12 +220,13 @@ app.post("/auth/telegram", async (req, reply) => {
   const tg = parseInitDataUser(body.data.initData);
   if (!tg?.id) return reply.status(400).send({ error: "no_user" });
 
-  const existing = await db.select().from(users).where(eq(users.telegramId, tg.id)).limit(1);
+  const existing = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.telegramId, tg.id))
+    .limit(1);
   let userId: string;
   if (existing[0]) {
-    if (existing[0].bannedAt) {
-      return reply.status(403).send({ error: "access_restricted" });
-    }
     userId = existing[0].id;
   } else {
     const [row] = await db.insert(users).values({ telegramId: tg.id }).returning();
