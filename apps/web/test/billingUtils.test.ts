@@ -77,6 +77,31 @@ test("resolveInitialBillingSelection falls back for unsupported uiChainId", () =
   assert.equal(sel.payCurrency, "usdterc20");
 });
 
+test("resolveInitialBillingSelection prefers network with coins when ui chain is listed but empty", () => {
+  const withEmptyBase: CurrencyOptionsResponse = {
+    networks: [
+      { id: "8453", chainId: 8453, label: "Base (8453)", coins: [] },
+      ...sampleNetworks.filter((n) => n.id !== "8453"),
+    ],
+    defaultNetworkId: "1",
+    defaultPayCurrency: "usdterc20",
+  };
+  const sel = resolveInitialBillingSelection(withEmptyBase, 8453);
+  assert.equal(sel.networkId, "1");
+  assert.equal(sel.payCurrency, "usdterc20");
+});
+
+test("resolveInitialBillingSelection when no network has coins uses first id and empty pay currency", () => {
+  const data: CurrencyOptionsResponse = {
+    networks: sampleNetworks.map((n) => ({ ...n, coins: [] })),
+    defaultNetworkId: "1",
+    defaultPayCurrency: "usdterc20",
+  };
+  const sel = resolveInitialBillingSelection(data, 8453);
+  assert.equal(sel.networkId, "1");
+  assert.equal(sel.payCurrency, "");
+});
+
 test("pickDefaultPayCurrency prefers USDC then USDT", () => {
   const coins = [
     { code: "eth", label: "ETH" },

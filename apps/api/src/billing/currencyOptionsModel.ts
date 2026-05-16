@@ -91,10 +91,16 @@ export function extractRowsFromFullCurrencies(data: unknown): FlatCurrencyRow[] 
   return out;
 }
 
+export type BuildNetworkPayloadOpts = {
+  supportedChainIds?: readonly number[];
+  chainRegistry?: Record<string, { name: string; nativeSymbol: string }>;
+};
+
 /** Group NOWPayments currencies by supported `chainId`; network `id` is `String(chainId)`. */
 export function buildNetworkPayloadFromTagged(
   tagged: TaggedBillingRow[],
   allowlist: Set<string> | null,
+  opts?: BuildNetworkPayloadOpts,
 ): { networks: BillingNetworkOption[]; validCodes: Set<string> } {
   const filtered = allowlist ? tagged.filter((t) => allowlist.has(t.row.code)) : tagged.slice();
   const byChain = new Map<number, FlatCurrencyRow[]>();
@@ -103,13 +109,15 @@ export function buildNetworkPayloadFromTagged(
     byChain.get(t.chainId)!.push(t.row);
   }
   const networks: BillingNetworkOption[] = [];
-  const chainRegistry = getChainRegistryRecord();
-  for (const chainId of getSupportedChainIds()) {
+  const chainRegistry = opts?.chainRegistry ?? getChainRegistryRecord();
+  const chainOrder = opts?.supportedChainIds ?? getSupportedChainIds();
+  for (const chainId of chainOrder) {
     const coinsRaw = byChain.get(chainId);
-    if (!coinsRaw || coinsRaw.length === 0) continue;
     const byCode = new Map<string, FlatCurrencyRow>();
-    for (const r of coinsRaw) {
-      if (!byCode.has(r.code)) byCode.set(r.code, r);
+    if (coinsRaw) {
+      for (const r of coinsRaw) {
+        if (!byCode.has(r.code)) byCode.set(r.code, r);
+      }
     }
     const coins: BillingCoinOption[] = [...byCode.values()]
       .sort((a, b) => a.name.localeCompare(b.name, "en") || a.code.localeCompare(b.code, "en"))
@@ -137,7 +145,7 @@ export function pickBillingDefaults(
       if (c) return { defaultNetworkId: n.id, defaultPayCurrency: defCur };
     }
   }
-  const firstNet = networks[0];
-  if (!firstNet || firstNet.coins.length === 0) return { defaultNetworkId: null, defaultPayCurrency: null };
-  return { defaultNetworkId: firstNet.id, defaultPayCurrency: firstNet.coins[0]!.code };
+  const firstWithCoins = networks.find((n) => n.coins.length > 0);
+  if (!firstWithCoins) return { defaultNetworkId: null, defaultPayCurrency: null };
+  return { defaultNetworkId: firstWithCoins.id, defaultPayCurrency: firstWithCoins.coins[0]!.code };
 }

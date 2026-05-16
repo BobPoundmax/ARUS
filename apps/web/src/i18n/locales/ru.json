@@ -23,6 +23,8 @@
     "currenciesUnavailable": "Нет доступных криптовалют. Проверьте API-ключ NOWPayments и список разрешённых валют.",
     "payInBrowser": "Оплатить в браузере",
     "pickCoin": "Выберите сеть и монету.",
+    "networkNoPaySuffix": "(нет способов оплаты)",
+    "coinPlaceholderNoPay": "Нет способов оплаты в этой сети",
     "invalidPayCurrency": "Выбранная монета больше не доступна. Выберите другую монету.",
     "createInvoice": "Создать крипто-счёт",
     "refreshStatus": "Обновить статус платежа",

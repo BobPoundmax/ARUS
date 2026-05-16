@@ -35,15 +35,27 @@ export function resolveInitialBillingSelection(
       payCurrency: onPreferred || pickDefaultPayCurrency(preferredNet.coins),
     };
   }
-  const netId = data.defaultNetworkId ?? data.networks[0]?.id ?? "";
-  const netForId = data.networks.find((n) => n.id === netId);
+
+  let fallbackNet: BillingNetworkOption | undefined;
+  if (data.defaultNetworkId) {
+    const byDefault = data.networks.find((n) => n.id === data.defaultNetworkId);
+    if (byDefault && byDefault.coins.length > 0) fallbackNet = byDefault;
+  }
+  if (!fallbackNet) {
+    fallbackNet = data.networks.find((n) => n.coins.length > 0);
+  }
+
+  if (!fallbackNet) {
+    return { networkId: data.networks[0]?.id ?? "", payCurrency: "" };
+  }
+
   const defLc = data.defaultPayCurrency?.trim().toLowerCase() ?? "";
   const onNet =
-    defLc && netForId?.coins.some((c) => c.code.toLowerCase() === defLc)
-      ? netForId.coins.find((c) => c.code.toLowerCase() === defLc)!.code
+    defLc && fallbackNet.coins.some((c) => c.code.toLowerCase() === defLc)
+      ? fallbackNet.coins.find((c) => c.code.toLowerCase() === defLc)!.code
       : "";
   return {
-    networkId: netId,
-    payCurrency: onNet || (netForId ? pickDefaultPayCurrency(netForId.coins) : ""),
+    networkId: fallbackNet.id,
+    payCurrency: onNet || pickDefaultPayCurrency(fallbackNet.coins),
   };
 }

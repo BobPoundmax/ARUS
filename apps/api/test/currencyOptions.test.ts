@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { CHAIN_REGISTRY } from "@arus/contracts";
+import { CHAIN_REGISTRY, SUPPORTED_CHAIN_IDS } from "@arus/contracts";
 import {
   buildNetworkPayloadFromTagged,
   extractRowsFromFullCurrencies,
@@ -9,7 +9,14 @@ import {
   pickPayCodeFromFullCurrencyRow,
   rowsFromPlainCodes,
 } from "../src/billing/currencyOptionsModel.ts";
-import { resolveSupportedChainId, tagBillingRowsWithChainId } from "../src/billing/billingChainFilter.ts";
+import { tagBillingRowsWithChainId } from "../src/billing/billingChainFilter.ts";
+
+const billingTestOpts = {
+  supportedChainIds: SUPPORTED_CHAIN_IDS as readonly number[],
+  chainRegistry: Object.fromEntries(
+    Object.entries(CHAIN_REGISTRY).map(([id, m]) => [id, { name: m.name, nativeSymbol: m.nativeSymbol }]),
+  ),
+};
 
 test("pickPayCodeFromFullCurrencyRow prefers unique slug over short ticker", () => {
   assert.equal(
@@ -52,20 +59,33 @@ test("extractRowsFromFullCurrencies reads wrapped array", () => {
 test("buildNetworkPayloadFromTagged groups by chainId and allowlists", () => {
   const rows = rowsFromPlainCodes(["usdtbsc", "usdttrc20", "btc", "usdtmatic", "usdterc20"]);
   const tagged = tagBillingRowsWithChainId(rows);
-  const { networks, validCodes } = buildNetworkPayloadFromTagged(tagged, new Set(["usdtbsc", "btc", "usdtmatic"]));
-  assert.equal(validCodes.size, 1);
+  const { networks, validCodes } = buildNetworkPayloadFromTagged(
+    tagged,
+    new Set(["usdtbsc", "btc", "usdtmatic"]),
+    billingTestOpts,
+  );
+  assert.equal(validCodes.size, 2);
   assert.equal(validCodes.has("usdtmatic"), true);
-  const baseNet = networks.find((n) => n.id === "137");
-  assert.ok(baseNet);
-  assert.equal(baseNet!.coins.length, 1);
-  assert.equal(baseNet!.coins[0]!.code, "usdtmatic");
+  assert.equal(validCodes.has("usdtbsc"), true);
+  assert.equal(networks.length, SUPPORTED_CHAIN_IDS.length);
+  const polyNet = networks.find((n) => n.id === "137");
+  assert.ok(polyNet);
+  assert.equal(polyNet!.coins.length, 1);
+  assert.equal(polyNet!.coins[0]!.code, "usdtmatic");
+  const bscNet = networks.find((n) => n.id === "56");
+  assert.ok(bscNet);
+  assert.equal(bscNet!.coins.length, 1);
+  assert.equal(bscNet!.coins[0]!.code, "usdtbsc");
+  const emptyNet = networks.find((n) => n.id === "8453");
+  assert.ok(emptyNet);
+  assert.equal(emptyNet!.coins.length, 0);
 });
 
 test("buildNetworkPayloadFromTagged uses registry label for Base", () => {
   const tagged = tagBillingRowsWithChainId([
     { code: "usdtbase", name: "USDT", network: "Ethereum / L2" },
   ]);
-  const { networks } = buildNetworkPayloadFromTagged(tagged, null);
+  const { networks } = buildNetworkPayloadFromTagged(tagged, null, billingTestOpts);
   const base = networks.find((n) => n.id === "8453");
   assert.ok(base);
   assert.equal(base!.id, "8453");

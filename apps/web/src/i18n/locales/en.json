@@ -23,6 +23,8 @@
     "currenciesUnavailable": "No cryptocurrencies available. Check NOWPayments API key and allowed currencies.",
     "payInBrowser": "Pay in browser",
     "pickCoin": "Select a network and coin.",
+    "networkNoPaySuffix": "(no payment options)",
+    "coinPlaceholderNoPay": "No payment options on this network",
     "invalidPayCurrency": "Selected coin is no longer valid. Choose another coin.",
     "createInvoice": "Create crypto invoice",
     "refreshStatus": "Refresh payment status",

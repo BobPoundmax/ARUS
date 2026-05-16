@@ -41,6 +41,9 @@ export function BillingTopUpPanel({ uiChainId, meLoading, onBalanceUpdated }: Pr
   } = useBillingCurrencyOptions(!meLoading);
 
   const currencyNetworks = currencyData?.networks ?? [];
+  const hasAnyPayCurrency = currencyNetworks.some((n) => n.coins.length > 0);
+  const selectedNet = currencyNetworks.find((n) => n.id === selectedNetworkId);
+  const selectedNetCoins = selectedNet?.coins ?? [];
   const billingMinTopUpUsd = Number.isFinite(currencyData?.minTopUpUsd ?? NaN)
     ? (currencyData!.minTopUpUsd as number)
     : 1;
@@ -100,7 +103,11 @@ export function BillingTopUpPanel({ uiChainId, meLoading, onBalanceUpdated }: Pr
       return;
     }
     const net = currencyNetworks.find((n) => n.id === selectedNetworkId);
-    if (!net || net.coins.length === 0) return;
+    if (!net) return;
+    if (net.coins.length === 0) {
+      if (selectedPayCurrency) setSelectedPayCurrency("");
+      return;
+    }
     if (!selectedPayCurrency || !net.coins.some((c) => c.code === selectedPayCurrency)) {
       setSelectedPayCurrency(pickDefaultPayCurrency(net.coins));
     }
@@ -177,6 +184,11 @@ export function BillingTopUpPanel({ uiChainId, meLoading, onBalanceUpdated }: Pr
         setTopUpMessage(
           t("billing.amountOutOfRange", { min: resolvedMinTopUpUsd, max: billingMaxTopUpUsd }),
         );
+        return;
+      }
+      const netForPay = currencyNetworks.find((n) => n.id === selectedNetworkId);
+      if (!netForPay?.coins.length) {
+        setTopUpMessage(t("billing.pickCoin"));
         return;
       }
       const payCur = selectedPayCurrency.trim().toLowerCase();
@@ -271,7 +283,7 @@ export function BillingTopUpPanel({ uiChainId, meLoading, onBalanceUpdated }: Pr
     <>
       {currenciesLoading ? <p className="muted">{t("billing.currenciesLoading")}</p> : null}
       {currenciesError ? <p className="muted">{currenciesError}</p> : null}
-      {!currenciesLoading && currencyNetworks.length === 0 && !currenciesError ? (
+      {!currenciesLoading && !currenciesError && (currencyNetworks.length === 0 || !hasAnyPayCurrency) ? (
         <p className="muted">{t("billing.currenciesUnavailable")}</p>
       ) : null}
       <label className="stack">
@@ -291,7 +303,7 @@ export function BillingTopUpPanel({ uiChainId, meLoading, onBalanceUpdated }: Pr
         >
           {currencyNetworks.map((n) => (
             <option key={n.id} value={n.id}>
-              {n.label}
+              {n.coins.length === 0 ? `${n.label} ${t("billing.networkNoPaySuffix")}` : n.label}
             </option>
           ))}
         </select>
@@ -300,17 +312,23 @@ export function BillingTopUpPanel({ uiChainId, meLoading, onBalanceUpdated }: Pr
         <span className="muted">{t("billing.coin")}</span>
         <select
           value={selectedPayCurrency}
-          disabled={panelBusy || currenciesLoading || !selectedNetworkId}
+          disabled={
+            panelBusy || currenciesLoading || !selectedNetworkId || selectedNetCoins.length === 0
+          }
           onChange={(e) => {
             setSelectedPayCurrency(e.target.value);
             userEditedAmountRef.current = false;
           }}
         >
-          {(currencyNetworks.find((n) => n.id === selectedNetworkId)?.coins ?? []).map((c) => (
-            <option key={c.code} value={c.code}>
-              {c.label}
-            </option>
-          ))}
+          {selectedNetCoins.length === 0 ? (
+            <option value="">{t("billing.coinPlaceholderNoPay")}</option>
+          ) : (
+            selectedNetCoins.map((c) => (
+              <option key={c.code} value={c.code}>
+                {c.label}
+              </option>
+            ))
+          )}
         </select>
       </label>
       <label className="stack">
@@ -327,7 +345,17 @@ export function BillingTopUpPanel({ uiChainId, meLoading, onBalanceUpdated }: Pr
         />
       </label>
       <p>
-        <button type="button" className="primary" disabled={panelBusy} onClick={() => void createDepositIntent()}>
+        <button
+          type="button"
+          className="primary"
+          disabled={
+            panelBusy ||
+            !hasAnyPayCurrency ||
+            !selectedPayCurrency.trim() ||
+            selectedNetCoins.length === 0
+          }
+          onClick={() => void createDepositIntent()}
+        >
           {t("billing.createInvoice")}
         </button>
         {lastDeposit ? (
