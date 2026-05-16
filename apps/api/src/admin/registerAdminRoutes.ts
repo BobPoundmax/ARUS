@@ -2,8 +2,8 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { and, count, desc, eq, inArray, isNull, sql, sum } from "drizzle-orm";
 import { z } from "zod";
 import { getUsdCreditBalance } from "../billing/balance.js";
-import { grantSignupPromo } from "../billing/promo.js";
 import type { Db } from "../db/client.js";
+import { syncUserFromTelegramAuth } from "../db/syncUserFromTelegram.js";
 import { accountLedgerEntries, positions, profiles, users, wallets } from "../db/schema.js";
 import type { Env } from "../lib/env.js";
 import { getAdminTelegramBotToken } from "../lib/env.js";
@@ -49,20 +49,16 @@ export function registerAdminRoutes(
       return reply.status(403).send({ error: "admin_forbidden" });
     }
 
-    const existing = await db
-      .select({ id: users.id })
-      .from(users)
-      .where(eq(users.telegramId, tg.id))
-      .limit(1);
-    let userId: string;
-    if (existing[0]) {
-      userId = existing[0].id;
-    } else {
-      const [row] = await db.insert(users).values({ telegramId: tg.id }).returning();
-      if (!row) return reply.status(500).send({ error: "create_user" });
-      userId = row.id;
-      await grantSignupPromo(db, userId);
+    let sync: Awaited<ReturnType<typeof syncUserFromTelegramAuth>>;
+    try {
+      sync = await syncUserFromTelegramAuth(db, tg);
+    } catch {
+      return reply.status(500).send({ error: "create_user" });
     }
+    if (!sync.ok) {
+      return reply.status(403).send({ error: "access_restricted" });
+    }
+    const { userId } = sync;
     await db.insert(profiles).values({ userId }).onConflictDoNothing();
 
     const accessToken = await signSession(env, userId, { admin: true });
@@ -74,6 +70,7 @@ export function registerAdminRoutes(
     const allUsers = await db.select({
       id: users.id,
       telegramId: users.telegramId,
+      telegramUsername: users.telegramUsername,
       createdAt: users.createdAt,
       bannedAt: users.bannedAt,
     }).from(users);
@@ -146,6 +143,7 @@ export function registerAdminRoutes(
         return {
           userId: u.id,
           telegramId: u.telegramId,
+          telegramUsername: u.telegramUsername,
           bannedAt: u.bannedAt,
           usdCreditBalance: balanceByUser.get(u.id) ?? "0",
           automatedPositionCount: autoCountByUser.get(u.id) ?? 0,

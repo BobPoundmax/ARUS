@@ -24,10 +24,9 @@ import {
 import { registerAdminRoutes } from "./admin/registerAdminRoutes.js";
 import { registerBillingRoutes } from "./billing/registerBillingRoutes.js";
 import { getUsdCreditBalance } from "./billing/balance.js";
-import { grantSignupPromo } from "./billing/promo.js";
 import { createDb } from "./db/client.js";
+import { syncUserFromTelegramAuth } from "./db/syncUserFromTelegram.js";
 import { ensureBannedAtColumn } from "./db/ensureBannedAt.js";
-import { isUserBanned } from "./lib/banPolicy.js";
 import { loadEnv } from "./lib/env.js";
 import { PROD_CORS_ORIGINS } from "./lib/prodOrigins.js";
 import { signSession } from "./lib/jwt.js";
@@ -224,23 +223,16 @@ app.post("/auth/telegram", async (req, reply) => {
   const tg = parseInitDataUser(body.data.initData);
   if (!tg?.id) return reply.status(400).send({ error: "no_user" });
 
-  const existing = await db
-    .select({ id: users.id, bannedAt: users.bannedAt })
-    .from(users)
-    .where(eq(users.telegramId, tg.id))
-    .limit(1);
-  let userId: string;
-  if (existing[0]) {
-    if (isUserBanned(existing[0].bannedAt)) {
-      return reply.status(403).send({ error: "access_restricted" });
-    }
-    userId = existing[0].id;
-  } else {
-    const [row] = await db.insert(users).values({ telegramId: tg.id }).returning();
-    if (!row) return reply.status(500).send({ error: "create_user" });
-    userId = row.id;
-    await grantSignupPromo(db, userId);
+  let sync: Awaited<ReturnType<typeof syncUserFromTelegramAuth>>;
+  try {
+    sync = await syncUserFromTelegramAuth(db, tg);
+  } catch {
+    return reply.status(500).send({ error: "create_user" });
   }
+  if (!sync.ok) {
+    return reply.status(403).send({ error: "access_restricted" });
+  }
+  const { userId } = sync;
   await db.insert(profiles).values({ userId }).onConflictDoNothing();
 
   const token = await signSession(env, userId);

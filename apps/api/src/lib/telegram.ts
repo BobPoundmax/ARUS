@@ -13,7 +13,18 @@ export function validateTelegramInitData(initData: string, botToken: string): bo
   return computed === hash;
 }
 
-export function parseInitDataUser(initData: string): { id: number; first_name?: string; username?: string } | null {
+export type TelegramInitDataUser = { id: number; first_name?: string; username?: string };
+
+/** Stored without @, lowercase; empty/missing → null. */
+export function normalizeTelegramUsername(username?: string): string | null {
+  const u = username?.trim();
+  if (!u) return null;
+  const bare = u.startsWith("@") ? u.slice(1) : u;
+  const normalized = bare.trim().toLowerCase();
+  return normalized.length > 0 ? normalized : null;
+}
+
+export function parseInitDataUser(initData: string): TelegramInitDataUser | null {
   const params = new URLSearchParams(initData);
   const user = params.get("user");
   if (!user) return null;

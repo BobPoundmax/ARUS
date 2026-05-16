@@ -14,6 +14,7 @@ const queryClient = new QueryClient();
 type AdminUserRow = {
   userId: string;
   telegramId: number;
+  telegramUsername: string | null;
   bannedAt: string | null;
   usdCreditBalance: string;
   automatedPositionCount: number;
@@ -73,7 +74,16 @@ function AdminUserCard({
   return (
     <article className="admin-user-card">
       <header className="admin-user-card-header">
-        <h2 className="admin-user-card-title">TG {user.telegramId}</h2>
+        <h2 className="admin-user-card-title">
+          {user.telegramUsername ? (
+            <>
+              @{user.telegramUsername}
+              <span className="admin-user-card-subtitle"> · ID {user.telegramId}</span>
+            </>
+          ) : (
+            <>TG {user.telegramId}</>
+          )}
+        </h2>
         {user.bannedAt ? <span className="admin-tag">banned</span> : null}
       </header>
 

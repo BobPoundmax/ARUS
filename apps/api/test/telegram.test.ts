@@ -1,6 +1,10 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { validateTelegramInitData } from "../src/lib/telegram.ts";
+import {
+  normalizeTelegramUsername,
+  parseInitDataUser,
+  validateTelegramInitData,
+} from "../src/lib/telegram.ts";
 import crypto from "node:crypto";
 
 test("validateTelegramInitData returns true for correct hash", () => {
@@ -20,6 +24,21 @@ test("validateTelegramInitData returns true for correct hash", () => {
 
   const initData = entries.map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("&") + `&hash=${hash}`;
   assert.equal(validateTelegramInitData(initData, botToken), true);
+});
+
+test("normalizeTelegramUsername trims @ and lowercases", () => {
+  assert.equal(normalizeTelegramUsername("Alice"), "alice");
+  assert.equal(normalizeTelegramUsername("@Bob"), "bob");
+  assert.equal(normalizeTelegramUsername("  @Carol  "), "carol");
+  assert.equal(normalizeTelegramUsername(""), null);
+  assert.equal(normalizeTelegramUsername("   "), null);
+  assert.equal(normalizeTelegramUsername(undefined), null);
+});
+
+test("parseInitDataUser extracts username", () => {
+  const user = JSON.stringify({ id: 42, username: "dave" });
+  const initData = `user=${encodeURIComponent(user)}&auth_date=1`;
+  assert.deepEqual(parseInitDataUser(initData), { id: 42, username: "dave" });
 });
 
 test("validateTelegramInitData returns false for wrong hash", () => {

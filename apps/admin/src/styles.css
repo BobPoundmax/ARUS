@@ -79,6 +79,12 @@ body {
   font-weight: 600;
 }
 
+.admin-user-card-subtitle {
+  font-size: 0.8rem;
+  font-weight: 400;
+  color: #8899a6;
+}
+
 .admin-user-fields {
   display: flex;
   flex-direction: column;
