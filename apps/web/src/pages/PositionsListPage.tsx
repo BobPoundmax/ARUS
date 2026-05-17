@@ -5,6 +5,8 @@ import { Link, useOutletContext } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { apiFetch, ME_SYNCED_EVENT, readApiErrorBody, SESSION_READY_EVENT } from "../lib/api";
+import { PositionPerformanceBlock } from "../components/PositionPerformanceBlock";
+import type { PositionPerformanceDto } from "../lib/positionPerformanceDisplay";
 import { formatUsdApproxFromAmounts } from "../lib/positionUsd";
 import { useTelegram } from "../hooks/useTelegram";
 import { syncPositionWithRetry } from "../lib/positionSync";
@@ -24,6 +26,7 @@ type ApiPosition = {
   status: string;
   automation?: Record<string, unknown> | null;
   lastSyncJob?: LastSyncJob | null;
+  performance?: PositionPerformanceDto | null;
 };
 
 type PositionKind = "active" | "empty" | "closed" | "unsynced";
@@ -830,9 +833,18 @@ export function PositionsListPage() {
       if (!res.ok) {
         throw new Error(await readApiErrorBody(res));
       }
+      const body = (await res.json()) as {
+        position?: ApiPosition | null;
+      };
       setPositions((prev) =>
         prev.map((item) =>
-          item.id === position.id ? { ...item, automation: nextAutomation } : item,
+          item.id === position.id
+            ? {
+                ...item,
+                automation: body.position?.automation ?? nextAutomation,
+                performance: body.position?.performance ?? item.performance,
+              }
+            : item,
         ),
       );
     },
@@ -1158,6 +1170,10 @@ export function PositionsListPage() {
                         </Link>
                         <span className="pill">{t("positions.list.v3Badge")}</span>
                         <span className={`pill pill-kind-${kind}`}>{kindLabel}</span>
+                        <PositionPerformanceBlock
+                          performance={p.performance}
+                          autoEnabled={autoEnabled}
+                        />
                         {isClosedRow ? (
                           <button
                             type="button"

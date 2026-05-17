@@ -3,6 +3,8 @@ import type { Db } from "../../db/client.js";
 import type { Env } from "../../lib/env.js";
 import { getPublicClient } from "../../lib/rpc.js";
 import { positions } from "../../db/schema.js";
+import { applyPerformanceAfterSync } from "../positionPerformanceService.js";
+import { parseAutoRebalanceSettings } from "./autoRebalance.js";
 import { isBurnedPositionReadError } from "./positionStatus.js";
 import { readPositionSnapshot } from "./readPosition.js";
 
@@ -49,11 +51,21 @@ export async function syncPositionFromChain(
     amount0: snap.amount0,
     amount1: snap.amount1,
   };
+  const syncedAt = syncSnapshot.syncedAt as string;
+  let automation: Record<string, unknown> = { ...prev, syncSnapshot };
+  if (parseAutoRebalanceSettings(automation).enabled) {
+    automation = applyPerformanceAfterSync({
+      automation,
+      chainId: row.chainId,
+      nftTokenId: row.nftTokenId,
+      syncedAt,
+    });
+  }
   await db
     .update(positions)
     .set({
       poolAddress: snap.poolAddress ?? null,
-      automation: { ...prev, syncSnapshot },
+      automation,
     })
     .where(eq(positions.id, row.id));
 }

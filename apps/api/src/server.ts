@@ -45,6 +45,10 @@ import {
   loadRegistry,
 } from "./services/registry.js";
 import { AUTO_REBALANCE_FALLBACK_BUFFER_TICKS } from "@arus/domain";
+import {
+  computePositionPerformance,
+  mergeAutomationOnPatch,
+} from "./services/positionPerformanceService.js";
 import { getChain, getPublicClient, getWalletClient } from "./lib/rpc.js";
 import { parseInitDataUser, validateTelegramInitData } from "./lib/telegram.js";
 import { makeAuthMiddleware, makeRequireAdmin } from "./middleware/auth.js";
@@ -58,6 +62,7 @@ import {
 } from "./services/uniswap/calldata.js";
 import { discoverNpmTokenIds } from "./services/uniswap/discover.js";
 import { extractMintedNpmTokenId } from "./services/uniswap/mintFromReceipt.js";
+import { parseMintedNpmTokenIdFromReceipt } from "./services/uniswap/mintReceipt.js";
 import { collectMissingOwnedActivePositionIds } from "./services/uniswap/positionStatus.js";
 import { readPositionSnapshot } from "./services/uniswap/readPosition.js";
 import { syncPositionFromChain } from "./services/uniswap/syncPosition.js";
@@ -661,6 +666,7 @@ app.get("/positions", { preHandler: requireUser }, async (req, reply) => {
     positions: list.map((p) => ({
       ...p,
       lastSyncJob: lastSyncJobByPositionId[p.id] ?? null,
+      performance: computePositionPerformance(p.automation, p.chainId),
     })),
   };
 });
@@ -825,7 +831,12 @@ app.get("/positions/:id", { preHandler: requireUser }, async (req, reply) => {
     .where(and(eq(positions.id, id), eq(positions.userId, req.userId!)))
     .limit(1);
   if (!p) return reply.status(404).send({ error: "not_found" });
-  return { position: p };
+  return {
+    position: {
+      ...p,
+      performance: computePositionPerformance(p.automation, p.chainId),
+    },
+  };
 });
 
 app.patch("/positions/:id", { preHandler: requireUser }, async (req, reply) => {
@@ -856,9 +867,27 @@ app.patch("/positions/:id", { preHandler: requireUser }, async (req, reply) => {
     .object({ label: z.string().optional(), automation: automationSchema.optional() })
     .safeParse(req.body);
   if (!body.success) return reply.status(400).send({ error: "invalid_body" });
+  const [existing] = await db
+    .select()
+    .from(positions)
+    .where(and(eq(positions.id, id), eq(positions.userId, req.userId!)))
+    .limit(1);
+  if (!existing) return reply.status(404).send({ error: "not_found" });
+
   const upd: { label?: string; automation?: Record<string, unknown> } = {};
   if (body.data.label !== undefined) upd.label = body.data.label;
-  if (body.data.automation !== undefined) upd.automation = body.data.automation;
+  if (body.data.automation !== undefined) {
+    const prevAutomation =
+      existing.automation && typeof existing.automation === "object"
+        ? (existing.automation as Record<string, unknown>)
+        : null;
+    upd.automation = mergeAutomationOnPatch({
+      existing: prevAutomation,
+      incoming: body.data.automation,
+      chainId: existing.chainId,
+      nftTokenId: existing.nftTokenId,
+    });
+  }
   if (Object.keys(upd).length === 0) return { ok: true };
   if (upd.automation !== undefined) {
     const ar = upd.automation.autoRebalance;
@@ -872,7 +901,20 @@ app.patch("/positions/:id", { preHandler: requireUser }, async (req, reply) => {
     .update(positions)
     .set(upd)
     .where(and(eq(positions.id, id), eq(positions.userId, req.userId!)));
-  return { ok: true };
+  const [updated] = await db
+    .select()
+    .from(positions)
+    .where(and(eq(positions.id, id), eq(positions.userId, req.userId!)))
+    .limit(1);
+  return {
+    ok: true,
+    position: updated
+      ? {
+          ...updated,
+          performance: computePositionPerformance(updated.automation, updated.chainId),
+        }
+      : null,
+  };
 });
 
 async function enqueuePositionJob(userId: string, positionId: string, type: string) {
@@ -1205,6 +1247,8 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
     }
 
     const txHashes: string[] = [];
+    let lastReceipt: Awaited<ReturnType<typeof publicClient.waitForTransactionReceipt>> | null =
+      null;
     let nonce = await publicClient.getTransactionCount({
       address: derived.address,
       blockTag: "latest",
@@ -1302,7 +1346,28 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
       if (receipt.status !== "success") {
         throw new Error(`chain_tx_reverted:${hash}`);
       }
+      lastReceipt = receipt;
       nonce += 1;
+    }
+
+    if (body.data.operation === "rebalance" && lastReceipt) {
+      const newTok = parseMintedNpmTokenIdFromReceipt(p.chainId, lastReceipt);
+      if (newTok !== null && newTok.toString() !== p.nftTokenId) {
+        await db
+          .update(positions)
+          .set({ nftTokenId: newTok.toString() })
+          .where(eq(positions.id, p.id));
+        const [pAfterMint] = await db
+          .select()
+          .from(positions)
+          .where(eq(positions.id, p.id))
+          .limit(1);
+        if (pAfterMint) {
+          await syncPositionFromChain(db, env, pAfterMint);
+        }
+      } else {
+        await syncPositionFromChain(db, env, p);
+      }
     }
 
     return { txHashes, chainId: p.chainId, operation: body.data.operation };

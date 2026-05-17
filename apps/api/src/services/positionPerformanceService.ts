@@ -1,0 +1,423 @@
+import {
+  addUsd,
+  annualizeFeePct,
+  buildBaselineFromSync,
+  computePerformanceMetrics,
+  daysBetween,
+  feesUncollectedUsdFromSync,
+  hodlUsdFromBaseline,
+  initialChain,
+  initialLedger,
+  parseUsdRational,
+  pctFromUsdDelta,
+  principalUsdFromSync,
+  serializeUsdRational,
+  subUsd,
+  syncAmountsFromRecord,
+  updateFeeLedger,
+  zeroUsd,
+  type ComputedPerformance,
+  type PerformanceBaseline,
+  type PerformanceLedger,
+  type PositionChain,
+  type TokenMeta,
+  type UsdRational,
+} from "@arus/domain";
+import { getAddress } from "viem";
+import { getTokens } from "./registry.js";
+import { parseAutoRebalanceSettings } from "./uniswap/autoRebalance.js";
+
+export type PerformanceDto = ComputedPerformance;
+
+function asRecord(value: unknown): Record<string, unknown> | null {
+  return value && typeof value === "object" ? (value as Record<string, unknown>) : null;
+}
+
+export function getTokenMetaForSync(
+  chainId: number,
+  syncRecord: Record<string, unknown>,
+): TokenMeta | null {
+  const token0 = typeof syncRecord.token0 === "string" ? syncRecord.token0 : null;
+  const token1 = typeof syncRecord.token1 === "string" ? syncRecord.token1 : null;
+  if (!token0 || !token1) return null;
+  const tokens = getTokens(chainId);
+  let addr0: string;
+  let addr1: string;
+  try {
+    addr0 = getAddress(token0).toLowerCase();
+    addr1 = getAddress(token1).toLowerCase();
+  } catch {
+    return null;
+  }
+  const row0 = tokens.find((t) => t.address.toLowerCase() === addr0);
+  const row1 = tokens.find((t) => t.address.toLowerCase() === addr1);
+  if (!row0 || !row1) return null;
+  return {
+    symbol0: row0.symbol,
+    symbol1: row1.symbol,
+    dec0: row0.decimals,
+    dec1: row1.decimals,
+  };
+}
+
+function parseBaseline(raw: unknown): PerformanceBaseline | null {
+  const o = asRecord(raw);
+  if (!o) return null;
+  return {
+    capturedAt: String(o.capturedAt ?? ""),
+    usd: parseUsdRational(o.usd),
+    amount0: String(o.amount0 ?? "0"),
+    amount1: String(o.amount1 ?? "0"),
+    sqrtPriceX96: String(o.sqrtPriceX96 ?? "0"),
+    token0: String(o.token0 ?? ""),
+    token1: String(o.token1 ?? ""),
+  };
+}
+
+function parseLedger(raw: unknown): PerformanceLedger | null {
+  const o = asRecord(raw);
+  if (!o) return null;
+  return {
+    feesCollectedUsd: parseUsdRational(o.feesCollectedUsd) ?? zeroUsd(),
+    lastUncollectedUsd: parseUsdRational(o.lastUncollectedUsd),
+    lastSyncedAt: typeof o.lastSyncedAt === "string" ? o.lastSyncedAt : null,
+  };
+}
+
+function parseChain(raw: unknown): PositionChain | null {
+  const o = asRecord(raw);
+  if (!o || !Array.isArray(o.segments)) return null;
+  const segments = o.segments
+    .map((seg) => {
+      const s = asRecord(seg);
+      if (!s) return null;
+      return {
+        nftTokenId: String(s.nftTokenId ?? ""),
+        startedAt: String(s.startedAt ?? ""),
+        endedAt: typeof s.endedAt === "string" ? s.endedAt : null,
+        startUsd: parseUsdRational(s.startUsd),
+        endUsd: parseUsdRational(s.endUsd),
+        feesEarnedUsd: parseUsdRational(s.feesEarnedUsd),
+        ilPctAtClose: typeof s.ilPctAtClose === "number" ? s.ilPctAtClose : null,
+        feeReturnPct: typeof s.feeReturnPct === "number" ? s.feeReturnPct : null,
+        feeApr: typeof s.feeApr === "number" ? s.feeApr : null,
+        closeReason:
+          s.closeReason === "rebalance" ||
+          s.closeReason === "manual_rebalance" ||
+          s.closeReason === "closed"
+            ? (s.closeReason as "rebalance" | "manual_rebalance" | "closed")
+            : null,
+      };
+    })
+    .filter((s): s is NonNullable<typeof s> => s !== null);
+  if (segments.length === 0) return null;
+  return {
+    chainStartedAt: String(o.chainStartedAt ?? segments[0]!.startedAt),
+    chainStartUsd: parseUsdRational(o.chainStartUsd),
+    chainFeesCollectedUsd: parseUsdRational(o.chainFeesCollectedUsd) ?? zeroUsd(),
+    segments,
+  };
+}
+
+function serializeBaseline(b: PerformanceBaseline): Record<string, unknown> {
+  return {
+    capturedAt: b.capturedAt,
+    usd: b.usd ? serializeUsdRational(b.usd) : null,
+    amount0: b.amount0,
+    amount1: b.amount1,
+    sqrtPriceX96: b.sqrtPriceX96,
+    token0: b.token0,
+    token1: b.token1,
+  };
+}
+
+function serializeLedger(l: PerformanceLedger): Record<string, unknown> {
+  return {
+    feesCollectedUsd: serializeUsdRational(l.feesCollectedUsd),
+    lastUncollectedUsd: l.lastUncollectedUsd
+      ? serializeUsdRational(l.lastUncollectedUsd)
+      : null,
+    lastSyncedAt: l.lastSyncedAt,
+  };
+}
+
+function serializeChain(c: PositionChain): Record<string, unknown> {
+  return {
+    chainStartedAt: c.chainStartedAt,
+    chainStartUsd: c.chainStartUsd ? serializeUsdRational(c.chainStartUsd) : null,
+    chainFeesCollectedUsd: serializeUsdRational(c.chainFeesCollectedUsd),
+    segments: c.segments.map((s) => ({
+      nftTokenId: s.nftTokenId,
+      startedAt: s.startedAt,
+      endedAt: s.endedAt,
+      startUsd: s.startUsd ? serializeUsdRational(s.startUsd) : null,
+      endUsd: s.endUsd ? serializeUsdRational(s.endUsd) : null,
+      feesEarnedUsd: s.feesEarnedUsd ? serializeUsdRational(s.feesEarnedUsd) : null,
+      ilPctAtClose: s.ilPctAtClose,
+      feeReturnPct: s.feeReturnPct,
+      feeApr: s.feeApr,
+      closeReason: s.closeReason,
+    })),
+  };
+}
+
+export function computePositionPerformance(
+  automation: unknown,
+  chainId: number,
+): PerformanceDto | null {
+  const automationObj = asRecord(automation);
+  if (!automationObj) return null;
+  const auto = parseAutoRebalanceSettings(automation);
+  if (!auto.enabled) return null;
+
+  const syncRecord = asRecord(automationObj.syncSnapshot);
+  if (!syncRecord) return null;
+  const meta = getTokenMetaForSync(chainId, syncRecord);
+  if (!meta) return null;
+
+  const sync = syncAmountsFromRecord(syncRecord);
+  const baseline = parseBaseline(automationObj.performanceBaseline);
+  const ledger = parseLedger(automationObj.performanceLedger);
+  const chain = parseChain(automationObj.positionChain);
+
+  return computePerformanceMetrics({
+    baseline,
+    ledger,
+    chain,
+    sync,
+    meta,
+  });
+}
+
+export function capturePerformanceOnAutoEnable(params: {
+  automation: Record<string, unknown>;
+  chainId: number;
+  nftTokenId: string;
+  nowIso?: string;
+}): Record<string, unknown> {
+  const { automation, chainId, nftTokenId } = params;
+  const nowIso = params.nowIso ?? new Date().toISOString();
+  const syncRecord = asRecord(automation.syncSnapshot);
+  if (!syncRecord) return automation;
+
+  const meta = getTokenMetaForSync(chainId, syncRecord);
+  if (!meta) {
+    return {
+      ...automation,
+      performanceLedger: serializeLedger(initialLedger()),
+    };
+  }
+
+  const sync = syncAmountsFromRecord(syncRecord);
+  const baseline = buildBaselineFromSync(sync, syncRecord, meta, nowIso);
+  const startUsd = baseline.usd;
+  const chain = initialChain(nftTokenId, startUsd, nowIso);
+  const uncollected = feesUncollectedUsdFromSync(sync, meta);
+  const ledger = updateFeeLedger(initialLedger(), uncollected, nowIso);
+
+  return {
+    ...automation,
+    performanceBaseline: serializeBaseline(baseline),
+    performanceLedger: serializeLedger(ledger),
+    positionChain: serializeChain(chain),
+  };
+}
+
+function segmentMetricsAtClose(params: {
+  baseline: PerformanceBaseline;
+  sync: ReturnType<typeof syncAmountsFromRecord>;
+  meta: TokenMeta;
+  segmentStartUsd: UsdRational | null;
+  segmentStartedAt: string;
+  ledger: PerformanceLedger;
+  endedAt: string;
+}): { ilPctAtClose: number | null; feeReturnPct: number | null; feeApr: number | null; feesEarnedUsd: UsdRational | null } {
+  const { baseline, sync, meta, segmentStartUsd, segmentStartedAt, ledger, endedAt } =
+    params;
+  const principal = principalUsdFromSync(sync, meta);
+  const baselineUsd = baseline.usd;
+  const hodl =
+    principal && baselineUsd
+      ? hodlUsdFromBaseline(baseline, meta, sync.sqrtPriceX96)
+      : null;
+  const ilPct =
+    principal && hodl && baselineUsd
+      ? pctFromUsdDelta(subUsd(principal, hodl), baselineUsd)
+      : null;
+
+  const uncollected = feesUncollectedUsdFromSync(sync, meta);
+  const segmentFees = addUsd(ledger.feesCollectedUsd, uncollected ?? zeroUsd());
+  const feeReturnPct =
+    segmentStartUsd !== null ? pctFromUsdDelta(segmentFees, segmentStartUsd) : null;
+  const days = daysBetween(segmentStartedAt, endedAt);
+  const feeApr = feeReturnPct !== null ? annualizeFeePct(feeReturnPct, days) : null;
+
+  return { ilPctAtClose: ilPct, feeReturnPct, feeApr, feesEarnedUsd: segmentFees };
+}
+
+export function closeAndOpenSegment(params: {
+  automation: Record<string, unknown>;
+  chainId: number;
+  oldNftTokenId: string;
+  newNftTokenId: string;
+  closeReason: "rebalance" | "manual_rebalance";
+  nowIso?: string;
+}): Record<string, unknown> {
+  const nowIso = params.nowIso ?? new Date().toISOString();
+  const syncRecord = asRecord(params.automation.syncSnapshot);
+  const chain = parseChain(params.automation.positionChain);
+  const baseline = parseBaseline(params.automation.performanceBaseline);
+  const ledger = parseLedger(params.automation.performanceLedger) ?? initialLedger();
+  if (!syncRecord || !chain || !baseline) {
+    return params.automation;
+  }
+  const meta = getTokenMetaForSync(params.chainId, syncRecord);
+  if (!meta) return params.automation;
+
+  const sync = syncAmountsFromRecord(syncRecord);
+  const activeIdx = chain.segments.findIndex((s) => s.endedAt === null);
+  if (activeIdx < 0) return params.automation;
+
+  const segments = [...chain.segments];
+  const active = segments[activeIdx]!;
+  const endUsd = principalUsdFromSync(sync, meta);
+  const closeStats = segmentMetricsAtClose({
+    baseline,
+    sync,
+    meta,
+    segmentStartUsd: active.startUsd,
+    segmentStartedAt: active.startedAt,
+    ledger,
+    endedAt: nowIso,
+  });
+  segments[activeIdx] = {
+    ...active,
+    endedAt: nowIso,
+    endUsd,
+    feesEarnedUsd: closeStats.feesEarnedUsd,
+    ilPctAtClose: closeStats.ilPctAtClose,
+    feeReturnPct: closeStats.feeReturnPct,
+    feeApr: closeStats.feeApr,
+    closeReason: params.closeReason,
+  };
+
+  const chainFeesCollected = addUsd(
+    chain.chainFeesCollectedUsd,
+    addUsd(ledger.feesCollectedUsd, feesUncollectedUsdFromSync(sync, meta) ?? zeroUsd()),
+  );
+
+  const newBaseline = buildBaselineFromSync(sync, syncRecord, meta, nowIso);
+  const newUncollected = feesUncollectedUsdFromSync(sync, meta);
+  const newLedger = updateFeeLedger(
+    { feesCollectedUsd: zeroUsd(), lastUncollectedUsd: null, lastSyncedAt: nowIso },
+    newUncollected,
+    nowIso,
+  );
+
+  segments.push({
+    nftTokenId: params.newNftTokenId,
+    startedAt: nowIso,
+    endedAt: null,
+    startUsd: newBaseline.usd,
+    endUsd: null,
+    feesEarnedUsd: null,
+    ilPctAtClose: null,
+    feeReturnPct: null,
+    feeApr: null,
+    closeReason: null,
+  });
+
+  return {
+    ...params.automation,
+    performanceBaseline: serializeBaseline(newBaseline),
+    performanceLedger: serializeLedger(newLedger),
+    positionChain: serializeChain({
+      ...chain,
+      chainFeesCollectedUsd: chainFeesCollected,
+      segments,
+    }),
+  };
+}
+
+export function applyPerformanceAfterSync(params: {
+  automation: Record<string, unknown>;
+  chainId: number;
+  nftTokenId: string;
+  syncedAt: string;
+}): Record<string, unknown> {
+  const auto = parseAutoRebalanceSettings(params.automation);
+  if (!auto.enabled) return params.automation;
+
+  const syncRecord = asRecord(params.automation.syncSnapshot);
+  if (!syncRecord) return params.automation;
+
+  const meta = getTokenMetaForSync(params.chainId, syncRecord);
+  if (!meta) return params.automation;
+
+  const sync = syncAmountsFromRecord(syncRecord);
+  let automation = { ...params.automation };
+
+  const chain = parseChain(automation.positionChain);
+  const prevNft = chain?.segments.find((s) => s.endedAt === null)?.nftTokenId;
+  if (
+    chain &&
+    prevNft &&
+    prevNft !== params.nftTokenId &&
+    parseBaseline(automation.performanceBaseline)
+  ) {
+    automation = closeAndOpenSegment({
+      automation,
+      chainId: params.chainId,
+      oldNftTokenId: prevNft,
+      newNftTokenId: params.nftTokenId,
+      closeReason: "rebalance",
+      nowIso: params.syncedAt,
+    });
+  }
+
+  const ledger = parseLedger(automation.performanceLedger) ?? initialLedger();
+  const uncollected = feesUncollectedUsdFromSync(sync, meta);
+  const nextLedger = updateFeeLedger(ledger, uncollected, params.syncedAt);
+
+  return {
+    ...automation,
+    performanceLedger: serializeLedger(nextLedger),
+  };
+}
+
+export function mergeAutomationOnPatch(params: {
+  existing: Record<string, unknown> | null;
+  incoming: Record<string, unknown>;
+  chainId: number;
+  nftTokenId: string;
+}): Record<string, unknown> {
+  const prev = params.existing ?? {};
+  const prevAuto = parseAutoRebalanceSettings(prev);
+  const merged: Record<string, unknown> = {
+    ...prev,
+    ...params.incoming,
+    autoRebalance: {
+      ...(asRecord(prev.autoRebalance) ?? {}),
+      ...(asRecord(params.incoming.autoRebalance) ?? {}),
+    },
+    syncSnapshot: params.incoming.syncSnapshot ?? prev.syncSnapshot,
+  };
+
+  const nextAuto = parseAutoRebalanceSettings(merged);
+  if (!prevAuto.enabled && nextAuto.enabled) {
+    return capturePerformanceOnAutoEnable({
+      automation: merged,
+      chainId: params.chainId,
+      nftTokenId: params.nftTokenId,
+    });
+  }
+  return merged;
+}
+
+/** @internal exported for tests */
+export {
+  parseBaseline,
+  parseChain,
+  parseLedger,
+  serializeChain,
+};

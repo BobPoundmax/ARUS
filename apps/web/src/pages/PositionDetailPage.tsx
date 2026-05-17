@@ -4,7 +4,11 @@ import { useCallback, useEffect, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { apiFetch, ME_SYNCED_EVENT, readApiErrorBody, SESSION_READY_EVENT } from "../lib/api";
+import { PositionChainSection } from "../components/PositionChainSection";
+import { PositionPerformanceBlock } from "../components/PositionPerformanceBlock";
+import type { PositionPerformanceDto } from "../lib/positionPerformanceDisplay";
 import { formatUsdApproxFromAmounts } from "../lib/positionUsd";
+import { parseAutoRebalanceSettings } from "../lib/positionAutomation";
 import { syncPositionWithRetry } from "../lib/positionSync";
 import { sendWcTransaction } from "../lib/walletconnect";
 
@@ -18,6 +22,7 @@ type ApiPosition = {
   status: string;
   automation?: Record<string, unknown> | null;
   createdAt: string;
+  performance?: PositionPerformanceDto | null;
 };
 
 type PrepareWc = {
@@ -483,6 +488,7 @@ export function PositionDetailPage() {
           i18n.language,
         )
       : null;
+  const auto = parseAutoRebalanceSettings(position.automation);
 
   return (
     <div className="stack">
@@ -497,6 +503,10 @@ export function PositionDetailPage() {
           <strong>NFT #{position.nftTokenId}</strong>
           <span className="pill">{t("positions.list.v3Badge")}</span>
           <span className={`pill pill-kind-${kind}`}>{kindLabel}</span>
+          <PositionPerformanceBlock
+            performance={position.performance}
+            autoEnabled={auto.enabled}
+          />
         </div>
         <div className="position-summary muted">
           <span className="position-summary-item">{chainName}</span>
@@ -572,6 +582,7 @@ export function PositionDetailPage() {
           </div>
         ) : null}
         {position.label ? <div>{position.label}</div> : null}
+        <PositionChainSection automation={position.automation} performance={position.performance} />
         {kind !== "empty" && kind !== "closed" ? (
           <div className="position-manual-row">
             <button

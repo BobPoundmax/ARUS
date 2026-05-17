@@ -124,7 +124,8 @@
       "cancel": "Cancel",
       "autoSettingsInvalid": "Ticks below price, ticks above price, and buffer must be non-negative integers.",
       "autoSettingsSaved": "Auto-rebalance settings saved.",
-      "autoRebalancePkRequired": "Auto-rebalance requires an imported private-key wallet. Connect a PK wallet in Settings, then try again."
+      "autoRebalancePkRequired": "Auto-rebalance requires an imported private-key wallet. Connect a PK wallet in Settings, then try again.",
+      "performanceHint": "IL vs holding deposit (red) / cumulative fees vs chain start (green). ARP = fees annualized vs chain start. USD metrics require USDC or USDT in the pair."
     },
     "new": {
       "title": "Create position",
@@ -174,7 +175,17 @@
       "txHash": "Tx hash",
       "actionError": "Action failed",
       "syncQueued": "Sync job queued",
-      "syncAfterTxFailed": "Could not refresh on-chain data yet; it may update in a moment — try Refresh or reload the page."
+      "syncAfterTxFailed": "Could not refresh on-chain data yet; it may update in a moment — try Refresh or reload the page.",
+      "chainTitle": "Position chain",
+      "chainStart": "Chain start",
+      "chainFeePct": "Chain fees",
+      "chainFeeArp": "Chain fee ARP",
+      "chainColNft": "NFT",
+      "chainColStart": "Start",
+      "chainColFees": "Fees",
+      "chainColIl": "IL at close",
+      "chainColFeePct": "Fee %",
+      "chainColArp": "ARP"
     }
   },
   "settings": {
