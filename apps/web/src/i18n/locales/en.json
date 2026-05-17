@@ -42,7 +42,9 @@
     "invalidAmount": "Enter a valid positive amount.",
     "amountOutOfRange": "Amount must be between {{min}} and {{max}} USD.",
     "invoiceCreated": "Invoice created. Pay from your wallet, then refresh status.",
-    "status": "Deposit status: {{status}}"
+    "status": "Deposit status: {{status}}",
+    "insufficientCreditRebalance": "Top up your account credits to run a rebalance.",
+    "settleFailed": "Could not record the platform fee. Try syncing the position or contact support."
   },
   "nav": {
     "positions": "Positions",

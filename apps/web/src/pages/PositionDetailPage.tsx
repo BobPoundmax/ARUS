@@ -1,7 +1,7 @@
 import { useAllRegistryTokens, useRegistryNetworks, resolveTokenFromMap } from "../hooks/useRegistry";
 import { PositionPriceRangeBar } from "../components/PositionPriceRangeBar";
 import { useCallback, useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Link, useNavigate, useParams } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { apiFetch, ME_SYNCED_EVENT, readApiErrorBody, SESSION_READY_EVENT } from "../lib/api";
 import { PositionChainSection } from "../components/PositionChainSection";
@@ -9,6 +9,11 @@ import { PositionPerformanceBlock } from "../components/PositionPerformanceBlock
 import type { PositionPerformanceDto } from "../lib/positionPerformanceDisplay";
 import { formatUsdApproxFromAmounts } from "../lib/positionUsd";
 import { parseAutoRebalanceSettings } from "../lib/positionAutomation";
+import {
+  creditBalanceAllowsRebalance,
+  settlePlatformFeeAfterTx,
+  type SettlePlatformFeeOperation,
+} from "../lib/platformFeeSettle";
 import { syncPositionWithRetry } from "../lib/positionSync";
 import { sendWcTransaction } from "../lib/walletconnect";
 
@@ -171,6 +176,14 @@ export function PositionDetailPage() {
   const [busy, setBusy] = useState(false);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const [priceQuoteInverted, setPriceQuoteInverted] = useState(false);
+  const [usdCreditBalance, setUsdCreditBalance] = useState<string | null>(null);
+
+  const loadBilling = useCallback(async () => {
+    const res = await apiFetch("/me");
+    if (!res.ok) return;
+    const me = (await res.json()) as { billing?: { usdCreditBalance: string } };
+    setUsdCreditBalance(me.billing?.usdCreditBalance ?? null);
+  }, []);
 
   const load = useCallback(async () => {
     if (!id) return;
@@ -192,7 +205,8 @@ export function PositionDetailPage() {
 
   useEffect(() => {
     void load();
-  }, [load]);
+    void loadBilling();
+  }, [load, loadBilling]);
 
   useEffect(() => {
     const handler = () => {
@@ -205,10 +219,32 @@ export function PositionDetailPage() {
   useEffect(() => {
     const handler = () => {
       void load();
+      void loadBilling();
     };
     window.addEventListener(ME_SYNCED_EVENT, handler);
     return () => window.removeEventListener(ME_SYNCED_EVENT, handler);
-  }, [load]);
+  }, [load, loadBilling]);
+
+  const rebalanceAllowed = creditBalanceAllowsRebalance(usdCreditBalance);
+
+  const settleWcPlatformFee = useCallback(
+    async (operation: SettlePlatformFeeOperation, idempotencyKey: string): Promise<boolean> => {
+      if (!id) return false;
+      const settled = await settlePlatformFeeAfterTx(id, operation, idempotencyKey);
+      if (!settled.ok) {
+        const msg =
+          settled.error === "insufficient_credit_for_rebalance"
+            ? t("billing.insufficientCreditRebalance")
+            : t("billing.settleFailed");
+        setActionMsg(msg);
+        return false;
+      }
+      setUsdCreditBalance(settled.usdCreditBalance);
+      window.dispatchEvent(new Event(ME_SYNCED_EVENT));
+      return true;
+    },
+    [id, t],
+  );
 
   const goBack = useCallback(() => {
     if (typeof window !== "undefined" && window.history.length > 1) {
@@ -260,6 +296,7 @@ export function PositionDetailPage() {
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({ txHash, chainId: call.chainId }),
         });
+        if (!(await settleWcPlatformFee("collect", txHash))) return;
         const txLine = `${t("positions.detail.txSent")}: ${txHash}`;
         await refreshAfterTx(false, txLine);
         return;
@@ -307,6 +344,7 @@ export function PositionDetailPage() {
           });
         }
         const lastHash = txHashes[txHashes.length - 1] ?? "unknown";
+        if (!(await settleWcPlatformFee("close", lastHash))) return;
         await refreshAfterTx(false, `${t("positions.detail.txSent")}: ${lastHash}`);
         return;
       }
@@ -339,7 +377,10 @@ export function PositionDetailPage() {
         body: JSON.stringify({ operation: "rebalance" }),
       });
       if (!prep.ok) {
-        setActionMsg(await readApiErrorBody(prep));
+        const errBody = await readApiErrorBody(prep);
+        setActionMsg(
+          prep.status === 402 ? t("billing.insufficientCreditRebalance") : errBody,
+        );
         return;
       }
       const plan = (await prep.json()) as PrepareRes;
@@ -359,6 +400,7 @@ export function PositionDetailPage() {
           });
         }
         const lastHash = txHashes[txHashes.length - 1] ?? "unknown";
+        if (!(await settleWcPlatformFee("rebalance", lastHash))) return;
         await refreshAfterTx(false, `${t("positions.detail.txSent")}: ${lastHash}`);
         return;
       }
@@ -587,12 +629,22 @@ export function PositionDetailPage() {
           <div className="position-manual-row">
             <button
               type="button"
-              disabled={busy}
-              title={t("positions.list.manualRebalanceHint")}
+              disabled={busy || !rebalanceAllowed}
+              title={
+                rebalanceAllowed
+                  ? t("positions.list.manualRebalanceHint")
+                  : t("billing.insufficientCreditRebalance")
+              }
               onClick={() => void rebalance()}
             >
               {t("positions.list.manualRebalance")}
             </button>
+            {!rebalanceAllowed ? (
+              <p className="muted billing-insufficient-hint">
+                {t("billing.insufficientCreditRebalance")}{" "}
+                <Link to="/billing">{t("header.topUpButton")}</Link>
+              </p>
+            ) : null}
           </div>
         ) : null}
       </div>

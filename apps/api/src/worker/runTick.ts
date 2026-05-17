@@ -14,6 +14,11 @@ import {
 } from "../services/uniswap/rebalanceCalls.js";
 import { parseMintedNpmTokenIdFromReceipt } from "../services/uniswap/mintReceipt.js";
 import { parseAutoRebalanceSettings, parseSyncSnapshot, shouldTriggerAutoRebalance } from "../services/uniswap/autoRebalance.js";
+import { getUsdCreditBalance } from "../billing/balance.js";
+import {
+  creditBalanceIsZeroOrNegative,
+  maybeDisableAutoRebalanceOnDebt,
+} from "../billing/platformFee.js";
 import { syncPositionFromChain } from "../services/uniswap/syncPosition.js";
 import { classifyWorkerError, computeRunAfterFromBackoff, isFatalWorkerMessage } from "./jobRetry.js";
 import { mergeRebalanceSagaPayload, parseRebalanceSaga } from "./rebalanceSaga.js";
@@ -168,6 +173,22 @@ async function processOnePendingBatch(
           .where(eq(positions.id, job.positionId))
           .limit(1);
         if (!p) throw new Error("position_not_found");
+
+        const usdCreditBalance = await getUsdCreditBalance(db, job.userId);
+        if (creditBalanceIsZeroOrNegative(usdCreditBalance)) {
+          await maybeDisableAutoRebalanceOnDebt(db, p);
+          await db
+            .update(jobs)
+            .set({
+              status: "failed",
+              attempts: job.maxAttempts,
+              lastError: "insufficient_credit_for_rebalance",
+              updatedAt: new Date(),
+            })
+            .where(eq(jobs.id, job.id));
+          processed += 1;
+          continue;
+        }
 
         const [w] = await db
           .select()

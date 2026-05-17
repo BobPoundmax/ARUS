@@ -3,15 +3,25 @@ import type { Db } from "../../db/client.js";
 import type { Env } from "../../lib/env.js";
 import { getPublicClient } from "../../lib/rpc.js";
 import { positions } from "../../db/schema.js";
+import {
+  applyExternalCollectFeeIfNeeded,
+  applyFeeBillingWatermarkOnly,
+} from "../../billing/platformFee.js";
 import { applyPerformanceAfterSync } from "../positionPerformanceService.js";
 import { parseAutoRebalanceSettings } from "./autoRebalance.js";
 import { isBurnedPositionReadError } from "./positionStatus.js";
 import { readPositionSnapshot } from "./readPosition.js";
 
+export type SyncPositionOptions = {
+  /** Skip external-collect fee detection (after in-app collect/rebalance/close settlement). */
+  skipExternalFeeCheck?: boolean;
+};
+
 export async function syncPositionFromChain(
   db: Db,
   env: Env,
   row: InferSelectModel<typeof positions>,
+  options?: SyncPositionOptions,
 ): Promise<void> {
   const client = getPublicClient(row.chainId, env);
   const tokenId = BigInt(row.nftTokenId);
@@ -52,7 +62,24 @@ export async function syncPositionFromChain(
     amount1: snap.amount1,
   };
   const syncedAt = syncSnapshot.syncedAt as string;
-  let automation: Record<string, unknown> = { ...prev, syncSnapshot };
+  let automation: Record<string, unknown> = { ...prev };
+
+  if (options?.skipExternalFeeCheck) {
+    automation = applyFeeBillingWatermarkOnly(automation, row.chainId, syncSnapshot, syncedAt);
+  } else {
+    const ext = await applyExternalCollectFeeIfNeeded(db, env, {
+      userId: row.userId,
+      positionId: row.id,
+      chainId: row.chainId,
+      nftTokenId: row.nftTokenId,
+      automation,
+      syncSnapshot,
+      syncedAt,
+    });
+    automation = ext.automation;
+  }
+
+  automation = { ...automation, syncSnapshot };
   if (parseAutoRebalanceSettings(automation).enabled) {
     automation = applyPerformanceAfterSync({
       automation,

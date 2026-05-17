@@ -67,6 +67,18 @@ export {
   type UsdRational,
 } from "./positionPerformance.js";
 export {
+  DEFAULT_PLATFORM_FEE_BPS,
+  FEE_DROP_FRACTION_BPS,
+  initialFeeBillingSnapshot,
+  parseFeeBillingSnapshot,
+  platformFeeUsd,
+  resetFeeBillingWatermark,
+  serializeFeeBillingSnapshot,
+  shouldTreatAsExternalCollect,
+  updateFeeBillingWatermark,
+  type FeeBillingSnapshot,
+} from "./feeBilling.js";
+export {
   AUTO_REBALANCE_FALLBACK_BUFFER_TICKS,
   AUTO_REBALANCE_FALLBACK_TICKS_ABOVE,
   AUTO_REBALANCE_FALLBACK_TICKS_BELOW,

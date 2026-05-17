@@ -24,6 +24,13 @@ import {
 import { registerAdminRoutes } from "./admin/registerAdminRoutes.js";
 import { registerBillingRoutes } from "./billing/registerBillingRoutes.js";
 import { getUsdCreditBalance } from "./billing/balance.js";
+import {
+  applyManualActionFee,
+  enforceRebalanceSolvency,
+  InsufficientCreditForRebalanceError,
+  type ManualFeeOperation,
+} from "./billing/platformFee.js";
+import { serializeUsdRational } from "@arus/domain";
 import { createDb } from "./db/client.js";
 import { syncUserFromTelegramAuth } from "./db/syncUserFromTelegram.js";
 import { ensureBannedAtColumn } from "./db/ensureBannedAt.js";
@@ -1057,6 +1064,14 @@ app.post("/positions/:id/prepare", { preHandler: requireUser }, async (req, repl
   }
 
   if (body.data.operation === "rebalance") {
+    try {
+      await enforceRebalanceSolvency(db, req.userId!);
+    } catch (e) {
+      if (e instanceof InsufficientCreditForRebalanceError) {
+        return reply.status(402).send({ error: e.code });
+      }
+      throw e;
+    }
     if (w.mode === "pk") {
       return { mode: "pk" as const, operation: "rebalance" as const, chainId: p.chainId };
     }
@@ -1162,7 +1177,42 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
         data: call.data,
         value: call.value,
       });
-      return { txHash: hash, chainId: p.chainId, operation: body.data.operation };
+      const receipt = await publicClient.waitForTransactionReceipt({
+        hash,
+        pollingInterval: 2_000,
+        timeout: 600_000,
+      });
+      if (receipt.status !== "success") {
+        throw new Error(`chain_tx_reverted:${hash}`);
+      }
+      const automationBase =
+        p.automation && typeof p.automation === "object"
+          ? ({ ...(p.automation as Record<string, unknown>) } as Record<string, unknown>)
+          : {};
+      const feeSettle = await applyManualActionFee(db, env, {
+        userId: req.userId!,
+        positionId: p.id,
+        chainId: p.chainId,
+        nftTokenId: p.nftTokenId,
+        automation: automationBase,
+        operation: "collect",
+        idempotencyKey: hash,
+      });
+      const [pFresh] = await db
+        .select()
+        .from(positions)
+        .where(eq(positions.id, p.id))
+        .limit(1);
+      if (pFresh) {
+        await syncPositionFromChain(db, env, pFresh, { skipExternalFeeCheck: true });
+      }
+      return {
+        txHash: hash,
+        chainId: p.chainId,
+        operation: body.data.operation,
+        feeUsd: feeSettle.feeUsd ? serializeUsdRational(feeSettle.feeUsd) : null,
+        usdCreditBalance: feeSettle.usdCreditBalance,
+      };
     }
 
     const automation = p.automation && typeof p.automation === "object" ? (p.automation as Record<string, unknown>) : null;
@@ -1233,7 +1283,15 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
         encodeCollectCalldata(p.chainId, tokenId, recipient),
         encodeBurnCalldata(p.chainId, tokenId),
       );
-    } else {
+    } else if (body.data.operation === "rebalance") {
+      try {
+        await enforceRebalanceSolvency(db, req.userId!);
+      } catch (e) {
+        if (e instanceof InsufficientCreditForRebalanceError) {
+          return reply.status(402).send({ error: e.code });
+        }
+        throw e;
+      }
       const built = await buildRebalanceTxCalls(publicClient, {
         chainId: p.chainId,
         recipient,
@@ -1244,6 +1302,8 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
         return reply.status(400).send({ error: built.error, detail: built.detail });
       }
       txCalls = built.calls;
+    } else {
+      return reply.status(400).send({ error: "unsupported_operation" });
     }
 
     const txHashes: string[] = [];
@@ -1350,6 +1410,29 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
       nonce += 1;
     }
 
+    const manualOp: ManualFeeOperation | null =
+      body.data.operation === "close" || body.data.operation === "rebalance"
+        ? body.data.operation
+        : null;
+
+    let feeSettle: Awaited<ReturnType<typeof applyManualActionFee>> | null = null;
+    if (manualOp) {
+      const automationBase =
+        p.automation && typeof p.automation === "object"
+          ? ({ ...(p.automation as Record<string, unknown>) } as Record<string, unknown>)
+          : {};
+      const idem = txHashes[0] ?? `${p.id}:${manualOp}:${Date.now()}`;
+      feeSettle = await applyManualActionFee(db, env, {
+        userId: req.userId!,
+        positionId: p.id,
+        chainId: p.chainId,
+        nftTokenId: p.nftTokenId,
+        automation: automationBase,
+        operation: manualOp,
+        idempotencyKey: idem,
+      });
+    }
+
     if (body.data.operation === "rebalance" && lastReceipt) {
       const newTok = parseMintedNpmTokenIdFromReceipt(p.chainId, lastReceipt);
       if (newTok !== null && newTok.toString() !== p.nftTokenId) {
@@ -1357,20 +1440,25 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
           .update(positions)
           .set({ nftTokenId: newTok.toString() })
           .where(eq(positions.id, p.id));
-        const [pAfterMint] = await db
-          .select()
-          .from(positions)
-          .where(eq(positions.id, p.id))
-          .limit(1);
-        if (pAfterMint) {
-          await syncPositionFromChain(db, env, pAfterMint);
-        }
-      } else {
-        await syncPositionFromChain(db, env, p);
       }
     }
 
-    return { txHashes, chainId: p.chainId, operation: body.data.operation };
+    const [pForSync] = await db
+      .select()
+      .from(positions)
+      .where(eq(positions.id, p.id))
+      .limit(1);
+    if (pForSync && (manualOp || body.data.operation === "rebalance")) {
+      await syncPositionFromChain(db, env, pForSync, { skipExternalFeeCheck: true });
+    }
+
+    return {
+      txHashes,
+      chainId: p.chainId,
+      operation: body.data.operation,
+      feeUsd: feeSettle?.feeUsd ? serializeUsdRational(feeSettle.feeUsd) : null,
+      usdCreditBalance: feeSettle?.usdCreditBalance ?? (await getUsdCreditBalance(db, req.userId!)),
+    };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
     return reply.status(502).send({ error: "tx_send_failed", detail: msg });
@@ -1774,6 +1862,54 @@ app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, rep
     const msg = e instanceof Error ? e.message : String(e);
     return reply.status(502).send({ error: "tx_send_failed", detail: msg });
   }
+});
+
+app.post("/positions/:id/settle-platform-fee", { preHandler: requireUser }, async (req, reply) => {
+  const id = (req.params as { id: string }).id;
+  const body = z
+    .object({
+      operation: z.enum(["collect", "close", "rebalance"]),
+      idempotencyKey: z.string().min(8).max(200),
+    })
+    .safeParse(req.body);
+  if (!body.success) return reply.status(400).send({ error: "invalid_body" });
+
+  const [p] = await db
+    .select()
+    .from(positions)
+    .where(and(eq(positions.id, id), eq(positions.userId, req.userId!)))
+    .limit(1);
+  if (!p) return reply.status(404).send({ error: "not_found" });
+
+  const automation =
+    p.automation && typeof p.automation === "object"
+      ? ({ ...(p.automation as Record<string, unknown>) } as Record<string, unknown>)
+      : {};
+
+  const feeSettle = await applyManualActionFee(db, env, {
+    userId: req.userId!,
+    positionId: p.id,
+    chainId: p.chainId,
+    nftTokenId: p.nftTokenId,
+    automation,
+    operation: body.data.operation,
+    idempotencyKey: body.data.idempotencyKey,
+  });
+
+  const [pFresh] = await db
+    .select()
+    .from(positions)
+    .where(eq(positions.id, p.id))
+    .limit(1);
+  if (pFresh) {
+    await syncPositionFromChain(db, env, pFresh, { skipExternalFeeCheck: true });
+  }
+
+  return {
+    ok: true,
+    feeUsd: feeSettle.feeUsd ? serializeUsdRational(feeSettle.feeUsd) : null,
+    usdCreditBalance: feeSettle.usdCreditBalance,
+  };
 });
 
 app.post("/tx/notify", { preHandler: requireUser }, async (req, reply) => {

@@ -9,6 +9,7 @@ import { PositionPerformanceBlock } from "../components/PositionPerformanceBlock
 import type { PositionPerformanceDto } from "../lib/positionPerformanceDisplay";
 import { formatUsdApproxFromAmounts } from "../lib/positionUsd";
 import { useTelegram } from "../hooks/useTelegram";
+import { settlePlatformFeeAfterTx } from "../lib/platformFeeSettle";
 import { syncPositionWithRetry } from "../lib/positionSync";
 import { sendWcTransaction } from "../lib/walletconnect";
 
@@ -780,6 +781,18 @@ export function PositionsListPage() {
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ txHash, chainId: call.chainId }),
           });
+          const settled = await settlePlatformFeeAfterTx(positionId, "collect", txHash);
+          if (!settled.ok) {
+            setRowMessages((prev) => ({
+              ...prev,
+              [positionId]:
+                settled.error === "insufficient_credit_for_rebalance"
+                  ? t("billing.insufficientCreditRebalance")
+                  : t("billing.settleFailed"),
+            }));
+            return;
+          }
+          window.dispatchEvent(new Event(ME_SYNCED_EVENT));
           await afterTxSuccess(false, `${t("positions.detail.txSent")}: ${txHash}`);
           return;
         }
