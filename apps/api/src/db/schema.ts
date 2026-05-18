@@ -80,6 +80,31 @@ export const positions = pgTable("positions", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/** WC auto-rebalance on-chain delegation (active row per position). */
+export const positionDelegations = pgTable("position_delegations", {
+  id: uuid("id").primaryKey().defaultRandom(),
+  positionId: uuid("position_id")
+    .notNull()
+    .references(() => positions.id, { onDelete: "cascade" }),
+  userId: uuid("user_id")
+    .notNull()
+    .references(() => users.id, { onDelete: "cascade" }),
+  chainId: integer("chain_id").notNull(),
+  delegateAddress: text("delegate_address").notNull(),
+  onChainDelegationId: text("on_chain_delegation_id").notNull(),
+  nftTokenId: text("nft_token_id").notNull(),
+  token0: text("token0").notNull(),
+  token1: text("token1").notNull(),
+  fee: integer("fee").notNull(),
+  maxSpend0: text("max_spend0").notNull(),
+  maxSpend1: text("max_spend1").notNull(),
+  spent0: text("spent0").notNull().default("0"),
+  spent1: text("spent1").notNull().default("0"),
+  status: text("status").notNull().default("active"),
+  grantedAt: timestamp("granted_at", { withTimezone: true }).notNull().defaultNow(),
+  revokedAt: timestamp("revoked_at", { withTimezone: true }),
+});
+
 /** status: pending | running | completed | failed | dead */
 export const jobs = pgTable("jobs", {
   id: uuid("id").primaryKey().defaultRandom(),

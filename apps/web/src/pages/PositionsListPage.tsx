@@ -11,6 +11,7 @@ import { formatUsdApproxFromAmounts } from "../lib/positionUsd";
 import { useTelegram } from "../hooks/useTelegram";
 import { settlePlatformFeeAfterTx } from "../lib/platformFeeSettle";
 import { syncPositionWithRetry } from "../lib/positionSync";
+import { grantDelegationForPosition, revokeDelegationForPosition } from "../lib/delegationGrant";
 import { sendWcTransaction } from "../lib/walletconnect";
 
 type LastSyncJob = {
@@ -552,6 +553,7 @@ export function PositionsListPage() {
   const statusFilterRef = useRef<HTMLDivElement | null>(null);
   const [expandedClosedIds, setExpandedClosedIds] = useState<Record<string, boolean>>({});
   const [priceQuoteInvertedById, setPriceQuoteInvertedById] = useState<Record<string, boolean>>({});
+  const [walletMode, setWalletMode] = useState<"wc" | "pk" | null>(null);
   const autoSyncStateRef = useRef<{ chainId: number | null; at: number }>({
     chainId: null,
     at: 0,
@@ -569,13 +571,35 @@ export function PositionsListPage() {
 
   const getAutoRebalancePatchErrorMessage = useCallback(
     (error: unknown) => {
-      if (error instanceof Error && error.message === "auto_rebalance_requires_pk_wallet") {
-        return t("positions.list.autoRebalancePkRequired");
+      const msg = error instanceof Error ? error.message : "";
+      if (msg === "auto_rebalance_requires_pk_wallet" || msg === "auto_rebalance_requires_delegation_or_pk") {
+        return t("positions.list.autoRebalanceDelegationRequired");
       }
-      return error instanceof Error && error.message ? error.message : t("errors.generic");
+      if (msg === "delegation_not_deployed_on_chain") {
+        return t("positions.list.autoRebalanceDelegateNotDeployed");
+      }
+      if (msg === "delegation_caps_unavailable" || msg === "delegation_grants_missing") {
+        return t("positions.list.autoRebalanceDelegationGrantsFailed");
+      }
+      return msg || t("errors.generic");
     },
     [t],
   );
+
+  useEffect(() => {
+    void (async () => {
+      try {
+        const res = await apiFetch("/me");
+        if (!res.ok) return;
+        const data = (await res.json()) as { wallet?: { mode: string } | null };
+        const mode = data.wallet?.mode;
+        if (mode === "wc" || mode === "pk") setWalletMode(mode);
+        else setWalletMode(null);
+      } catch {
+        setWalletMode(null);
+      }
+    })();
+  }, []);
 
   const reloadList = useCallback(async () => {
     setLoading(true);
@@ -872,6 +896,17 @@ export function PositionsListPage() {
       const auto = parseAutoRebalanceSettings(position.automation);
       const suggested = resolveSuggestedAutoRebalanceTicks(position.automation);
       const nextEnabled = !auto.enabled;
+
+      if (nextEnabled && walletMode === "wc") {
+        const ok = window.confirm(t("positions.list.autoRebalanceDelegationConfirm"));
+        if (!ok) return;
+        setRowMessages((prev) => ({
+          ...prev,
+          [positionId]: t("positions.list.autoRebalanceDelegationSigning"),
+        }));
+        await grantDelegationForPosition(positionId);
+      }
+
       await persistAutoRebalance(position, {
         enabled: nextEnabled,
         bufferTicks: auto.bufferTicks ?? suggested.bufferTicks,
@@ -879,6 +914,11 @@ export function PositionsListPage() {
         ticksAbovePrice: auto.ticksAbovePrice ?? suggested.ticksAbovePrice,
         preMintSwapMode: auto.preMintSwapMode,
       });
+
+      if (!nextEnabled && walletMode === "wc") {
+        await revokeDelegationForPosition(positionId);
+      }
+
       setRowMessages((prev) => ({
         ...prev,
         [positionId]: nextEnabled

@@ -52,23 +52,36 @@ export async function requestWcSessionJson(provider: WcProvider): Promise<string
   return JSON.stringify(fallback);
 }
 
-export async function sendWcTransaction(call: WcTxCall): Promise<string> {
-  const provider = await initWcProvider(call.chainId);
+export async function sendWcTransactionWithProvider(
+  provider: WcProvider,
+  call: WcTxCall,
+): Promise<string> {
   const from = await getWcFirstAccount(provider);
-
   const tx = {
     from,
     to: call.to,
     data: call.data,
     value: toHexQuantity(call.value),
   };
-
-  // WalletConnect provider proxies to the connected wallet.
   const txHash = (await provider.request({
     method: "eth_sendTransaction",
     params: [tx],
   })) as string;
-
   return txHash;
+}
+
+export async function sendWcTransaction(call: WcTxCall): Promise<string> {
+  const provider = await initWcProvider(call.chainId);
+  return sendWcTransactionWithProvider(provider, call);
+}
+
+export async function sendWcTransactionBatch(calls: WcTxCall[]): Promise<string[]> {
+  if (calls.length === 0) return [];
+  const provider = await initWcProvider(calls[0]!.chainId);
+  const hashes: string[] = [];
+  for (const call of calls) {
+    hashes.push(await sendWcTransactionWithProvider(provider, call));
+  }
+  return hashes;
 }
 

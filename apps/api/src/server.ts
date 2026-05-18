@@ -75,7 +75,12 @@ import { readPositionSnapshot } from "./services/uniswap/readPosition.js";
 import { syncPositionFromChain } from "./services/uniswap/syncPosition.js";
 import { buildRebalanceTxCalls, type RebalanceEncodedCall } from "./services/uniswap/rebalanceCalls.js";
 import { prepareExactInSwapForMint } from "./services/uniswap/swapPrepare.js";
-import { userHasActivePkWallet } from "./lib/autoRebalancePolicy.js";
+import { userCanAutoRebalance } from "./lib/autoRebalancePolicy.js";
+import {
+  confirmPositionDelegation,
+  revokePositionDelegation,
+} from "./services/delegation/delegationService.js";
+import { prepareDelegationGrants } from "./services/delegation/prepareDelegation.js";
 import { runWorkerTick } from "./worker/runTick.js";
 import { runMigrations } from "./migrate.js";
 import { runRegistrySeed } from "./db/seed/registry.js";
@@ -846,6 +851,51 @@ app.get("/positions/:id", { preHandler: requireUser }, async (req, reply) => {
   };
 });
 
+app.get("/positions/:id/delegation/prepare", { preHandler: requireUser }, async (req, reply) => {
+  const id = (req.params as { id: string }).id;
+  const [p] = await db
+    .select()
+    .from(positions)
+    .where(and(eq(positions.id, id), eq(positions.userId, req.userId!)))
+    .limit(1);
+  if (!p) return reply.status(404).send({ error: "not_found" });
+  const [w] = await db
+    .select()
+    .from(wallets)
+    .where(and(eq(wallets.userId, req.userId!), isNull(wallets.revokedAt)))
+    .orderBy(desc(wallets.createdAt))
+    .limit(1);
+  if (!w || w.mode !== "wc") return reply.status(400).send({ error: "wc_wallet_required" });
+  const automation = p.automation && typeof p.automation === "object" ? (p.automation as Record<string, unknown>) : null;
+  const sync =
+    automation?.syncSnapshot && typeof automation.syncSnapshot === "object"
+      ? (automation.syncSnapshot as Record<string, unknown>)
+      : null;
+  if (!sync) return reply.status(400).send({ error: "missing_sync_snapshot" });
+  const prepared = prepareDelegationGrants({
+    env,
+    chainId: p.chainId,
+    executorAddress: w.executorAddress as `0x${string}`,
+    syncSnapshot: sync,
+  });
+  if ("error" in prepared) return reply.status(400).send({ error: prepared.error });
+  return prepared;
+});
+
+app.post("/positions/:id/delegation/confirm", { preHandler: requireUser }, async (req, reply) => {
+  const id = (req.params as { id: string }).id;
+  const out = await confirmPositionDelegation(db, env, { userId: req.userId!, positionId: id });
+  if ("error" in out) return reply.status(400).send({ error: out.error });
+  return out;
+});
+
+app.delete("/positions/:id/delegation", { preHandler: requireUser }, async (req, reply) => {
+  const id = (req.params as { id: string }).id;
+  const out = await revokePositionDelegation(db, env, { userId: req.userId!, positionId: id });
+  if ("error" in out) return reply.status(400).send({ error: out.error });
+  return out;
+});
+
 app.patch("/positions/:id", { preHandler: requireUser }, async (req, reply) => {
   const id = (req.params as { id: string }).id;
   const autoRebalanceSchema = z
@@ -899,8 +949,8 @@ app.patch("/positions/:id", { preHandler: requireUser }, async (req, reply) => {
   if (upd.automation !== undefined) {
     const ar = upd.automation.autoRebalance;
     if (ar && typeof ar === "object" && (ar as { enabled?: boolean }).enabled === true) {
-      if (!(await userHasActivePkWallet(db, req.userId!))) {
-        return reply.status(400).send({ error: "auto_rebalance_requires_pk_wallet" });
+      if (!(await userCanAutoRebalance(db, req.userId!, id))) {
+        return reply.status(400).send({ error: "auto_rebalance_requires_delegation_or_pk" });
       }
     }
   }

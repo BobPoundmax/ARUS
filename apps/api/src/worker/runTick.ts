@@ -1,6 +1,6 @@
 import { and, desc, eq, isNull, lte, type SQL } from "drizzle-orm";
 import { privateKeyToAccount } from "viem/accounts";
-import { jobs, positions, wallets } from "../db/schema.js";
+import { jobs, positionDelegations, positions, wallets } from "../db/schema.js";
 import type { Db } from "../db/client.js";
 import type { Env } from "../lib/env.js";
 import { decryptPrivateKey } from "../lib/pkCrypto.js";
@@ -23,6 +23,11 @@ import { syncPositionFromChain } from "../services/uniswap/syncPosition.js";
 import { classifyWorkerError, computeRunAfterFromBackoff, isFatalWorkerMessage } from "./jobRetry.js";
 import { mergeRebalanceSagaPayload, parseRebalanceSaga } from "./rebalanceSaga.js";
 import { resolveTxFees } from "./txGas.js";
+import { getActiveDelegationForPosition } from "../services/delegation/delegationService.js";
+import {
+  executeDelegateRebalanceBatch,
+  rotateDelegateTokenId,
+} from "../services/delegation/executeDelegateRebalance.js";
 
 const JOB_BATCH_LIMIT = 20;
 
@@ -37,6 +42,9 @@ export const workerTickDeps = {
   getWalletClient,
   decryptPrivateKey,
   privateKeyToAccount,
+  executeDelegateRebalanceBatch,
+  rotateDelegateTokenId,
+  getActiveDelegationForPosition,
 };
 
 export type RunWorkerTickOptions = {
@@ -193,16 +201,16 @@ async function processOnePendingBatch(
         const [w] = await db
           .select()
           .from(wallets)
-          .where(and(eq(wallets.userId, job.userId), isNull(wallets.revokedAt), eq(wallets.mode, "pk")))
+          .where(and(eq(wallets.userId, job.userId), isNull(wallets.revokedAt)))
           .orderBy(desc(wallets.createdAt))
           .limit(1);
-        if (!w || !w.encPayload) {
+        if (!w) {
           await db
             .update(jobs)
             .set({
               status: "failed",
               attempts: job.maxAttempts,
-              lastError: "pk_wallet_required",
+              lastError: "wallet_required",
               updatedAt: new Date(),
             })
             .where(eq(jobs.id, job.id));
@@ -226,17 +234,50 @@ async function processOnePendingBatch(
           continue;
         }
 
-        const pkHex = workerTickDeps.decryptPrivateKey(w.encPayload, env.PK_ENCRYPTION_KEY) as `0x${string}`;
-        const account = workerTickDeps.privateKeyToAccount(pkHex);
-        if (account.address.toLowerCase() !== w.executorAddress.toLowerCase()) {
+        const publicClient = workerTickDeps.getPublicClient(p.chainId, env);
+        const recipient = w.executorAddress as `0x${string}`;
+        const useDelegate = w.mode === "wc";
+        let delegationRow: Awaited<ReturnType<typeof getActiveDelegationForPosition>> | null = null;
+        if (useDelegate) {
+          delegationRow = await workerTickDeps.getActiveDelegationForPosition(db, p.id);
+          if (!delegationRow) {
+            await db
+              .update(jobs)
+              .set({
+                status: "failed",
+                attempts: job.maxAttempts,
+                lastError: "wc_delegation_required",
+                updatedAt: new Date(),
+              })
+              .where(eq(jobs.id, job.id));
+            processed += 1;
+            continue;
+          }
+        } else if (w.mode !== "pk" || !w.encPayload) {
+          await db
+            .update(jobs)
+            .set({
+              status: "failed",
+              attempts: job.maxAttempts,
+              lastError: "pk_wallet_required",
+              updatedAt: new Date(),
+            })
+            .where(eq(jobs.id, job.id));
+          processed += 1;
+          continue;
+        }
+
+        const pkHex = useDelegate
+          ? null
+          : (workerTickDeps.decryptPrivateKey(w.encPayload!, env.PK_ENCRYPTION_KEY) as `0x${string}`);
+        const account = pkHex ? workerTickDeps.privateKeyToAccount(pkHex) : null;
+        if (account && account.address.toLowerCase() !== w.executorAddress.toLowerCase()) {
           throw new Error("wallet_mismatch");
         }
         const chain = getChain(p.chainId);
         if (!chain) throw new Error("unsupported_chain");
-        const walletClient = workerTickDeps.getWalletClient(p.chainId, env, pkHex);
-        const publicClient = workerTickDeps.getPublicClient(p.chainId, env);
+        const walletClient = pkHex ? workerTickDeps.getWalletClient(p.chainId, env, pkHex) : null;
 
-        const recipient = w.executorAddress as `0x${string}`;
         const tokenId = BigInt(p.nftTokenId);
         const syncSnapshot = syncSnapshotFromPosition(p.automation);
         if (!syncSnapshot) {
@@ -302,59 +343,94 @@ async function processOnePendingBatch(
         }
 
         const txCalls = built.calls;
-        let nonce = Number(
-          await publicClient.getTransactionCount({
-            address: account.address,
-            blockTag: "latest",
-          }),
-        );
         const batchHashes: string[] = [];
-        for (let i = 0; i < txCalls.length; i += 1) {
-          const call = txCalls[i]!;
-          let feeFields: { maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint } = {};
-          try {
-            feeFields = await workerTickDeps.resolveTxFees(publicClient, env, job.attempts);
-          } catch (gasErr) {
-            const gm = gasErr instanceof Error ? gasErr.message : String(gasErr);
-            if (gm.includes("gas_fee_above_cap")) throw gasErr;
-            feeFields = {};
-          }
-          const hash = await walletClient.sendTransaction({
-            account,
-            chain,
-            to: call.to,
-            data: call.data,
-            value: call.value,
-            nonce,
-            ...feeFields,
-          });
-          const receipt = await publicClient.waitForTransactionReceipt({
-            hash,
-            pollingInterval: 2_000,
-            timeout: 600_000,
-          });
-          if (receipt.status !== "success") {
-            throw new Error(`chain_tx_reverted:${hash}`);
-          }
-          nonce += 1;
-          batchHashes.push(hash);
+        let lastReceipt: Awaited<ReturnType<typeof publicClient.waitForTransactionReceipt>> | null =
+          null;
 
-          const isMintTx = built.endsWithMint && i === txCalls.length - 1;
-          if (isMintTx) {
-            const newTok = workerTickDeps.parseMintedNpmTokenIdFromReceipt(p.chainId, receipt);
-            if (newTok !== null) {
+        if (useDelegate && delegationRow) {
+          const { txHashes } = await workerTickDeps.executeDelegateRebalanceBatch(env, {
+            chainId: p.chainId,
+            delegateAddress: delegationRow.delegateAddress as `0x${string}`,
+            onChainDelegationId: BigInt(delegationRow.onChainDelegationId),
+            calls: txCalls,
+          });
+          batchHashes.push(...txHashes);
+          const lastHash = txHashes[txHashes.length - 1];
+          if (lastHash) {
+            lastReceipt = await publicClient.waitForTransactionReceipt({
+              hash: lastHash as `0x${string}`,
+              pollingInterval: 2_000,
+              timeout: 600_000,
+            });
+          }
+        } else if (walletClient && account) {
+          let nonce = Number(
+            await publicClient.getTransactionCount({
+              address: account.address,
+              blockTag: "latest",
+            }),
+          );
+          for (let i = 0; i < txCalls.length; i += 1) {
+            const call = txCalls[i]!;
+            let feeFields: { maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint } = {};
+            try {
+              feeFields = await workerTickDeps.resolveTxFees(publicClient, env, job.attempts);
+            } catch (gasErr) {
+              const gm = gasErr instanceof Error ? gasErr.message : String(gasErr);
+              if (gm.includes("gas_fee_above_cap")) throw gasErr;
+              feeFields = {};
+            }
+            const hash = await walletClient.sendTransaction({
+              account,
+              chain,
+              to: call.to,
+              data: call.data,
+              value: call.value,
+              nonce,
+              ...feeFields,
+            });
+            const receipt = await publicClient.waitForTransactionReceipt({
+              hash,
+              pollingInterval: 2_000,
+              timeout: 600_000,
+            });
+            if (receipt.status !== "success") {
+              throw new Error(`chain_tx_reverted:${hash}`);
+            }
+            nonce += 1;
+            batchHashes.push(hash);
+            lastReceipt = receipt;
+          }
+        } else {
+          throw new Error("wallet_client_unavailable");
+        }
+
+        if (built.endsWithMint && lastReceipt) {
+          const newTok = workerTickDeps.parseMintedNpmTokenIdFromReceipt(p.chainId, lastReceipt);
+          if (newTok !== null) {
+            await db
+              .update(positions)
+              .set({ nftTokenId: newTok.toString() })
+              .where(eq(positions.id, p.id));
+            if (useDelegate && delegationRow) {
+              await workerTickDeps.rotateDelegateTokenId(env, {
+                chainId: p.chainId,
+                delegateAddress: delegationRow.delegateAddress as `0x${string}`,
+                onChainDelegationId: BigInt(delegationRow.onChainDelegationId),
+                newTokenId: newTok,
+              });
               await db
-                .update(positions)
+                .update(positionDelegations)
                 .set({ nftTokenId: newTok.toString() })
-                .where(eq(positions.id, p.id));
-              const [pAfterMint] = await db
-                .select()
-                .from(positions)
-                .where(eq(positions.id, p.id))
-                .limit(1);
-              if (pAfterMint) {
-                await workerTickDeps.syncPositionFromChain(db, env, pAfterMint);
-              }
+                .where(eq(positionDelegations.id, delegationRow.id));
+            }
+            const [pAfterMint] = await db
+              .select()
+              .from(positions)
+              .where(eq(positions.id, p.id))
+              .limit(1);
+            if (pAfterMint) {
+              await workerTickDeps.syncPositionFromChain(db, env, pAfterMint);
             }
           }
         }

@@ -15,6 +15,13 @@ This document is **not legal advice**. Use it as an internal checklist before a 
 - [ ] PK import screen includes **clear risk language** and an explicit **user confirmation** (implemented in the TMA UI).
 - [ ] Provide **English** and **Russian** strings (or your target locales) and keep them aligned with counsel-approved wording when available.
 
+## WalletConnect auto-rebalance delegation
+
+- [ ] Disclose that enabling auto-rebalance with WalletConnect requires **on-chain approvals** to the ARUS delegate contract (scoped spend caps, NPM operator).
+- [ ] Explain how to **revoke** (in-app disable + wallet revoke allowances / NPM operator).
+- [ ] See threat model: [`docs/SECURITY.md`](SECURITY.md).
+
 ## Ongoing
 
 - [ ] Revisit **KMS / key management** roadmap (`docs/PLAN.md` §5.2) before scaling volume or publicity.
+- [ ] **Smart contract audit** for `ArusRebalanceDelegate` before wide mainnet use with delegation.

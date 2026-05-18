@@ -79,6 +79,13 @@ export {
   type FeeBillingSnapshot,
 } from "./feeBilling.js";
 export {
+  computeDelegationSpendCaps,
+  delegationCapsFromSyncSnapshot,
+  principalAmountsFromSyncSnapshot,
+  type DelegationSpendCapsInput,
+  type DelegationSpendCapsResult,
+} from "./delegationSpendCaps.js";
+export {
   AUTO_REBALANCE_FALLBACK_BUFFER_TICKS,
   AUTO_REBALANCE_FALLBACK_TICKS_ABOVE,
   AUTO_REBALANCE_FALLBACK_TICKS_BELOW,

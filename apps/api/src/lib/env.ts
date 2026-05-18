@@ -78,6 +78,15 @@ const schema = z.object({
   ADMIN_ALLOWED_TELEGRAM_USERNAMES: z.string().default(""),
   /** Comma-separated numeric Telegram user ids (stable allowlist). */
   ADMIN_ALLOWED_TELEGRAM_IDS: z.string().default(""),
+  /** Hot wallet that pays gas and calls ArusRebalanceDelegate (WC auto-rebalance). */
+  REBALANCE_RELAYER_PRIVATE_KEY: z.preprocess(
+    (v) => (typeof v === "string" && v.trim().length > 0 ? v.trim() : undefined),
+    z.string().min(1).optional(),
+  ),
+  REBALANCE_DELEGATE_ADDRESS_8453: z.preprocess(
+    (v) => (typeof v === "string" && v.trim().length > 0 ? v.trim() : undefined),
+    z.string().min(1).optional(),
+  ),
 });
 
 export type Env = z.infer<typeof schema>;

@@ -25,3 +25,5 @@ export {
 } from "./tokens.js";
 
 export { STANDARD_UNISWAP_V3_FEE_TIERS, type FeeTier } from "./pools.js";
+
+export { getRebalanceDelegateAddress } from "./delegation.js";
