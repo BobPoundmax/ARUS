@@ -4,6 +4,7 @@ import {
   buildExitStageCalls,
   liquidityBigIntFromSyncSnapshot,
   needsCollectOnly,
+  resolveRebalanceTailTotals,
 } from "../src/services/uniswap/rebalanceCalls.ts";
 
 test("liquidityBigIntFromSyncSnapshot reads bigint liquidity", () => {
@@ -30,6 +31,33 @@ test("needsCollectOnly when liquidity zero and tokens owed", () => {
     }),
     false,
   );
+});
+
+test("resolveRebalanceTailTotals caps by wallet when wallet exceeds proceeds", () => {
+  assert.deepEqual(
+    resolveRebalanceTailTotals(
+      { amount0: 25n, amount1: 75n },
+      { balance0: 115n, balance1: 200n },
+    ),
+    { total0: 25n, total1: 75n },
+  );
+});
+
+test("resolveRebalanceTailTotals caps by wallet when wallet is below proceeds", () => {
+  assert.deepEqual(
+    resolveRebalanceTailTotals(
+      { amount0: 100n, amount1: 200n },
+      { balance0: 80n, balance1: 150n },
+    ),
+    { total0: 80n, total1: 150n },
+  );
+});
+
+test("resolveRebalanceTailTotals without wallet returns proceeds unchanged", () => {
+  assert.deepEqual(resolveRebalanceTailTotals({ amount0: 10n, amount1: 20n }), {
+    total0: 10n,
+    total1: 20n,
+  });
 });
 
 test("buildExitStageCalls skipToTail when liquidity zero and nothing owed", async () => {

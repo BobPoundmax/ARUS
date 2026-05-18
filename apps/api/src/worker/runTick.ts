@@ -21,7 +21,13 @@ import {
 } from "../billing/platformFee.js";
 import { syncPositionFromChain } from "../services/uniswap/syncPosition.js";
 import { classifyWorkerError, computeRunAfterFromBackoff, isFatalWorkerMessage } from "./jobRetry.js";
-import { mergeRebalanceSagaPayload, parseRebalanceSaga } from "./rebalanceSaga.js";
+import {
+  computeExitProceedsFromAutomation,
+  exitProceedsFromSaga,
+  exitProceedsToSagaStrings,
+  mergeRebalanceSagaPayload,
+  parseRebalanceSaga,
+} from "./rebalanceSaga.js";
 import { resolveTxFees } from "./txGas.js";
 import { getActiveDelegationForPosition } from "../services/delegation/delegationService.js";
 import {
@@ -278,25 +284,46 @@ async function processOnePendingBatch(
         if (!chain) throw new Error("unsupported_chain");
         const walletClient = pkHex ? workerTickDeps.getWalletClient(p.chainId, env, pkHex) : null;
 
-        const tokenId = BigInt(p.nftTokenId);
-        const syncSnapshot = syncSnapshotFromPosition(p.automation);
-        if (!syncSnapshot) {
-          throw new Error("missing_sync_snapshot");
-        }
+        let positionAutomation = p.automation;
         const saga = parseRebalanceSaga(job.payload);
-        const liq = liquidityBigIntFromSyncSnapshot(syncSnapshot);
-        const collectOnly = needsCollectOnly(syncSnapshot);
 
         let stage: RebalancePipelineStage;
         if (saga?.stage === "tail") {
           stage = "tail";
-        } else if (liq > 0n || collectOnly) {
-          stage = "exit";
         } else {
-          stage = "tail";
+          let syncSnapshotProbe = syncSnapshotFromPosition(positionAutomation);
+          const liqProbe = liquidityBigIntFromSyncSnapshot(syncSnapshotProbe);
+          const collectOnlyProbe = syncSnapshotProbe ? needsCollectOnly(syncSnapshotProbe) : false;
+          if (liqProbe > 0n || collectOnlyProbe) {
+            stage = "exit";
+          } else {
+            stage = "tail";
+          }
         }
 
         const initialResolvedStage = stage;
+
+        if (stage === "exit") {
+          await workerTickDeps.syncPositionFromChain(db, env, p, { skipExternalFeeCheck: true });
+          const [pFresh] = await db
+            .select()
+            .from(positions)
+            .where(eq(positions.id, p.id))
+            .limit(1);
+          if (pFresh) {
+            positionAutomation = pFresh.automation;
+          }
+        }
+
+        const syncSnapshot = syncSnapshotFromPosition(positionAutomation);
+        if (!syncSnapshot) {
+          throw new Error("missing_sync_snapshot");
+        }
+
+        const tokenId = BigInt(p.nftTokenId);
+        const sagaExitProceeds = exitProceedsFromSaga(saga);
+        const snapshotExitProceeds = computeExitProceedsFromAutomation(positionAutomation);
+        const exitProceeds = sagaExitProceeds ?? snapshotExitProceeds;
 
         let walletBalance0: bigint | undefined;
         let walletBalance1: bigint | undefined;
@@ -312,10 +339,12 @@ async function processOnePendingBatch(
           chainId: p.chainId,
           recipient,
           nftTokenId: tokenId,
-          automation: p.automation,
+          automation: positionAutomation,
           stage,
           walletBalance0,
           walletBalance1,
+          exitProceeds0: exitProceeds?.amount0,
+          exitProceeds1: exitProceeds?.amount1,
         });
 
         /** True when exit planner had nothing on-chain and we immediately switched to tail in this same pass. */
@@ -326,14 +355,17 @@ async function processOnePendingBatch(
           const token0 = syncSnapshot.token0 as `0x${string}`;
           const token1 = syncSnapshot.token1 as `0x${string}`;
           const wb = await workerTickDeps.readWalletTokenBalances(publicClient, token0, token1, recipient);
+          const recoveredProceeds = computeExitProceedsFromAutomation(positionAutomation);
           built = await workerTickDeps.buildRebalancePipelineCalls(publicClient, {
             chainId: p.chainId,
             recipient,
             nftTokenId: tokenId,
-            automation: p.automation,
+            automation: positionAutomation,
             stage: "tail",
             walletBalance0: wb.balance0,
             walletBalance1: wb.balance1,
+            exitProceeds0: recoveredProceeds?.amount0,
+            exitProceeds1: recoveredProceeds?.amount1,
           });
         }
 
@@ -442,6 +474,11 @@ async function processOnePendingBatch(
           !recoveredTailWithoutExitTxs && initialResolvedStage === "exit";
 
         if (finishedExitLiquidityPhase) {
+          const proceedsForSaga =
+            computeExitProceedsFromAutomation(positionAutomation) ?? snapshotExitProceeds;
+          const sagaProceedsPatch = proceedsForSaga
+            ? exitProceedsToSagaStrings(proceedsForSaga)
+            : {};
           await db
             .update(jobs)
             .set({
@@ -449,6 +486,7 @@ async function processOnePendingBatch(
               payload: mergeRebalanceSagaPayload(job.payload as Record<string, unknown> | null, {
                 stage: "tail",
                 txHashes: mergedHashes,
+                ...sagaProceedsPatch,
               }),
               runAfter: new Date(),
               lastError: null,

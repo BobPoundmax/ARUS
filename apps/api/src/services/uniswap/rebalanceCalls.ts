@@ -148,7 +148,28 @@ export async function buildExitStageCalls(args: {
   return { ok: true, skipToTail: true };
 }
 
-export type TailTotalsSource = "snapshot" | "wallet";
+export type TailTotalsSource = "snapshot" | "proceeds";
+
+export type ExitProceedsTotals = {
+  amount0: bigint;
+  amount1: bigint;
+};
+
+/**
+ * Cap position-scoped exit proceeds by wallet balances so tail never spends other positions' tokens.
+ */
+export function resolveRebalanceTailTotals(
+  proceeds: ExitProceedsTotals,
+  wallet?: { balance0: bigint; balance1: bigint },
+): { total0: bigint; total1: bigint } {
+  if (!wallet) {
+    return { total0: proceeds.amount0, total1: proceeds.amount1 };
+  }
+  return {
+    total0: proceeds.amount0 <= wallet.balance0 ? proceeds.amount0 : wallet.balance0,
+    total1: proceeds.amount1 <= wallet.balance1 ? proceeds.amount1 : wallet.balance1,
+  };
+}
 
 async function buildTailCallsFromTotals(
   publicClient: PublicClient,
@@ -312,7 +333,7 @@ async function buildTailCallsFromTotals(
 
 /**
  * Staged rebalance: `exit` = decrease/collect (or collect-only recovery); `tail` = swap + approvals + mint.
- * For `tail`, pass wallet balances after exit; worker reads ERC20 balances when stage is tail.
+ * For `tail`, use position exit proceeds (snapshot or saga) capped by wallet balances — never raw wallet alone.
  */
 export async function buildRebalancePipelineCalls(
   publicClient: PublicClient,
@@ -322,11 +343,14 @@ export async function buildRebalancePipelineCalls(
     nftTokenId: bigint;
     automation: unknown;
     stage: RebalancePipelineStage;
-    /** Required for tail — usually wallet balances after exit */
+    /** Wallet balances after exit — used to cap proceeds, not as the sole mint budget */
     walletBalance0?: bigint;
     walletBalance1?: bigint;
-    /** When tail uses snapshot totals (atomic manual bundle) */
+    /** `snapshot`: manual-style totals without wallet cap; `proceeds` (default): exit proceeds + optional wallet cap */
     tailTotalsSource?: TailTotalsSource;
+    /** When set (worker saga), overrides snapshot-derived exit proceeds */
+    exitProceeds0?: bigint;
+    exitProceeds1?: bigint;
   },
 ): Promise<{ calls: RebalanceEncodedCall[]; endsWithMint: boolean } | BuildRebalanceCallsFailure> {
   if (args.stage === "exit") {
@@ -355,8 +379,20 @@ export async function buildRebalancePipelineCalls(
     total0 = m.amount0Desired;
     total1 = m.amount1Desired;
   } else {
-    total0 = args.walletBalance0 ?? 0n;
-    total1 = args.walletBalance1 ?? 0n;
+    let proceeds: ExitProceedsTotals;
+    if (args.exitProceeds0 !== undefined && args.exitProceeds1 !== undefined) {
+      proceeds = { amount0: args.exitProceeds0, amount1: args.exitProceeds1 };
+    } else {
+      const m = computeRebalanceMintDesiredAmounts(syncSnapshot);
+      proceeds = { amount0: m.amount0Desired, amount1: m.amount1Desired };
+    }
+    const wallet =
+      args.walletBalance0 !== undefined && args.walletBalance1 !== undefined
+        ? { balance0: args.walletBalance0, balance1: args.walletBalance1 }
+        : undefined;
+    const resolved = resolveRebalanceTailTotals(proceeds, wallet);
+    total0 = resolved.total0;
+    total1 = resolved.total1;
   }
 
   const tail = await buildTailCallsFromTotals(publicClient, {

@@ -1,4 +1,5 @@
 import type { WorkerRetryErrorKind } from "./jobRetry.js";
+import { computeRebalanceMintDesiredAmounts } from "../services/uniswap/autoRebalance.js";
 
 export const REBALANCE_SAGA_VERSION = 1 as const;
 
@@ -10,7 +11,54 @@ export type RebalanceSagaV1 = {
   txHashes?: string[];
   planEpoch?: string;
   lastErrorCode?: WorkerRetryErrorKind;
+  /** Principal + fees expected from exit (decimal strings for JSON payload). */
+  exitProceeds0?: string;
+  exitProceeds1?: string;
 };
+
+export type ExitProceeds = {
+  amount0: bigint;
+  amount1: bigint;
+};
+
+function parseBigIntString(value: unknown): bigint | undefined {
+  if (typeof value !== "string" || value.trim().length === 0) return undefined;
+  try {
+    return BigInt(value.trim());
+  } catch {
+    return undefined;
+  }
+}
+
+export function computeExitProceedsFromAutomation(automation: unknown): ExitProceeds | null {
+  const automationObj =
+    automation && typeof automation === "object" ? (automation as Record<string, unknown>) : null;
+  const syncSnapshot =
+    automationObj?.syncSnapshot && typeof automationObj.syncSnapshot === "object"
+      ? (automationObj.syncSnapshot as Record<string, unknown>)
+      : null;
+  if (!syncSnapshot) return null;
+  const amounts = computeRebalanceMintDesiredAmounts(syncSnapshot);
+  return { amount0: amounts.amount0Desired, amount1: amounts.amount1Desired };
+}
+
+export function exitProceedsFromSaga(saga: RebalanceSagaV1 | null): ExitProceeds | null {
+  if (!saga) return null;
+  const amount0 = parseBigIntString(saga.exitProceeds0);
+  const amount1 = parseBigIntString(saga.exitProceeds1);
+  if (amount0 === undefined || amount1 === undefined) return null;
+  return { amount0, amount1 };
+}
+
+export function exitProceedsToSagaStrings(proceeds: ExitProceeds): {
+  exitProceeds0: string;
+  exitProceeds1: string;
+} {
+  return {
+    exitProceeds0: proceeds.amount0.toString(),
+    exitProceeds1: proceeds.amount1.toString(),
+  };
+}
 
 export function parseRebalanceSaga(payload: unknown): RebalanceSagaV1 | null {
   if (!payload || typeof payload !== "object") return null;
@@ -31,6 +79,8 @@ export function parseRebalanceSaga(payload: unknown): RebalanceSagaV1 | null {
     planEpoch: typeof o.planEpoch === "string" ? o.planEpoch : undefined,
     lastErrorCode:
       typeof o.lastErrorCode === "string" ? (o.lastErrorCode as WorkerRetryErrorKind) : undefined,
+    exitProceeds0: typeof o.exitProceeds0 === "string" ? o.exitProceeds0 : undefined,
+    exitProceeds1: typeof o.exitProceeds1 === "string" ? o.exitProceeds1 : undefined,
   };
 }
 
@@ -46,6 +96,8 @@ export function mergeRebalanceSagaPayload(
     txHashes: patch.txHashes ?? prevSaga?.txHashes,
     planEpoch: patch.planEpoch ?? prevSaga?.planEpoch,
     lastErrorCode: patch.lastErrorCode !== undefined ? patch.lastErrorCode : prevSaga?.lastErrorCode,
+    exitProceeds0: patch.exitProceeds0 ?? prevSaga?.exitProceeds0,
+    exitProceeds1: patch.exitProceeds1 ?? prevSaga?.exitProceeds1,
   };
   return { ...prev, rebalanceSaga: nextSaga };
 }

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { jobs, positions, wallets } from "../src/db/schema.js";
+import { accountLedgerEntries, jobs, positions, wallets } from "../src/db/schema.js";
 import type { Db } from "../src/db/client.js";
 import { collectParamValuesFromSqlCondition } from "../src/worker/runTick.js";
 
@@ -137,7 +137,10 @@ export function createTickMemoryDb(init: {
   positions: MemPos[];
   jobs: MemJob[];
   wallets?: MemWallet[];
+  /** USD credit balance returned by ledger sum queries (default: positive balance). */
+  usdCreditBalance?: string;
 }): Db {
+  const usdCreditBalance = init.usdCreditBalance ?? "100";
   const state = {
     positions: init.positions.map((p) => ({ ...p })),
     jobs: init.jobs.map((j) => ({ ...j })),
@@ -203,6 +206,23 @@ export function createTickMemoryDb(init: {
                           .slice(0, 1);
                       },
                     };
+                  },
+                };
+              },
+            };
+          }
+          if (table === accountLedgerEntries) {
+            return {
+              where(_cond?: unknown) {
+                return {
+                  then(
+                    onFulfilled?: (v: Array<{ total: string | null }>) => unknown,
+                    onRejected?: (e: unknown) => unknown,
+                  ) {
+                    return Promise.resolve([{ total: usdCreditBalance }]).then(
+                      onFulfilled ?? ((x) => x),
+                      onRejected,
+                    );
                   },
                 };
               },
