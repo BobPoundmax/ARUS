@@ -167,7 +167,15 @@
       "swapHint": "Suggested swap: trade {{tokenIn}} for about {{amountOut}} {{tokenOut}} to cover the shortfall for the selected tick range (exact size is quoted on-chain).",
       "swapHintProportional": "Pre-mint swap: ~{{swapIn}} {{tokenIn}} → {{tokenOut}}. Sale uses ~{{sellPercent}}% of your {{tokenIn}} wallet balance, ratio {{swapFractionLine}} from tick offsets below / above price ({{offsetBelow}} / {{offsetAbove}}). Mint ~{{mintA}} {{labelA}} with ~{{mintB}} {{labelB}}. Final amounts on-chain.",
       "swapInsufficientSpendable": "Not enough of the input token left after reserving your mint amounts. Lower a mint amount, add that token, or deposit the other token first.",
-      "swapUnavailable": "Swap is unavailable for the current range and balances."
+      "swapUnavailable": "Swap is unavailable for the current range and balances.",
+      "fullWalletUseAll": "Use all tokens",
+      "fullWalletBusy": "Balancing wallet…",
+      "fullWalletHint": "Balance both wallet tokens for this tick range (exact quote search), then set mint amounts from the full deposit. Slippage 0.5% on swap.",
+      "fullWalletPreviewSwap": "Plan: swap ~{{swapIn}} {{tokenIn}} → {{tokenOut}}, then mint ~{{mintA}} {{labelA}} + ~{{mintB}} {{labelB}}.",
+      "fullWalletPreviewMintOnly": "Plan: no swap needed; mint ~{{mintA}} {{labelA}} + ~{{mintB}} {{labelB}} from wallet.",
+      "fullWalletNoSwapNeeded": "Balances already match the range; mint amounts updated.",
+      "fullWalletUnavailable": "Full-wallet plan is unavailable (check pool, range, and balances).",
+      "fullWalletZeroBalances": "Both token balances must be greater than zero."
     },
     "detail": {
       "title": "Position",

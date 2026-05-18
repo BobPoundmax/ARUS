@@ -74,6 +74,7 @@ import { collectMissingOwnedActivePositionIds } from "./services/uniswap/positio
 import { readPositionSnapshot } from "./services/uniswap/readPosition.js";
 import { syncPositionFromChain } from "./services/uniswap/syncPosition.js";
 import { buildRebalanceTxCalls, type RebalanceEncodedCall } from "./services/uniswap/rebalanceCalls.js";
+import { planPreMintSwapForBalances } from "./services/uniswap/preMintSwapPlan.js";
 import { prepareExactInSwapForMint } from "./services/uniswap/swapPrepare.js";
 import { userCanAutoRebalance } from "./lib/autoRebalancePolicy.js";
 import {
@@ -1513,6 +1514,84 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
     const msg = e instanceof Error ? e.message : String(e);
     return reply.status(502).send({ error: "tx_send_failed", detail: msg });
   }
+});
+
+/** Plan pre-mint swap from wallet balances (full-wallet / create-position). */
+app.post("/positions/pre-mint-swap/plan", { preHandler: requireUser }, async (req, reply) => {
+  const body = z
+    .object({
+      chainId: z.number().int(),
+      token0: z.string(),
+      token1: z.string(),
+      fee: z.number().int(),
+      tickLower: z.number().int(),
+      tickUpper: z.number().int(),
+      sqrtPriceX96: z.coerce.bigint(),
+      balance0: z.coerce.bigint(),
+      balance1: z.coerce.bigint(),
+      mode: z.enum(["heuristic", "exact"]).optional(),
+      ticksBelow: z.number().int().min(0).optional(),
+      ticksAbove: z.number().int().min(0).optional(),
+    })
+    .safeParse(req.body);
+
+  if (!body.success) return reply.status(400).send({ error: "invalid_body" });
+
+  const b = body.data;
+  if (!isSupportedChainId(b.chainId)) {
+    return reply.status(400).send({ error: "unsupported_chain" });
+  }
+  if (!isAddress(b.token0) || !isAddress(b.token1)) {
+    return reply.status(400).send({ error: "bad_token" });
+  }
+
+  const token0 = b.token0 as `0x${string}`;
+  const token1 = b.token1 as `0x${string}`;
+  const { quoterV2 } = getUniswapV3Addresses(b.chainId);
+  const publicClient = getPublicClient(b.chainId, env);
+
+  const planned = await planPreMintSwapForBalances(publicClient, {
+    mode: b.mode ?? "exact",
+    token0,
+    token1,
+    quoterV2,
+    fee: b.fee,
+    total0: b.balance0,
+    total1: b.balance1,
+    sqrtP: b.sqrtPriceX96,
+    tickLower: b.tickLower,
+    tickUpper: b.tickUpper,
+    ticksBelow: b.ticksBelow,
+    ticksAbove: b.ticksAbove,
+  });
+
+  if (!planned.ok) {
+    return reply.status(400).send({ error: planned.error, detail: planned.detail });
+  }
+
+  const swap =
+    planned.swap === null
+      ? null
+      : {
+          tokenIn: planned.swap.tokenInIsToken0 ? token0 : token1,
+          tokenOut: planned.swap.tokenInIsToken0 ? token1 : token0,
+          amountIn: planned.swap.amountIn.toString(),
+          tokenInIsToken0: planned.swap.tokenInIsToken0,
+          quotedAmountOut: planned.swap.quotedAmountOut.toString(),
+        };
+
+  return {
+    swap,
+    mintPreview: {
+      amount0Desired: planned.mintPreview.amount0Desired.toString(),
+      amount1Desired: planned.mintPreview.amount1Desired.toString(),
+      liquidity: planned.mintPreview.liquidity.toString(),
+    },
+    postSwapBalances: {
+      balance0: planned.postSwapBalances.balance0.toString(),
+      balance1: planned.postSwapBalances.balance1.toString(),
+    },
+  };
 });
 
 /** Build calldata for create+mint (optionally with a pre-swap). */

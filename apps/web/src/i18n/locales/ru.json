@@ -167,7 +167,15 @@
       "swapHint": "Рекомендуемый свап: обменять {{tokenIn}} примерно на {{amountOut}} {{tokenOut}}, чтобы закрыть нехватку для выбранного диапазона (точный объём считается ончейн).",
       "swapHintProportional": "Свап перед минтом: ~{{swapIn}} {{tokenIn}} → {{tokenOut}}. Продаётся ~{{sellPercent}}% баланса {{tokenIn}}, доля {{swapFractionLine}} от суммы оффсетов ниже/выше цены ({{offsetBelow}} / {{offsetAbove}}). Минт ~{{mintA}} {{labelA}} и ~{{mintB}} {{labelB}}. Финал ончейн.",
       "swapInsufficientSpendable": "Недостаточно входного токена после резерва сумм под минт. Уменьшите сумму в поле, пополните этот токен или сначала внесите второй токен.",
-      "swapUnavailable": "Свап недоступен для текущего диапазона и балансов."
+      "swapUnavailable": "Свап недоступен для текущего диапазона и балансов.",
+      "fullWalletUseAll": "Использовать все токены",
+      "fullWalletBusy": "Балансировка…",
+      "fullWalletHint": "Сбалансировать оба токена на кошельке под выбранный диапазон (точный поиск по котировкам), затем выставить суммы mint на весь депозит. Проскальзывание свапа 0,5%.",
+      "fullWalletPreviewSwap": "План: свап ~{{swapIn}} {{tokenIn}} → {{tokenOut}}, затем mint ~{{mintA}} {{labelA}} + ~{{mintB}} {{labelB}}.",
+      "fullWalletPreviewMintOnly": "План: свап не нужен; mint ~{{mintA}} {{labelA}} + ~{{mintB}} {{labelB}} с кошелька.",
+      "fullWalletNoSwapNeeded": "Балансы уже подходят под диапазон; суммы mint обновлены.",
+      "fullWalletUnavailable": "План full-wallet недоступен (проверьте пул, диапазон и балансы).",
+      "fullWalletZeroBalances": "Оба баланса токенов должны быть больше нуля."
     },
     "detail": {
       "title": "Позиция",
