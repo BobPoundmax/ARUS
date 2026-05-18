@@ -440,6 +440,14 @@ export function PositionNewPage() {
     setExecutorAddress(data.wallet?.executorAddress ?? null);
   }, []);
 
+  const goBack = useCallback(() => {
+    if (typeof window !== "undefined" && window.history.length > 1) {
+      navigate(-1);
+      return;
+    }
+    navigate("/positions");
+  }, [navigate]);
+
   useEffect(() => {
     void loadMe();
   }, [loadMe]);
@@ -1012,7 +1020,12 @@ export function PositionNewPage() {
 
   return (
     <div>
-      <h2>{t("positions.new.title")}</h2>
+      <div className="row">
+        <h2 style={{ margin: 0 }}>{t("positions.new.title")}</h2>
+        <button type="button" onClick={goBack}>
+          Back
+        </button>
+      </div>
       <p className="muted">{t("positions.new.placeholder")}</p>
 
       <div className="card stack" style={{ marginTop: "0.75rem" }}>
