@@ -79,6 +79,11 @@ export async function syncPositionFromChain(
     automation = ext.automation;
   }
 
+  const previousSyncSnapshot =
+    prev.syncSnapshot && typeof prev.syncSnapshot === "object"
+      ? (prev.syncSnapshot as Record<string, unknown>)
+      : null;
+
   automation = { ...automation, syncSnapshot };
   if (parseAutoRebalanceSettings(automation).enabled) {
     automation = applyPerformanceAfterSync({
@@ -86,6 +91,7 @@ export async function syncPositionFromChain(
       chainId: row.chainId,
       nftTokenId: row.nftTokenId,
       syncedAt,
+      previousSyncSnapshot,
     });
   }
   await db

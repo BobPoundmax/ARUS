@@ -261,29 +261,35 @@ export function closeAndOpenSegment(params: {
   oldNftTokenId: string;
   newNftTokenId: string;
   closeReason: "rebalance" | "manual_rebalance";
+  /** Principal at close — last sync of the old NFT before mint (not the new position). */
+  closeSyncRecord?: Record<string, unknown> | null;
+  /** @internal Optional override for unit tests (skips registry lookup). */
+  tokenMeta?: TokenMeta | null;
   nowIso?: string;
 }): Record<string, unknown> {
   const nowIso = params.nowIso ?? new Date().toISOString();
-  const syncRecord = asRecord(params.automation.syncSnapshot);
+  const openSyncRecord = asRecord(params.automation.syncSnapshot);
   const chain = parseChain(params.automation.positionChain);
   const baseline = parseBaseline(params.automation.performanceBaseline);
   const ledger = parseLedger(params.automation.performanceLedger) ?? initialLedger();
-  if (!syncRecord || !chain || !baseline) {
+  if (!openSyncRecord || !chain || !baseline) {
     return params.automation;
   }
-  const meta = getTokenMetaForSync(params.chainId, syncRecord);
+  const closeSyncRecord = params.closeSyncRecord ?? openSyncRecord;
+  const meta = params.tokenMeta ?? getTokenMetaForSync(params.chainId, openSyncRecord);
   if (!meta) return params.automation;
 
-  const sync = syncAmountsFromRecord(syncRecord);
+  const openSync = syncAmountsFromRecord(openSyncRecord);
+  const closeSync = syncAmountsFromRecord(closeSyncRecord);
   const activeIdx = chain.segments.findIndex((s) => s.endedAt === null);
   if (activeIdx < 0) return params.automation;
 
   const segments = [...chain.segments];
   const active = segments[activeIdx]!;
-  const endUsd = principalUsdFromSync(sync, meta);
+  const endUsd = principalUsdFromSync(closeSync, meta);
   const closeStats = segmentMetricsAtClose({
     baseline,
-    sync,
+    sync: closeSync,
     meta,
     segmentStartUsd: active.startUsd,
     segmentStartedAt: active.startedAt,
@@ -303,11 +309,11 @@ export function closeAndOpenSegment(params: {
 
   const chainFeesCollected = addUsd(
     chain.chainFeesCollectedUsd,
-    addUsd(ledger.feesCollectedUsd, feesUncollectedUsdFromSync(sync, meta) ?? zeroUsd()),
+    addUsd(ledger.feesCollectedUsd, feesUncollectedUsdFromSync(closeSync, meta) ?? zeroUsd()),
   );
 
-  const newBaseline = buildBaselineFromSync(sync, syncRecord, meta, nowIso);
-  const newUncollected = feesUncollectedUsdFromSync(sync, meta);
+  const newBaseline = buildBaselineFromSync(openSync, openSyncRecord, meta, nowIso);
+  const newUncollected = feesUncollectedUsdFromSync(openSync, meta);
   const newLedger = updateFeeLedger(
     { feesCollectedUsd: zeroUsd(), lastUncollectedUsd: null, lastSyncedAt: nowIso },
     newUncollected,
@@ -344,6 +350,10 @@ export function applyPerformanceAfterSync(params: {
   chainId: number;
   nftTokenId: string;
   syncedAt: string;
+  /** Sync snapshot before this run overwrote `automation.syncSnapshot` (old NFT at close). */
+  previousSyncSnapshot?: Record<string, unknown> | null;
+  /** @internal Optional override for unit tests (skips registry lookup). */
+  tokenMeta?: TokenMeta | null;
 }): Record<string, unknown> {
   const auto = parseAutoRebalanceSettings(params.automation);
   if (!auto.enabled) return params.automation;
@@ -351,7 +361,7 @@ export function applyPerformanceAfterSync(params: {
   const syncRecord = asRecord(params.automation.syncSnapshot);
   if (!syncRecord) return params.automation;
 
-  const meta = getTokenMetaForSync(params.chainId, syncRecord);
+  const meta = params.tokenMeta ?? getTokenMetaForSync(params.chainId, syncRecord);
   if (!meta) return params.automation;
 
   const sync = syncAmountsFromRecord(syncRecord);
@@ -371,6 +381,8 @@ export function applyPerformanceAfterSync(params: {
       oldNftTokenId: prevNft,
       newNftTokenId: params.nftTokenId,
       closeReason: "rebalance",
+      closeSyncRecord: params.previousSyncSnapshot ?? undefined,
+      tokenMeta: params.tokenMeta,
       nowIso: params.syncedAt,
     });
   }
