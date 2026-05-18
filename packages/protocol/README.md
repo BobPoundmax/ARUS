@@ -4,11 +4,14 @@
 
 ## Build & test
 
+`npm run build` in this workspace is a **no-op** (CI/Render do not install Foundry). For Solidity:
+
 Requires [Foundry](https://book.getfoundry.sh/getting-started/installation).
 
 ```bash
 cd packages/protocol
-forge install foundry-rs/forge-std --no-commit
+forge install foundry-rs/forge-std
+npm run build:solidity
 forge test
 ```
 

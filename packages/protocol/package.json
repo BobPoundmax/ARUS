@@ -3,7 +3,8 @@
   "private": true,
   "version": "0.0.0",
   "scripts": {
-    "build": "forge build",
+    "build": "node -e \"process.exit(0)\"",
+    "build:solidity": "forge build",
     "test": "forge test",
     "deploy:base": "forge script script/Deploy.s.sol:DeployArusRebalanceDelegate --rpc-url base --broadcast"
   }
