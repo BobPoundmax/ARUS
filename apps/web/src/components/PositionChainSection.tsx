@@ -11,7 +11,6 @@ type ChainSegment = {
   endUsd: unknown;
   feesEarnedUsd: unknown;
   ilPctAtClose: number | null;
-  feeReturnPct: number | null;
   feeApr: number | null;
   closeReason: string | null;
 };
@@ -76,9 +75,9 @@ export function PositionChainSection({ automation, performance }: Props) {
           <tr>
             <th>{t("positions.detail.chainColNft")}</th>
             <th>{t("positions.detail.chainColStart")}</th>
-            <th>{t("positions.detail.chainColFees")}</th>
+            <th>{t("positions.detail.chainColEnd")}</th>
             <th>{t("positions.detail.chainColIl")}</th>
-            <th>{t("positions.detail.chainColFeePct")}</th>
+            <th>{t("positions.detail.chainColFees")}</th>
             <th>{t("positions.detail.chainColArp")}</th>
           </tr>
         </thead>
@@ -87,13 +86,11 @@ export function PositionChainSection({ automation, performance }: Props) {
             <tr key={`${seg.nftTokenId}-${seg.startedAt}`}>
               <td>#{seg.nftTokenId}</td>
               <td>{formatUsdRational(seg.startUsd)}</td>
-              <td>{formatUsdRational(seg.feesEarnedUsd)}</td>
+              <td>{formatUsdRational(seg.endUsd)}</td>
               <td>
                 {seg.endedAt !== null ? formatSignedPct(seg.ilPctAtClose) : "—"}
               </td>
-              <td>
-                {seg.feeReturnPct !== null ? formatSignedPct(seg.feeReturnPct) : "—"}
-              </td>
+              <td>{formatUsdRational(seg.feesEarnedUsd)}</td>
               <td>{seg.feeApr !== null ? formatArpLabel(seg.feeApr) : "—"}</td>
             </tr>
           ))}

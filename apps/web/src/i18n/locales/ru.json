@@ -197,6 +197,7 @@
       "chainFeeArp": "ARP комиссий",
       "chainColNft": "NFT",
       "chainColStart": "Старт",
+      "chainColEnd": "Конец",
       "chainColFees": "Комиссии",
       "chainColIl": "IL при закрытии",
       "chainColFeePct": "Fee %",

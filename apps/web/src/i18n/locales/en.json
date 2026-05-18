@@ -197,6 +197,7 @@
       "chainFeeArp": "Chain fee ARP",
       "chainColNft": "NFT",
       "chainColStart": "Start",
+      "chainColEnd": "End",
       "chainColFees": "Fees",
       "chainColIl": "IL at close",
       "chainColFeePct": "Fee %",
