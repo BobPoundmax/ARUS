@@ -49,6 +49,8 @@ Set `CORS_ORIGIN=http://localhost:5173` in `.env` for cookie auth from the Vite 
 
 ### Render Cron (production)
 
+**Telegram bot** (welcome on `/start`, rebalance notifications): see [docs/TELEGRAM_BOT.md](docs/TELEGRAM_BOT.md).
+
 Create a **Cron Job** that `POST`s to `https://<your-api-host>/internal/worker/tick` with header `X-Internal-Token: <INTERNAL_WORKER_SECRET>`. Use a **single** `https://` prefix in the URL (avoid `https://https://...`). Set the same `INTERNAL_WORKER_SECRET` value on both the **API Web Service** and the **Cron Job** environment. Example:
 
 ```bash

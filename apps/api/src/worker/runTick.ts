@@ -15,10 +15,16 @@ import {
 import { parseMintedNpmTokenIdFromReceipt } from "../services/uniswap/mintReceipt.js";
 import { parseAutoRebalanceSettings, parseSyncSnapshot, shouldTriggerAutoRebalance } from "../services/uniswap/autoRebalance.js";
 import { getUsdCreditBalance } from "../billing/balance.js";
+import { creditBalanceIsZeroOrNegative } from "../billing/platformFee.js";
 import {
-  creditBalanceIsZeroOrNegative,
-  maybeDisableAutoRebalanceOnDebt,
-} from "../billing/platformFee.js";
+  getBillingPausedUserIdSet,
+  isUserBillingCreditPaused,
+  refreshBillingCreditPaused,
+} from "../billing/creditPause.js";
+import {
+  notifyInsufficientCredit,
+  notifyRebalanceSuccess,
+} from "../lib/telegramNotify.js";
 import { syncPositionFromChain } from "../services/uniswap/syncPosition.js";
 import { classifyWorkerError, computeRunAfterFromBackoff, isFatalWorkerMessage } from "./jobRetry.js";
 import {
@@ -75,8 +81,11 @@ export async function hasPendingSyncForPosition(db: Db, positionId: string): Pro
  */
 export async function enqueueAutoRebalanceSyncJobs(db: Db): Promise<number> {
   const rows = await db.select().from(positions).where(eq(positions.status, "active"));
+  const userIds = [...new Set(rows.map((p) => p.userId))];
+  const pausedUsers = await getBillingPausedUserIdSet(db, userIds);
   let inserted = 0;
   for (const p of rows) {
+    if (pausedUsers.has(p.userId)) continue;
     const auto = parseAutoRebalanceSettings(p.automation);
     if (!auto.enabled) continue;
     if (await hasPendingSyncForPosition(db, p.id)) continue;
@@ -138,7 +147,8 @@ async function processOnePendingBatch(
         if (fresh) {
           const auto = parseAutoRebalanceSettings(fresh.automation);
           const sync = parseSyncSnapshot(fresh.automation);
-          if (shouldTriggerAutoRebalance(auto, sync)) {
+          const creditPaused = await isUserBillingCreditPaused(db, fresh.userId);
+          if (!creditPaused && shouldTriggerAutoRebalance(auto, sync)) {
             const existing = await db
               .select({ id: jobs.id })
               .from(jobs)
@@ -190,7 +200,10 @@ async function processOnePendingBatch(
 
         const usdCreditBalance = await getUsdCreditBalance(db, job.userId);
         if (creditBalanceIsZeroOrNegative(usdCreditBalance)) {
-          await maybeDisableAutoRebalanceOnDebt(db, p);
+          const pauseRefresh = await refreshBillingCreditPaused(db, job.userId);
+          if (pauseRefresh.becamePaused) {
+            await notifyInsufficientCredit(env, db, job.userId);
+          }
           await db
             .update(jobs)
             .set({
@@ -497,6 +510,12 @@ async function processOnePendingBatch(
           continue;
         }
 
+        const [pDone] = await db
+          .select()
+          .from(positions)
+          .where(eq(positions.id, p.id))
+          .limit(1);
+        const lastTxHash = mergedHashes.length > 0 ? mergedHashes[mergedHashes.length - 1] : undefined;
         await db
           .update(jobs)
           .set({
@@ -506,6 +525,19 @@ async function processOnePendingBatch(
             payload: null,
           })
           .where(eq(jobs.id, job.id));
+        if (pDone) {
+          await notifyRebalanceSuccess(env, db, {
+            userId: job.userId,
+            label: pDone.label,
+            chainId: pDone.chainId,
+            nftTokenId: pDone.nftTokenId,
+            txHash: lastTxHash,
+          });
+        }
+        const pauseAfter = await refreshBillingCreditPaused(db, job.userId);
+        if (pauseAfter.becamePaused) {
+          await notifyInsufficientCredit(env, db, job.userId);
+        }
         processed += 1;
       } else {
         await db

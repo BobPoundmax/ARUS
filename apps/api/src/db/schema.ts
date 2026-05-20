@@ -27,6 +27,7 @@ export const profiles = pgTable("profiles", {
   locale: text("locale").notNull().default("en"),
   utilizationPercent: integer("utilization_percent").notNull().default(50),
   telegramChatId: bigint("telegram_chat_id", { mode: "number" }),
+  billingCreditPaused: boolean("billing_credit_paused").notNull().default(false),
 });
 
 /** mode: `wc` | `pk` */

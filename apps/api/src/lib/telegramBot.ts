@@ -1,0 +1,57 @@
+import type { Env } from "./env.js";
+import { openAppButtonLabel, type BotLocale } from "./telegramBotCopy.js";
+
+export type TelegramInlineKeyboard = {
+  inline_keyboard: Array<Array<{ text: string; web_app?: { url: string }; url?: string }>>;
+};
+
+export type SendTelegramMessageParams = {
+  chatId: number;
+  text: string;
+  replyMarkup?: TelegramInlineKeyboard;
+};
+
+export type SendTelegramMessageResult = { ok: true } | { ok: false; error: string };
+
+export async function sendTelegramMessage(
+  env: Env,
+  params: SendTelegramMessageParams,
+): Promise<SendTelegramMessageResult> {
+  const url = `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`;
+  const body: Record<string, unknown> = {
+    chat_id: params.chatId,
+    text: params.text,
+    disable_web_page_preview: true,
+  };
+  if (params.replyMarkup) body.reply_markup = params.replyMarkup;
+
+  try {
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = (await res.json()) as { ok?: boolean; description?: string };
+    if (!res.ok || !data.ok) {
+      return { ok: false, error: data.description ?? `http_${res.status}` };
+    }
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, error: e instanceof Error ? e.message : String(e) };
+  }
+}
+
+export function webAppOpenKeyboard(tmaUrl: string, locale: BotLocale): TelegramInlineKeyboard {
+  return {
+    inline_keyboard: [[{ text: openAppButtonLabel(locale), web_app: { url: tmaUrl } }]],
+  };
+}
+
+export function resolveTmaPublicUrl(env: Env): string | null {
+  const explicit = process.env.TMA_PUBLIC_URL?.trim();
+  if (explicit) return explicit.replace(/\/+$/, "");
+
+  const origins = env.CORS_ORIGIN.split(",").map((s) => s.trim()).filter(Boolean);
+  const main = origins.find((o) => !/admin/i.test(o));
+  return main ? main.replace(/\/+$/, "") : origins[0]?.replace(/\/+$/, "") ?? null;
+}

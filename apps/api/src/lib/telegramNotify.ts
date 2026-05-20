@@ -1,0 +1,104 @@
+import { eq } from "drizzle-orm";
+import type { Db } from "../db/client.js";
+import { profiles, users } from "../db/schema.js";
+import type { Env } from "./env.js";
+import {
+  insufficientCreditMessage,
+  normalizeBotLocale,
+  rebalanceSuccessMessage,
+  type BotLocale,
+} from "./telegramBotCopy.js";
+import { resolveTmaPublicUrl, sendTelegramMessage, webAppOpenKeyboard } from "./telegramBot.js";
+
+export type TelegramNotifyContext = {
+  chatId: number;
+  locale: BotLocale;
+};
+
+export async function getTelegramNotifyContext(
+  db: Db,
+  userId: string,
+): Promise<TelegramNotifyContext | null> {
+  const [row] = await db
+    .select({
+      telegramChatId: profiles.telegramChatId,
+      locale: profiles.locale,
+    })
+    .from(profiles)
+    .where(eq(profiles.userId, userId))
+    .limit(1);
+  if (!row?.telegramChatId) return null;
+  return {
+    chatId: Number(row.telegramChatId),
+    locale: normalizeBotLocale(row.locale),
+  };
+}
+
+async function sendToUser(
+  env: Env,
+  ctx: TelegramNotifyContext,
+  userId: string,
+  text: string,
+): Promise<void> {
+  const tmaUrl = resolveTmaPublicUrl(env);
+  const replyMarkup = tmaUrl ? webAppOpenKeyboard(tmaUrl, ctx.locale) : undefined;
+  const result = await sendTelegramMessage(env, {
+    chatId: ctx.chatId,
+    text,
+    replyMarkup,
+  });
+  if (!result.ok) {
+    console.warn("[telegram] sendMessage failed", { userId, error: result.error });
+  }
+}
+
+export async function notifyRebalanceSuccess(
+  env: Env,
+  db: Db,
+  params: {
+    userId: string;
+    label: string | null;
+    chainId: number;
+    nftTokenId: string;
+    txHash?: string;
+  },
+): Promise<void> {
+  const ctx = await getTelegramNotifyContext(db, params.userId);
+  if (!ctx) return;
+  const label = params.label?.trim() || `#${params.nftTokenId}`;
+  const text = rebalanceSuccessMessage(ctx.locale, {
+    label,
+    chainId: params.chainId,
+    nftTokenId: params.nftTokenId,
+    txHash: params.txHash,
+  });
+  await sendToUser(env, ctx, params.userId, text);
+}
+
+export async function notifyInsufficientCredit(env: Env, db: Db, userId: string): Promise<void> {
+  const ctx = await getTelegramNotifyContext(db, userId);
+  if (!ctx) return;
+  await sendToUser(env, ctx, userId, insufficientCreditMessage(ctx.locale));
+}
+
+export async function saveTelegramChatIdForTelegramUser(
+  db: Db,
+  telegramUserId: number,
+  chatId: number,
+): Promise<string | null> {
+  const [u] = await db
+    .select({ id: users.id })
+    .from(users)
+    .where(eq(users.telegramId, telegramUserId))
+    .limit(1);
+  if (!u) return null;
+
+  await db
+    .insert(profiles)
+    .values({ userId: u.id, telegramChatId: chatId })
+    .onConflictDoUpdate({
+      target: profiles.userId,
+      set: { telegramChatId: chatId },
+    });
+  return u.id;
+}

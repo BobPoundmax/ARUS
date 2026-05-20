@@ -19,6 +19,7 @@ import { accountLedgerEntries, positions } from "../db/schema.js";
 import type { Env } from "../lib/env.js";
 import { getTokenMetaForSync } from "../services/positionPerformanceService.js";
 import { getUsdCreditBalance } from "./balance.js";
+import { refreshBillingCreditPaused } from "./creditPause.js";
 
 export type ManualFeeOperation = "collect" | "close" | "rebalance";
 
@@ -118,32 +119,12 @@ export async function enforceRebalanceSolvency(db: Db, userId: string): Promise<
   }
 }
 
+/** Keeps autoRebalance.enabled; pauses cron via profiles.billing_credit_paused. */
 export async function maybeDisableAutoRebalanceOnDebt(
   db: Db,
   row: InferSelectModel<typeof positions>,
 ): Promise<void> {
-  const balance = await getUsdCreditBalance(db, row.userId);
-  if (!creditBalanceIsZeroOrNegative(balance)) return;
-
-  const automation =
-    row.automation && typeof row.automation === "object"
-      ? ({ ...(row.automation as Record<string, unknown>) } as Record<string, unknown>)
-      : {};
-  const prevAuto =
-    automation.autoRebalance && typeof automation.autoRebalance === "object"
-      ? (automation.autoRebalance as Record<string, unknown>)
-      : {};
-  if (prevAuto.enabled !== true) return;
-
-  await db
-    .update(positions)
-    .set({
-      automation: {
-        ...automation,
-        autoRebalance: { ...prevAuto, enabled: false },
-      },
-    })
-    .where(eq(positions.id, row.id));
+  await refreshBillingCreditPaused(db, row.userId);
 }
 
 export type ApplyExternalCollectResult = {

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { accountLedgerEntries, jobs, positions, wallets } from "../src/db/schema.js";
+import { accountLedgerEntries, jobs, positions, profiles, wallets } from "../src/db/schema.js";
 import type { Db } from "../src/db/client.js";
 import { collectParamValuesFromSqlCondition } from "../src/worker/runTick.js";
 
@@ -133,10 +133,16 @@ function updatePositionByCond(state: { positions: MemPos[] }, cond: unknown, val
 /**
  * Minimal in-memory DB for worker tick tests (same table references as Drizzle schema).
  */
+export type MemProfile = {
+  userId: string;
+  billingCreditPaused?: boolean;
+};
+
 export function createTickMemoryDb(init: {
   positions: MemPos[];
   jobs: MemJob[];
   wallets?: MemWallet[];
+  profiles?: MemProfile[];
   /** USD credit balance returned by ledger sum queries (default: positive balance). */
   usdCreditBalance?: string;
 }): Db {
@@ -145,6 +151,10 @@ export function createTickMemoryDb(init: {
     positions: init.positions.map((p) => ({ ...p })),
     jobs: init.jobs.map((j) => ({ ...j })),
     wallets: (init.wallets ?? []).map((w) => ({ ...w })),
+    profiles: (init.profiles ?? []).map((p) => ({
+      userId: p.userId,
+      billingCreditPaused: p.billingCreditPaused ?? false,
+    })),
   };
 
   const api = {
@@ -211,6 +221,30 @@ export function createTickMemoryDb(init: {
               },
             };
           }
+          if (table === profiles) {
+            return {
+              where(cond?: unknown) {
+                const params = collectParamValuesFromSqlCondition(cond).filter(
+                  (p): p is string => typeof p === "string" && uuidRe.test(p),
+                );
+                const extra = extractUuidsFromUnknown(cond);
+                const wanted = new Set([...params, ...extra]);
+                const rows =
+                  wanted.size > 0
+                    ? state.profiles.filter((p) => wanted.has(p.userId))
+                    : state.profiles;
+                return {
+                  limit: async (n: number) => rows.slice(0, n),
+                  then(
+                    onFulfilled?: (v: typeof state.profiles) => unknown,
+                    onRejected?: (e: unknown) => unknown,
+                  ) {
+                    return Promise.resolve(rows).then(onFulfilled ?? ((x) => x), onRejected);
+                  },
+                };
+              },
+            };
+          }
           if (table === accountLedgerEntries) {
             return {
               where(_cond?: unknown) {
@@ -233,7 +267,32 @@ export function createTickMemoryDb(init: {
       };
     },
     insert(table: unknown) {
-      if (table !== jobs) throw new Error("tickMemoryDb: insert only jobs");
+      if (table === profiles) {
+        return {
+          values: (vals: Partial<MemProfile & { telegramChatId?: number }>) => {
+            const existing = state.profiles.find((p) => p.userId === vals.userId);
+            if (existing) {
+              Object.assign(existing, vals);
+            } else {
+              state.profiles.push({
+                userId: vals.userId!,
+                billingCreditPaused: vals.billingCreditPaused ?? false,
+              });
+            }
+            return {
+              onConflictDoUpdate: () => ({
+                then: (fn?: () => unknown) => {
+                  if (fn) fn();
+                  return Promise.resolve();
+                },
+              }),
+              then: (fn?: () => unknown, rej?: (e: unknown) => unknown) =>
+                Promise.resolve().then(fn ?? (() => undefined), rej),
+            };
+          },
+        };
+      }
+      if (table !== jobs) throw new Error("tickMemoryDb: insert only jobs/profiles");
       return {
         values: (vals: Partial<MemJob>) => {
           const row: MemJob = {
@@ -274,7 +333,20 @@ export function createTickMemoryDb(init: {
           }),
         };
       }
-      throw new Error("tickMemoryDb: update only jobs/positions");
+      if (table === profiles) {
+        return {
+          set: (vals: Partial<MemProfile>) => ({
+            where: async (cond: unknown) => {
+              const ids = extractUuidsFromUnknown(cond);
+              const uid = ids.find((id) => state.profiles.some((p) => p.userId === id));
+              if (!uid) return;
+              const row = state.profiles.find((p) => p.userId === uid);
+              if (row) Object.assign(row, vals);
+            },
+          }),
+        };
+      }
+      throw new Error("tickMemoryDb: update only jobs/positions/profiles");
     },
   };
 

@@ -24,6 +24,7 @@ import {
 import { registerAdminRoutes } from "./admin/registerAdminRoutes.js";
 import { registerBillingRoutes } from "./billing/registerBillingRoutes.js";
 import { getUsdCreditBalance } from "./billing/balance.js";
+import { refreshBillingCreditPaused } from "./billing/creditPause.js";
 import {
   applyManualActionFee,
   enforceRebalanceSolvency,
@@ -35,6 +36,8 @@ import { createDb } from "./db/client.js";
 import { syncUserFromTelegramAuth } from "./db/syncUserFromTelegram.js";
 import { ensureBannedAtColumn } from "./db/ensureBannedAt.js";
 import { ensureTelegramUsernameColumn } from "./db/ensureTelegramUsername.js";
+import { ensureBillingCreditPausedColumn } from "./db/ensureBillingCreditPaused.js";
+import { registerTelegramWebhookRoutes } from "./routes/telegramWebhook.js";
 import { loadEnv } from "./lib/env.js";
 import { PROD_CORS_ORIGINS } from "./lib/prodOrigins.js";
 import { signSession } from "./lib/jwt.js";
@@ -94,6 +97,7 @@ if (process.env.RUN_MIGRATIONS === "1") {
 }
 await ensureBannedAtColumn(env.DATABASE_URL);
 await ensureTelegramUsernameColumn(env.DATABASE_URL);
+await ensureBillingCreditPausedColumn(env.DATABASE_URL);
 const db = createDb(env);
 const existingNetworks = await db.select({ chainId: networks.chainId }).from(networks);
 if (existingNetworks.length === 0) {
@@ -231,6 +235,7 @@ const cookieOpts = {
 
 const requireAdmin = makeRequireAdmin();
 registerAdminRoutes(app, { db, env, requireUser, requireAdmin, cookieOpts });
+registerTelegramWebhookRoutes(app, { db, env });
 
 app.get("/health", async () => ({ ok: true, service: "arus-api" }));
 
@@ -263,13 +268,14 @@ app.post("/auth/telegram", async (req, reply) => {
 app.get("/me", { preHandler: requireUser }, async (req) => {
   const [p] = await db.select().from(profiles).where(eq(profiles.userId, req.userId!)).limit(1);
   const w = await getActiveWalletForUser(req.userId!);
+  const pauseRefresh = await refreshBillingCreditPaused(db, req.userId!);
   const usdCreditBalance = await getUsdCreditBalance(db, req.userId!);
   return {
     profile: p ?? null,
     wallet: w
       ? { mode: w.mode, executorAddress: w.executorAddress }
       : null,
-    billing: { usdCreditBalance },
+    billing: { usdCreditBalance, creditPaused: pauseRefresh.paused },
   };
 });
 
@@ -952,6 +958,14 @@ app.patch("/positions/:id", { preHandler: requireUser }, async (req, reply) => {
     if (ar && typeof ar === "object" && (ar as { enabled?: boolean }).enabled === true) {
       if (!(await userCanAutoRebalance(db, req.userId!, id))) {
         return reply.status(400).send({ error: "auto_rebalance_requires_delegation_or_pk" });
+      }
+      try {
+        await enforceRebalanceSolvency(db, req.userId!);
+      } catch (e) {
+        if (e instanceof InsufficientCreditForRebalanceError) {
+          return reply.status(402).send({ error: e.code });
+        }
+        throw e;
       }
     }
   }

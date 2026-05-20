@@ -110,6 +110,27 @@ test("enqueueAutoRebalanceSyncJobs inserts only enabled active positions and ded
   assert.equal(db._state.jobs.length, 1);
 });
 
+test("enqueueAutoRebalanceSyncJobs skips billing_credit_paused users", async () => {
+  const positions: MemPos[] = [
+    {
+      id: PID1,
+      userId: UID1,
+      chainId: 8453,
+      nftTokenId: "1",
+      status: "active",
+      automation: { autoRebalance: baseAuto },
+    },
+  ];
+  const db = createTickMemoryDb({
+    positions,
+    jobs: [],
+    profiles: [{ userId: UID1, billingCreditPaused: true }],
+  });
+  const n = await enqueueAutoRebalanceSyncJobs(db);
+  assert.equal(n, 0);
+  assert.equal(db._state.jobs.length, 0);
+});
+
 test("runWorkerTick: unsupported job keeps pending and increments attempts", async () => {
   const job: MemJob = {
     id: JOB_UNSUPPORTED,

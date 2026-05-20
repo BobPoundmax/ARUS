@@ -196,6 +196,20 @@ button:not(.primary) {
   padding: 1rem;
 }
 
+.billing-paused-banner {
+  margin: 0 0 0.75rem;
+  padding: 0.65rem 0.85rem;
+  border-radius: 0.5rem;
+  border: 1px solid var(--arus-border);
+  background: var(--arus-accent-subtle);
+  font-size: 0.875rem;
+}
+
+.billing-paused-banner a {
+  color: var(--arus-accent);
+  font-weight: 600;
+}
+
 .card {
   background: var(--arus-surface);
   border-radius: 0.5rem;

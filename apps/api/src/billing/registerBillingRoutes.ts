@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { Db } from "../db/client.js";
 import { accountLedgerEntries, depositIntents } from "../db/schema.js";
 import type { Env } from "../lib/env.js";
+import { refreshBillingCreditPaused } from "./creditPause.js";
 import { isBillingConfigured } from "./billingEnv.js";
 import { getBillingCurrencyOptions, invalidateBillingCurrencyOptionsCache } from "./currencyOptions.js";
 import { resolveEffectiveMinTopUpUsdForPayCurrency } from "./effectiveMinTopUpUsd.js";
@@ -227,6 +228,8 @@ export function registerBillingRoutes(
 
     const npStatus = npPaymentStatusFromBody(req.body) ?? "";
 
+    let creditedUserId: string | null = null;
+
     await db.transaction(async (tx) => {
       const [intent] = await tx
         .select()
@@ -242,6 +245,7 @@ export function registerBillingRoutes(
       const now = new Date();
 
       if (npStatus === "finished") {
+        creditedUserId = intent.userId;
         const creditStr = String(intent.expectedUsdCredit);
         await tx
           .insert(accountLedgerEntries)
@@ -298,6 +302,10 @@ export function registerBillingRoutes(
         })
         .where(eq(depositIntents.id, intent.id));
     });
+
+    if (creditedUserId) {
+      await refreshBillingCreditPaused(db, creditedUserId);
+    }
 
     return { ok: true };
   });

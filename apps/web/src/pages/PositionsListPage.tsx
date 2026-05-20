@@ -572,6 +572,9 @@ export function PositionsListPage() {
   const getAutoRebalancePatchErrorMessage = useCallback(
     (error: unknown) => {
       const msg = error instanceof Error ? error.message : "";
+      if (msg === "insufficient_credit_for_rebalance") {
+        return t("positions.list.autoRebalanceInsufficientCredit");
+      }
       if (msg === "auto_rebalance_requires_pk_wallet" || msg === "auto_rebalance_requires_delegation_or_pk") {
         return t("positions.list.autoRebalanceDelegationRequired");
       }

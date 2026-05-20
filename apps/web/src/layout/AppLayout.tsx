@@ -53,6 +53,7 @@ export function AppLayout() {
   const [chainId, setChainId] = useState(DEFAULT_CHAIN_ID);
   const [nativeWei, setNativeWei] = useState<string | null>(null);
   const [usdCreditBalance, setUsdCreditBalance] = useState<string | null>(null);
+  const [billingCreditPaused, setBillingCreditPaused] = useState(false);
   const [executorAddress, setExecutorAddress] = useState<string | null>(null);
   const [balanceState, setBalanceState] = useState<"loading" | "ready" | "no_wallet" | "error">(
     "loading",
@@ -90,9 +91,10 @@ export function AppLayout() {
         const me = (await meRes.json()) as {
           profile?: { uiDefaultChainId?: number } | null;
           wallet?: { mode: string; executorAddress: string } | null;
-          billing?: { usdCreditBalance: string };
+          billing?: { usdCreditBalance: string; creditPaused?: boolean };
         };
         setUsdCreditBalance(me.billing?.usdCreditBalance ?? null);
+        setBillingCreditPaused(me.billing?.creditPaused === true);
         const selectedChainIdRaw = me.profile?.uiDefaultChainId ?? DEFAULT_CHAIN_ID;
         const selectedChainId = isSupportedChainId(selectedChainIdRaw, supportedChainIds)
           ? selectedChainIdRaw
@@ -319,6 +321,12 @@ export function AppLayout() {
         </div>
       </div>
       <main className="app-main">
+        {billingCreditPaused ? (
+          <div className="billing-paused-banner" role="status">
+            {t("positions.list.billingCreditPausedBanner")}{" "}
+            <Link to="/billing">{t("header.topUpButton")}</Link>
+          </div>
+        ) : null}
         <Outlet context={{ chainId }} />
       </main>
       <div style={{ padding: "0.75rem 1rem", fontSize: "0.75rem" }} className="muted">

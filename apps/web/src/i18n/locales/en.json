@@ -127,6 +127,8 @@
       "autoSettingsInvalid": "Ticks below price, ticks above price, and buffer must be non-negative integers.",
       "autoSettingsSaved": "Auto-rebalance settings saved.",
       "autoRebalancePkRequired": "Auto-rebalance requires an imported private-key wallet. Connect a PK wallet in Settings, then try again.",
+      "autoRebalanceInsufficientCredit": "USD credit balance is empty or negative. Top up in Billing before enabling auto-rebalance.",
+      "billingCreditPausedBanner": "Auto-rebalance is paused — your USD credit balance is too low. Top up in Billing.",
       "autoRebalanceDelegationRequired": "Enable auto-rebalance by signing delegation grants in your wallet (WalletConnect), or import a PK wallet in Settings.",
       "autoRebalanceDelegateNotDeployed": "Auto-rebalance delegation is not deployed on this network yet.",
       "autoRebalanceDelegationGrantsFailed": "Could not verify delegation grants. Ensure the pool has USDC/USDT and try again.",
