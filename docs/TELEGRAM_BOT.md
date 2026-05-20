@@ -13,19 +13,39 @@ BotFather does **not** expose a “webhook URL” field. Webhooks are registered
 
 After the API is deployed with HTTPS:
 
-1. Set env on the **API Web Service**:
-   - `TELEGRAM_WEBHOOK_SECRET` — random string (16+ chars), used in the URL path
+1. Set env on the **API Web Service** only (not Cron, not static sites):
+   - `TELEGRAM_BOT_TOKEN` — from BotFather (same token as for Mini App `initData`)
+   - `TELEGRAM_WEBHOOK_SECRET` — **you invent this** (random 16+ chars); not from BotFather
    - `TMA_PUBLIC_URL` — HTTPS Mini App URL for the “Open ARUS” button (optional if `CORS_ORIGIN` lists the main TMA host)
 
-2. Register the webhook once:
+2. **Redeploy** the API after changing env. On startup, logs should **not** show `TELEGRAM_WEBHOOK_SECRET is unset`.
+
+3. Register the webhook once (secret in URL must match Render env exactly).
+
+   Use **POST** with JSON body. The Bot API path must include the literal prefix **`bot`** before the token.
+
+   | Wrong (404 Not Found) | Correct |
+   |----------------------|---------|
+   | `https://api.telegram.org/<TOKEN>/setWebhook` | `https://api.telegram.org/bot<TOKEN>/setWebhook` |
+
+   Example for production API host:
 
 ```bash
 curl -sS -X POST "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/setWebhook" \
   -H "Content-Type: application/json" \
-  -d "{\"url\":\"https://<api-host>/telegram/webhook/<TELEGRAM_WEBHOOK_SECRET>\"}"
+  -d "{\"url\":\"https://arus-api-7tzm.onrender.com/telegram/webhook/<TELEGRAM_WEBHOOK_SECRET>\"}"
 ```
 
-3. Verify:
+   PowerShell:
+
+```powershell
+$token = "<TELEGRAM_BOT_TOKEN>"
+$secret = "<TELEGRAM_WEBHOOK_SECRET>"
+$body = @{ url = "https://arus-api-7tzm.onrender.com/telegram/webhook/$secret" } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri "https://api.telegram.org/bot$token/setWebhook" -ContentType "application/json" -Body $body
+```
+
+4. Verify:
 
 ```bash
 curl -sS "https://api.telegram.org/bot<TELEGRAM_BOT_TOKEN>/getWebhookInfo"

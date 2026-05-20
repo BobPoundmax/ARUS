@@ -3,8 +3,8 @@ import { eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { profiles } from "../db/schema.js";
 import type { Env } from "../lib/env.js";
-import { welcomeMessage, normalizeBotLocale } from "../lib/telegramBotCopy.js";
-import { resolveTmaPublicUrl, sendTelegramMessage, webAppOpenKeyboard } from "../lib/telegramBot.js";
+import { normalizeBotLocale } from "../lib/telegramBotCopy.js";
+import { sendWelcomeToChat } from "../lib/telegramBot.js";
 import { saveTelegramChatIdForTelegramUser } from "../lib/telegramNotify.js";
 import { syncUserFromTelegramAuth } from "../db/syncUserFromTelegram.js";
 
@@ -19,8 +19,8 @@ type TelegramUpdate = {
 
 function isStartCommand(text: string | undefined): boolean {
   if (!text) return false;
-  const t = text.trim();
-  return t === "/start" || t.startsWith("/start ");
+  const first = text.trim().split(/\s+/)[0] ?? "";
+  return first === "/start" || first.startsWith("/start@");
 }
 
 export function registerTelegramWebhookRoutes(
@@ -29,13 +29,37 @@ export function registerTelegramWebhookRoutes(
 ): void {
   const { db, env } = deps;
   const secret = process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
-  if (!secret) return;
+  if (!secret) {
+    app.log.warn(
+      "TELEGRAM_WEBHOOK_SECRET is unset — bot /start and incoming messages are disabled. " +
+        "Add it to the API Web Service env, redeploy, then call setWebhook (see docs/TELEGRAM_BOT.md).",
+    );
+    return;
+  }
+
+  app.log.info(
+    "Telegram webhook route active at POST /telegram/webhook/<TELEGRAM_WEBHOOK_SECRET>",
+  );
 
   app.post(`/telegram/webhook/${secret}`, async (req, reply) => {
     const update = req.body as TelegramUpdate;
     const msg = update.message;
     const fromId = msg?.from?.id;
     const chatId = msg?.chat?.id;
+    const messageText = msg?.text;
+    const startCmd = isStartCommand(messageText);
+
+    req.log.info(
+      {
+        hasMessage: !!msg,
+        messageTextPrefix: messageText?.slice(0, 32) ?? null,
+        startCmd,
+        hasFromId: !!fromId,
+        hasChatId: chatId !== undefined,
+      },
+      "telegram_webhook_update",
+    );
+
     if (!fromId || chatId === undefined) {
       return reply.status(200).send({ ok: true });
     }
@@ -45,11 +69,10 @@ export function registerTelegramWebhookRoutes(
       username: msg.from?.username,
       first_name: msg.from?.first_name,
     });
-    if (sync.ok) {
-      await saveTelegramChatIdForTelegramUser(db, fromId, chatId);
-    }
 
-    if (!isStartCommand(msg?.text)) {
+    await saveTelegramChatIdForTelegramUser(db, fromId, chatId);
+
+    if (!startCmd) {
       return reply.status(200).send({ ok: true });
     }
 
@@ -64,15 +87,12 @@ export function registerTelegramWebhookRoutes(
     }
 
     const botLocale = normalizeBotLocale(locale);
-    const text = welcomeMessage(botLocale);
-    const tmaUrl = resolveTmaPublicUrl(env);
-    const replyMarkup = tmaUrl ? webAppOpenKeyboard(tmaUrl, botLocale) : undefined;
+    const result = await sendWelcomeToChat(env, { chatId, locale: botLocale });
+    req.log.info(
+      { sendOk: result.ok, error: result.ok ? null : result.error },
+      "telegram_webhook_welcome_sent",
+    );
 
-    const result = await sendTelegramMessage(env, {
-      chatId,
-      text,
-      replyMarkup,
-    });
     if (!result.ok) {
       req.log.warn({ error: result.error, chatId }, "telegram_welcome_failed");
     }

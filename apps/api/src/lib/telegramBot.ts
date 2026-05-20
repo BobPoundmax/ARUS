@@ -1,5 +1,5 @@
 import type { Env } from "./env.js";
-import { openAppButtonLabel, type BotLocale } from "./telegramBotCopy.js";
+import { openAppButtonLabel, welcomeMessage, type BotLocale } from "./telegramBotCopy.js";
 
 export type TelegramInlineKeyboard = {
   inline_keyboard: Array<Array<{ text: string; web_app?: { url: string }; url?: string }>>;
@@ -54,4 +54,20 @@ export function resolveTmaPublicUrl(env: Env): string | null {
   const origins = env.CORS_ORIGIN.split(",").map((s) => s.trim()).filter(Boolean);
   const main = origins.find((o) => !/admin/i.test(o));
   return main ? main.replace(/\/+$/, "") : origins[0]?.replace(/\/+$/, "") ?? null;
+}
+
+/** Sends welcome text; retries without Web App button if Telegram rejects inline keyboard. */
+export async function sendWelcomeToChat(
+  env: Env,
+  params: { chatId: number; locale: BotLocale },
+): Promise<SendTelegramMessageResult> {
+  const text = welcomeMessage(params.locale);
+  const tmaUrl = resolveTmaPublicUrl(env);
+  const replyMarkup = tmaUrl ? webAppOpenKeyboard(tmaUrl, params.locale) : undefined;
+
+  let result = await sendTelegramMessage(env, { chatId: params.chatId, text, replyMarkup });
+  if (!result.ok && replyMarkup) {
+    result = await sendTelegramMessage(env, { chatId: params.chatId, text });
+  }
+  return result;
 }
