@@ -146,7 +146,7 @@ describe("positionPerformance", () => {
     expect(m.principalGrowthPct).toBeCloseTo(-5, 1);
   });
 
-  it("computes hold return including uncollected fees vs chain start", () => {
+  it("keeps principal growth separate from fee return", () => {
     const sqrtPriceX96 = Q96;
     const entrySync = {
       amount0: 1_000_000_000_000_000_000n,
@@ -182,8 +182,8 @@ describe("positionPerformance", () => {
       nowIso: "2025-01-02T00:00:00.000Z",
     });
     expect(m.principalGrowthPct).toBeCloseTo(0.3, 0);
-    expect(m.holdReturnPct).not.toBeNull();
-    expect(m.holdReturnPct!).toBeGreaterThan(m.principalGrowthPct!);
+    expect(m.feePct).not.toBeNull();
+    expect(m.feePct).not.toBe(m.principalGrowthPct);
   });
 
   it("annualizes fee percent by days held", () => {

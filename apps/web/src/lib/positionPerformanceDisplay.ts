@@ -19,8 +19,7 @@ export function formatChainArpLabel(value: number | null, digits = 0): string {
   return `chain ARP ${value.toFixed(digits)}%`;
 }
 
-export function resolveHoldReturnPct(perf: PositionPerformanceDto): number | null {
-  if (perf.holdReturnPct != null) return perf.holdReturnPct;
+export function resolvePrincipalGrowthPct(perf: PositionPerformanceDto): number | null {
   if (perf.principalGrowthPct != null) return perf.principalGrowthPct;
   return perf.ilPct ?? null;
 }
@@ -28,18 +27,18 @@ export function resolveHoldReturnPct(perf: PositionPerformanceDto): number | nul
 export function performancePairText(perf: PositionPerformanceDto | null | undefined): {
   volumeText: string;
   feeText: string;
-  holdReturnPct: number | null;
+  principalGrowthPct: number | null;
 } {
   if (!perf) {
-    return { volumeText: "—", feeText: "—", holdReturnPct: null };
+    return { volumeText: "—", feeText: "—", principalGrowthPct: null };
   }
   if (!perf.hasUsd) {
-    return { volumeText: "—", feeText: "—", holdReturnPct: null };
+    return { volumeText: "—", feeText: "—", principalGrowthPct: null };
   }
-  const holdReturnPct = resolveHoldReturnPct(perf);
+  const principalGrowthPct = resolvePrincipalGrowthPct(perf);
   return {
-    volumeText: formatSignedPct(holdReturnPct),
+    volumeText: formatSignedPct(principalGrowthPct),
     feeText: formatSignedPct(perf.feePct),
-    holdReturnPct,
+    principalGrowthPct,
   };
 }

@@ -134,7 +134,7 @@
       "autoRebalanceDelegationGrantsFailed": "Could not verify delegation grants. Ensure the pool has USDC/USDT and try again.",
       "autoRebalanceDelegationConfirm": "You will sign limited approvals so ARUS can rebalance this position when price leaves the range. Caps are 4× total position value in each token. You can revoke in your wallet anytime.",
       "autoRebalanceDelegationSigning": "Sign delegation grants in your wallet…",
-      "performanceHint": "Total position vs chain start (green/red) / cumulative fees vs chain start (green). ARP = fees annualized vs chain start. USD metrics require USDC or USDT in the pair."
+      "performanceHint": "Position volume change vs chain start (green/red) / cumulative fees vs chain start (green). ARP = fees annualized vs chain start. USD metrics require USDC or USDT in the pair."
     },
     "new": {
       "title": "Create position",

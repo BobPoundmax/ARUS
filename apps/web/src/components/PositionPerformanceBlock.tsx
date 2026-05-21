@@ -15,10 +15,10 @@ export function PositionPerformanceBlock({ performance, autoEnabled }: Props) {
   const { t } = useTranslation();
   if (!autoEnabled) return null;
 
-  const { volumeText, feeText, holdReturnPct } = performancePairText(performance);
+  const { volumeText, feeText, principalGrowthPct } = performancePairText(performance);
   const hasUsd = performance?.hasUsd ?? false;
-  const volumePositive = hasUsd && holdReturnPct != null && holdReturnPct > 0;
-  const volumeNegative = hasUsd && holdReturnPct != null && holdReturnPct < 0;
+  const volumePositive = hasUsd && principalGrowthPct != null && principalGrowthPct > 0;
+  const volumeNegative = hasUsd && principalGrowthPct != null && principalGrowthPct < 0;
   const feePositive = hasUsd && performance?.feePct != null && performance.feePct >= 0;
   const chainArp = formatChainArpLabel(performance?.chainFeeApr ?? null);
 
