@@ -59,7 +59,10 @@ export type TokenMeta = {
 export type ComputedPerformance = {
   hasUsd: boolean;
   ilPct: number | null;
+  /** Liquidity-only change vs chain start (excludes uncollected fees). */
   principalGrowthPct: number | null;
+  /** Total position value (liquidity + uncollected fees) vs chain start. */
+  holdReturnPct: number | null;
   feePct: number | null;
   feeApr: number | null;
   chainFeeApr: number | null;
@@ -294,6 +297,7 @@ export function computePerformanceMetrics(params: {
       hasUsd: false,
       ilPct: null,
       principalGrowthPct: null,
+      holdReturnPct: null,
       feePct: null,
       feeApr: null,
       chainFeeApr: null,
@@ -307,6 +311,9 @@ export function computePerformanceMetrics(params: {
   const principalGrowthPct = pctFromUsdDelta(subUsd(principal, chainStartUsd), chainStartUsd);
 
   const uncollected = feesUncollectedUsdFromSync(sync, meta);
+  const totalPosition =
+    uncollected !== null ? addUsd(principal, uncollected) : principal;
+  const holdReturnPct = pctFromUsdDelta(subUsd(totalPosition, chainStartUsd), chainStartUsd);
   const ledgerCollected = ledger?.feesCollectedUsd ?? zeroUsd();
   const chainCollected = chain?.chainFeesCollectedUsd ?? zeroUsd();
   const totalFees =
@@ -331,6 +338,7 @@ export function computePerformanceMetrics(params: {
     hasUsd: true,
     ilPct,
     principalGrowthPct,
+    holdReturnPct,
     feePct,
     feeApr,
     chainFeeApr,

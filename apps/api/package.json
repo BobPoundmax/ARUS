@@ -4,7 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "dev": "tsx watch src/server.ts",
+    "dev": "npm run build -w @arus/domain && tsx watch src/server.ts",
     "build": "npm run build -w @arus/contracts && npm run build -w @arus/domain && tsc -p tsconfig.build.json",
     "start": "node dist/server.js",
     "db:generate": "drizzle-kit generate",

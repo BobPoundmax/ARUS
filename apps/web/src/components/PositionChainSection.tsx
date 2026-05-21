@@ -88,7 +88,9 @@ export function PositionChainSection({ automation, performance }: Props) {
               <td>{formatUsdRational(seg.startUsd)}</td>
               <td>{formatUsdRational(seg.endUsd)}</td>
               <td>
-                {seg.endedAt !== null ? formatSignedPct(seg.ilPctAtClose) : "—"}
+                {seg.endedAt !== null
+                  ? formatSignedPct(seg.ilPctAtClose)
+                  : formatSignedPct(performance?.ilPct ?? null)}
               </td>
               <td>{formatUsdRational(seg.feesEarnedUsd)}</td>
               <td>{seg.feeApr !== null ? formatArpLabel(seg.feeApr) : "—"}</td>

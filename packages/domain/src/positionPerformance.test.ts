@@ -146,6 +146,46 @@ describe("positionPerformance", () => {
     expect(m.principalGrowthPct).toBeCloseTo(-5, 1);
   });
 
+  it("computes hold return including uncollected fees vs chain start", () => {
+    const sqrtPriceX96 = Q96;
+    const entrySync = {
+      amount0: 1_000_000_000_000_000_000n,
+      amount1: 2_000_000n,
+      uncollectedFees0: 0n,
+      uncollectedFees1: 0n,
+      tokensOwed0: 0n,
+      tokensOwed1: 0n,
+      sqrtPriceX96,
+    };
+    const currentSync = {
+      ...entrySync,
+      amount0: (entrySync.amount0 * 1003n) / 1000n,
+      amount1: (entrySync.amount1 * 1003n) / 1000n,
+      uncollectedFees0: 0n,
+      uncollectedFees1: 20_000n,
+      tokensOwed0: 0n,
+      tokensOwed1: 0n,
+    };
+    const baseline = buildBaselineFromSync(
+      entrySync,
+      { token0: "0xa", token1: "0xb" },
+      meta,
+      "2025-01-01T00:00:00.000Z",
+    );
+    const chain = initialChain("5140256", baseline.usd, "2025-01-01T00:00:00.000Z");
+    const m = computePerformanceMetrics({
+      baseline,
+      ledger: initialLedger(),
+      chain,
+      sync: currentSync,
+      meta,
+      nowIso: "2025-01-02T00:00:00.000Z",
+    });
+    expect(m.principalGrowthPct).toBeCloseTo(0.3, 0);
+    expect(m.holdReturnPct).not.toBeNull();
+    expect(m.holdReturnPct!).toBeGreaterThan(m.principalGrowthPct!);
+  });
+
   it("annualizes fee percent by days held", () => {
     expect(annualizeFeePct(10, 365)).toBeCloseTo(10, 5);
     expect(annualizeFeePct(10, 182.5)).toBeCloseTo(20, 5);

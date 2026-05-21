@@ -19,18 +19,27 @@ export function formatChainArpLabel(value: number | null, digits = 0): string {
   return `chain ARP ${value.toFixed(digits)}%`;
 }
 
+export function resolveHoldReturnPct(perf: PositionPerformanceDto): number | null {
+  if (perf.holdReturnPct != null) return perf.holdReturnPct;
+  if (perf.principalGrowthPct != null) return perf.principalGrowthPct;
+  return perf.ilPct ?? null;
+}
+
 export function performancePairText(perf: PositionPerformanceDto | null | undefined): {
   volumeText: string;
   feeText: string;
+  holdReturnPct: number | null;
 } {
   if (!perf) {
-    return { volumeText: "—", feeText: "—" };
+    return { volumeText: "—", feeText: "—", holdReturnPct: null };
   }
   if (!perf.hasUsd) {
-    return { volumeText: "—", feeText: "—" };
+    return { volumeText: "—", feeText: "—", holdReturnPct: null };
   }
+  const holdReturnPct = resolveHoldReturnPct(perf);
   return {
-    volumeText: formatSignedPct(perf.principalGrowthPct),
+    volumeText: formatSignedPct(holdReturnPct),
     feeText: formatSignedPct(perf.feePct),
+    holdReturnPct,
   };
 }
