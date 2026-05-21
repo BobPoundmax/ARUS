@@ -59,6 +59,7 @@ export type TokenMeta = {
 export type ComputedPerformance = {
   hasUsd: boolean;
   ilPct: number | null;
+  principalGrowthPct: number | null;
   feePct: number | null;
   feeApr: number | null;
   chainFeeApr: number | null;
@@ -292,6 +293,7 @@ export function computePerformanceMetrics(params: {
     return {
       hasUsd: false,
       ilPct: null,
+      principalGrowthPct: null,
       feePct: null,
       feeApr: null,
       chainFeeApr: null,
@@ -302,6 +304,7 @@ export function computePerformanceMetrics(params: {
   const hodl = baseline ? hodlUsdFromBaseline(baseline, meta, sync.sqrtPriceX96) : null;
   const ilPct =
     hodl !== null ? pctFromUsdDelta(subUsd(principal, hodl), baselineUsd) : null;
+  const principalGrowthPct = pctFromUsdDelta(subUsd(principal, chainStartUsd), chainStartUsd);
 
   const uncollected = feesUncollectedUsdFromSync(sync, meta);
   const ledgerCollected = ledger?.feesCollectedUsd ?? zeroUsd();
@@ -327,6 +330,7 @@ export function computePerformanceMetrics(params: {
   return {
     hasUsd: true,
     ilPct,
+    principalGrowthPct,
     feePct,
     feeApr,
     chainFeeApr,

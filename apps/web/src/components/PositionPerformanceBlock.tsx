@@ -15,9 +15,12 @@ export function PositionPerformanceBlock({ performance, autoEnabled }: Props) {
   const { t } = useTranslation();
   if (!autoEnabled) return null;
 
-  const { ilText, feeText } = performancePairText(performance);
+  const { volumeText, feeText } = performancePairText(performance);
   const hasUsd = performance?.hasUsd ?? false;
-  const ilNegative = hasUsd && performance?.ilPct != null && performance.ilPct < 0;
+  const volumePositive =
+    hasUsd && performance?.principalGrowthPct != null && performance.principalGrowthPct > 0;
+  const volumeNegative =
+    hasUsd && performance?.principalGrowthPct != null && performance.principalGrowthPct < 0;
   const feePositive = hasUsd && performance?.feePct != null && performance.feePct >= 0;
   const chainArp = formatChainArpLabel(performance?.chainFeeApr ?? null);
 
@@ -25,9 +28,17 @@ export function PositionPerformanceBlock({ performance, autoEnabled }: Props) {
     <div className="position-performance" title={t("positions.list.performanceHint")}>
       <div className="position-performance-pair">
         <span
-          className={ilNegative ? "performance-negative" : hasUsd ? "performance-neutral" : "muted"}
+          className={
+            volumePositive
+              ? "performance-positive"
+              : volumeNegative
+                ? "performance-negative"
+                : hasUsd
+                  ? "performance-neutral"
+                  : "muted"
+          }
         >
-          {ilText}
+          {volumeText}
         </span>
         <span className="position-performance-sep">/</span>
         <span

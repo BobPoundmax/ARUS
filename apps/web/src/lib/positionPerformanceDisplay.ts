@@ -20,17 +20,17 @@ export function formatChainArpLabel(value: number | null, digits = 0): string {
 }
 
 export function performancePairText(perf: PositionPerformanceDto | null | undefined): {
-  ilText: string;
+  volumeText: string;
   feeText: string;
 } {
   if (!perf) {
-    return { ilText: "—", feeText: "—" };
+    return { volumeText: "—", feeText: "—" };
   }
   if (!perf.hasUsd) {
-    return { ilText: "—", feeText: "—" };
+    return { volumeText: "—", feeText: "—" };
   }
   return {
-    ilText: formatSignedPct(perf.ilPct),
+    volumeText: formatSignedPct(perf.principalGrowthPct),
     feeText: formatSignedPct(perf.feePct),
   };
 }

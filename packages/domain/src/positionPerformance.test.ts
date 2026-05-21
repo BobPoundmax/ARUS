@@ -5,6 +5,7 @@ import {
   buildBaselineFromSync,
   computePerformanceMetrics,
   daysBetween,
+  initialChain,
   initialLedger,
   pctFromUsdDelta,
   simplifyRational,
@@ -45,6 +46,104 @@ describe("positionPerformance", () => {
     });
     expect(m.hasUsd).toBe(true);
     expect(m.ilPct).toBe(0);
+    expect(m.principalGrowthPct).toBe(0);
+  });
+
+  it("computes zero principal growth when volume matches chain start", () => {
+    const sqrtPriceX96 = Q96;
+    const sync = {
+      amount0: 1_000_000_000_000_000_000n,
+      amount1: 2_000_000n,
+      uncollectedFees0: 0n,
+      uncollectedFees1: 0n,
+      tokensOwed0: 0n,
+      tokensOwed1: 0n,
+      sqrtPriceX96,
+    };
+    const baseline = buildBaselineFromSync(
+      sync,
+      { token0: "0xa", token1: "0xb" },
+      meta,
+      "2025-01-01T00:00:00.000Z",
+    );
+    const chain = initialChain("100", baseline.usd, "2025-01-01T00:00:00.000Z");
+    const m = computePerformanceMetrics({
+      baseline,
+      ledger: initialLedger(),
+      chain,
+      sync,
+      meta,
+      nowIso: "2025-01-02T00:00:00.000Z",
+    });
+    expect(m.principalGrowthPct).toBe(0);
+  });
+
+  it("computes positive principal growth vs chain start", () => {
+    const sqrtPriceX96 = Q96;
+    const entrySync = {
+      amount0: 1_000_000_000_000_000_000n,
+      amount1: 2_000_000n,
+      uncollectedFees0: 0n,
+      uncollectedFees1: 0n,
+      tokensOwed0: 0n,
+      tokensOwed1: 0n,
+      sqrtPriceX96,
+    };
+    const grownSync = {
+      ...entrySync,
+      amount0: (entrySync.amount0 * 105n) / 100n,
+      amount1: (entrySync.amount1 * 105n) / 100n,
+    };
+    const baseline = buildBaselineFromSync(
+      entrySync,
+      { token0: "0xa", token1: "0xb" },
+      meta,
+      "2025-01-01T00:00:00.000Z",
+    );
+    const chain = initialChain("100", baseline.usd, "2025-01-01T00:00:00.000Z");
+    const m = computePerformanceMetrics({
+      baseline,
+      ledger: initialLedger(),
+      chain,
+      sync: grownSync,
+      meta,
+      nowIso: "2025-01-02T00:00:00.000Z",
+    });
+    expect(m.principalGrowthPct).toBeCloseTo(5, 1);
+  });
+
+  it("computes negative principal growth vs chain start", () => {
+    const sqrtPriceX96 = Q96;
+    const entrySync = {
+      amount0: 1_000_000_000_000_000_000n,
+      amount1: 2_000_000n,
+      uncollectedFees0: 0n,
+      uncollectedFees1: 0n,
+      tokensOwed0: 0n,
+      tokensOwed1: 0n,
+      sqrtPriceX96,
+    };
+    const shrunkSync = {
+      ...entrySync,
+      amount0: (entrySync.amount0 * 95n) / 100n,
+      amount1: (entrySync.amount1 * 95n) / 100n,
+    };
+    const baseline = buildBaselineFromSync(
+      entrySync,
+      { token0: "0xa", token1: "0xb" },
+      meta,
+      "2025-01-01T00:00:00.000Z",
+    );
+    const chain = initialChain("100", baseline.usd, "2025-01-01T00:00:00.000Z");
+    const m = computePerformanceMetrics({
+      baseline,
+      ledger: initialLedger(),
+      chain,
+      sync: shrunkSync,
+      meta,
+      nowIso: "2025-01-02T00:00:00.000Z",
+    });
+    expect(m.principalGrowthPct).toBeCloseTo(-5, 1);
   });
 
   it("annualizes fee percent by days held", () => {
