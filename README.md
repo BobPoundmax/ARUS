@@ -60,6 +60,10 @@ curl -sS -X POST "https://<your-api-host>/internal/worker/tick" \
 
 Optionally set `WORKER_POLL_MS` on the API service for in-process polling (not reliable on sleeping free tiers — prefer Cron). See [docs/RENDER_CRON.md](docs/RENDER_CRON.md) for the auto-rebalance worker flow.
 
+### WC auto-rebalance on Base (delegate)
+
+Code is in the repo; production requires deploy per chain + `WC_AUTO_REBALANCE_CHAIN_IDS` allowlist (`REBALANCE_DELEGATE_ADDRESS_<chainId>`, `REBALANCE_RELAYER_PRIVATE_KEY`). Checklist: [docs/DEPLOY_WC_DELEGATION.md](docs/DEPLOY_WC_DELEGATION.md). Base-only steps: [docs/DEPLOY_WC_DELEGATION_BASE.md](docs/DEPLOY_WC_DELEGATION_BASE.md).
+
 ### Legal checklist
 
 See [docs/LEGAL.md](docs/LEGAL.md).

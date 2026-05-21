@@ -1,6 +1,8 @@
 import { and, desc, eq, isNull } from "drizzle-orm";
 import type { Db } from "../db/client.js";
 import { positionDelegations, wallets } from "../db/schema.js";
+import type { Env } from "./env.js";
+import { isWcAutoRebalanceEnabledForChain } from "./wcAutoRebalancePolicy.js";
 
 /** Latest non-revoked wallet must be PK with ciphertext for server-side auto-rebalance. */
 export async function userHasActivePkWallet(db: Db, userId: string): Promise<boolean> {
@@ -22,12 +24,15 @@ export async function positionHasActiveDelegation(db: Db, positionId: string): P
   return !!row;
 }
 
-/** PK wallet or active WC delegation for this position. */
+/** PK wallet or active WC delegation for this position (WC only on allowlisted chains). */
 export async function userCanAutoRebalance(
   db: Db,
+  env: Env,
   userId: string,
   positionId: string,
+  chainId: number,
 ): Promise<boolean> {
   if (await userHasActivePkWallet(db, userId)) return true;
+  if (!isWcAutoRebalanceEnabledForChain(chainId, env)) return false;
   return positionHasActiveDelegation(db, positionId);
 }

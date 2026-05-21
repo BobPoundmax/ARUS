@@ -143,6 +143,15 @@ export const accountLedgerEntries = pgTable("account_ledger_entries", {
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
 });
 
+/** Native token USD price per chain (refreshed at worker tick). */
+export const nativeUsdRates = pgTable("native_usd_rates", {
+  chainId: integer("chain_id").primaryKey(),
+  nativeSymbol: text("native_symbol").notNull(),
+  usdPerNative: numeric("usd_per_native", { precision: 24, scale: 12 }).notNull(),
+  source: text("source").notNull(),
+  updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+});
+
 /** NOWPayments invoice / local intent before IPN credits the ledger. */
 export const depositIntents = pgTable(
   "deposit_intents",

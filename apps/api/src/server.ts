@@ -37,6 +37,8 @@ import { syncUserFromTelegramAuth } from "./db/syncUserFromTelegram.js";
 import { ensureBannedAtColumn } from "./db/ensureBannedAt.js";
 import { ensureTelegramUsernameColumn } from "./db/ensureTelegramUsername.js";
 import { ensureBillingCreditPausedColumn } from "./db/ensureBillingCreditPaused.js";
+import { ensurePositionDelegationsTable } from "./db/ensurePositionDelegations.js";
+import { ensureNativeUsdRatesTable } from "./db/ensureNativeUsdRates.js";
 import { registerTelegramWebhookRoutes } from "./routes/telegramWebhook.js";
 import { loadEnv } from "./lib/env.js";
 import { PROD_CORS_ORIGINS } from "./lib/prodOrigins.js";
@@ -80,6 +82,8 @@ import { buildRebalanceTxCalls, type RebalanceEncodedCall } from "./services/uni
 import { planPreMintSwapForBalances } from "./services/uniswap/preMintSwapPlan.js";
 import { prepareExactInSwapForMint } from "./services/uniswap/swapPrepare.js";
 import { userCanAutoRebalance } from "./lib/autoRebalancePolicy.js";
+import { assertWcAutoRebalanceAllowed } from "./lib/wcAutoRebalanceGuard.js";
+import { getWcAutoRebalanceChainIds } from "./lib/wcAutoRebalancePolicy.js";
 import {
   confirmPositionDelegation,
   revokePositionDelegation,
@@ -98,6 +102,8 @@ if (process.env.RUN_MIGRATIONS === "1") {
 await ensureBannedAtColumn(env.DATABASE_URL);
 await ensureTelegramUsernameColumn(env.DATABASE_URL);
 await ensureBillingCreditPausedColumn(env.DATABASE_URL);
+await ensurePositionDelegationsTable(env.DATABASE_URL);
+await ensureNativeUsdRatesTable(env.DATABASE_URL);
 const db = createDb(env);
 const existingNetworks = await db.select({ chainId: networks.chainId }).from(networks);
 if (existingNetworks.length === 0) {
@@ -276,6 +282,7 @@ app.get("/me", { preHandler: requireUser }, async (req) => {
       ? { mode: w.mode, executorAddress: w.executorAddress }
       : null,
     billing: { usdCreditBalance, creditPaused: pauseRefresh.paused },
+    features: { wcAutoRebalanceChainIds: getWcAutoRebalanceChainIds(env) },
   };
 });
 
@@ -866,6 +873,8 @@ app.get("/positions/:id/delegation/prepare", { preHandler: requireUser }, async 
     .where(and(eq(positions.id, id), eq(positions.userId, req.userId!)))
     .limit(1);
   if (!p) return reply.status(404).send({ error: "not_found" });
+  const wcGuard = await assertWcAutoRebalanceAllowed(db, env, req.userId!, p.chainId);
+  if (!wcGuard.ok) return reply.status(400).send({ error: wcGuard.error });
   const [w] = await db
     .select()
     .from(wallets)
@@ -891,6 +900,14 @@ app.get("/positions/:id/delegation/prepare", { preHandler: requireUser }, async 
 
 app.post("/positions/:id/delegation/confirm", { preHandler: requireUser }, async (req, reply) => {
   const id = (req.params as { id: string }).id;
+  const [pConf] = await db
+    .select({ chainId: positions.chainId })
+    .from(positions)
+    .where(and(eq(positions.id, id), eq(positions.userId, req.userId!)))
+    .limit(1);
+  if (!pConf) return reply.status(404).send({ error: "not_found" });
+  const wcGuardConf = await assertWcAutoRebalanceAllowed(db, env, req.userId!, pConf.chainId);
+  if (!wcGuardConf.ok) return reply.status(400).send({ error: wcGuardConf.error });
   const out = await confirmPositionDelegation(db, env, { userId: req.userId!, positionId: id });
   if ("error" in out) return reply.status(400).send({ error: out.error });
   return out;
@@ -956,7 +973,9 @@ app.patch("/positions/:id", { preHandler: requireUser }, async (req, reply) => {
   if (upd.automation !== undefined) {
     const ar = upd.automation.autoRebalance;
     if (ar && typeof ar === "object" && (ar as { enabled?: boolean }).enabled === true) {
-      if (!(await userCanAutoRebalance(db, req.userId!, id))) {
+      const wcGuardPatch = await assertWcAutoRebalanceAllowed(db, env, req.userId!, existing.chainId);
+      if (!wcGuardPatch.ok) return reply.status(400).send({ error: wcGuardPatch.error });
+      if (!(await userCanAutoRebalance(db, env, req.userId!, id, existing.chainId))) {
         return reply.status(400).send({ error: "auto_rebalance_requires_delegation_or_pk" });
       }
       try {

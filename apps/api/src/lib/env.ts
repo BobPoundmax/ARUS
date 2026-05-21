@@ -87,6 +87,8 @@ const schema = z.object({
     (v) => (typeof v === "string" && v.trim().length > 0 ? v.trim() : undefined),
     z.string().min(1).optional(),
   ),
+  /** Comma-separated chain IDs where WC auto-rebalance is allowed (empty = blocked on all chains). */
+  WC_AUTO_REBALANCE_CHAIN_IDS: z.string().default(""),
 });
 
 export type Env = z.infer<typeof schema>;

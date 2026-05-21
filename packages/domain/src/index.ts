@@ -86,6 +86,18 @@ export {
   type DelegationSpendCapsResult,
 } from "./delegationSpendCaps.js";
 export {
+  nativeUsdPerUnitFromPoolSpot,
+  type NativeUsdFromPoolParams,
+} from "./nativeUsdFromPool.js";
+export {
+  applyUsdEstimateBuffer,
+  sumGasCostWei,
+  txGasCostWei,
+  usdCreditBalanceCoversEstimate,
+  weiToUsdCreditDebitAmount,
+  type GasReceiptLike,
+} from "./relayerGasCost.js";
+export {
   AUTO_REBALANCE_FALLBACK_BUFFER_TICKS,
   AUTO_REBALANCE_FALLBACK_TICKS_ABOVE,
   AUTO_REBALANCE_FALLBACK_TICKS_BELOW,

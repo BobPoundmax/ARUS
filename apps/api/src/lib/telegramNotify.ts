@@ -3,6 +3,7 @@ import type { Db } from "../db/client.js";
 import { profiles, users } from "../db/schema.js";
 import type { Env } from "./env.js";
 import {
+  insufficientCreditForGasMessage,
   insufficientCreditMessage,
   normalizeBotLocale,
   rebalanceSuccessMessage,
@@ -79,6 +80,16 @@ export async function notifyInsufficientCredit(env: Env, db: Db, userId: string)
   const ctx = await getTelegramNotifyContext(db, userId);
   if (!ctx) return;
   await sendToUser(env, ctx, userId, insufficientCreditMessage(ctx.locale));
+}
+
+export async function notifyInsufficientCreditForGas(
+  env: Env,
+  db: Db,
+  userId: string,
+): Promise<void> {
+  const ctx = await getTelegramNotifyContext(db, userId);
+  if (!ctx) return;
+  await sendToUser(env, ctx, userId, insufficientCreditForGasMessage(ctx.locale));
 }
 
 export async function saveTelegramChatIdForTelegramUser(

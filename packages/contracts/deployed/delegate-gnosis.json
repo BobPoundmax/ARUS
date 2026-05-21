@@ -1,0 +1,6 @@
+{
+  "chainId": 100,
+  "network": "Gnosis",
+  "arusRebalanceDelegate": "0x0000000000000000000000000000000000000000",
+  "note": "Confirm Uniswap v3 NPM/Router for Gnosis in DB networks table before deploy; set REBALANCE_DELEGATE_ADDRESS_100 and add 100 to WC_AUTO_REBALANCE_CHAIN_IDS"
+}

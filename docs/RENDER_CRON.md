@@ -15,14 +15,38 @@
 
 ## What each tick does
 
+0. **Native/USD rates** — Refresh `native_usd_rates` in Postgres for every chain that has an active auto-rebalance position (Uniswap v3 pool `slot0` via registry; see [`uniswapNativeUsdRate.ts`](../apps/api/src/billing/uniswapNativeUsdRate.ts)).
 1. **Enqueue** — For every `active` position with `automation.autoRebalance.enabled === true`, insert a `pending` `sync` job if one is not already pending (deduped).
 2. **Batch 1** — Run up to 20 pending jobs (any type): `sync` refreshes on-chain snapshot; if price is out of range beyond the buffer, enqueue a `pending` `rebalance` job.
 3. **Batch 2** — Run up to 20 **rebalance-only** pending jobs so a rebalance created in batch 1 can execute in the same tick (no extra cron wait).
 
-Auto-rebalance execution requires a **PK wallet** (encrypted key in DB). WC-only users cannot enable auto-rebalance (`PATCH /positions/:id` returns `auto_rebalance_requires_pk_wallet`).
+## Auto-rebalance execution modes
+
+| Wallet mode | Enable auto-rebalance | Who signs rebalance txs |
+|-------------|----------------------|-------------------------|
+| **PK** (imported key) | Allowed if PK wallet active | API worker decrypts PK and sends txs from user EOA |
+| **WC** (WalletConnect) | Allowed after **delegation** on position | **Relayer** calls [`ArusRebalanceDelegate`](../../packages/protocol/src/ArusRebalanceDelegate.sol) on Base (see below) |
+
+Enabling auto-rebalance:
+
+- PK: no extra on-chain steps beyond toggling automation in the app.
+- WC: only on chain IDs in `WC_AUTO_REBALANCE_CHAIN_IDS` (empty = disabled everywhere). User completes delegation grants (`GET/POST /positions/:id/delegation/*`) before `PATCH` with `autoRebalance.enabled: true`. Otherwise API returns `wc_auto_rebalance_unavailable` or `auto_rebalance_requires_delegation_or_pk`.
+
+### WC delegation on Base (8453)
+
+Required API env (Cron does not need these unless worker runs outside API):
+
+- `REBALANCE_DELEGATE_ADDRESS_8453` — deployed delegate contract
+- `REBALANCE_RELAYER_PRIVATE_KEY` — relayer EOA (pays gas, calls contract only)
+
+**Gas billing (WC):** relayer still advances native ETH on-chain; after successful delegate txs the worker debits the user’s **USD_CREDIT** ledger (`relayer_gas_rebalance`) using the stored native/USD rate from Uniswap pool spot (WETH/USDC in registry). Rebalance is skipped if estimated gas cost exceeds balance (`insufficient_credit_for_gas`).
+
+Deploy and smoke test: [DEPLOY_WC_DELEGATION_BASE.md](DEPLOY_WC_DELEGATION_BASE.md), [SMOKE_WC_DELEGATION_BASE.md](SMOKE_WC_DELEGATION_BASE.md).
+
+Other chains: enable WC by deploy + `REBALANCE_DELEGATE_ADDRESS_<chainId>` + adding the chain to `WC_AUTO_REBALANCE_CHAIN_IDS` (see [DEPLOY_WC_DELEGATION.md](DEPLOY_WC_DELEGATION.md)).
 
 ## Related code
 
-- Worker: `apps/api/src/worker/runTick.ts`
-- Internal route: `apps/api/src/server.ts` — `POST /internal/worker/tick`
-- PK gate for enabling automation: `apps/api/src/lib/autoRebalancePolicy.ts`
+- Worker: [`apps/api/src/worker/runTick.ts`](../apps/api/src/worker/runTick.ts)
+- Internal route: [`apps/api/src/server.ts`](../apps/api/src/server.ts) — `POST /internal/worker/tick`
+- Policy: [`apps/api/src/lib/autoRebalancePolicy.ts`](../apps/api/src/lib/autoRebalancePolicy.ts) — `userCanAutoRebalance` (PK or active delegation)

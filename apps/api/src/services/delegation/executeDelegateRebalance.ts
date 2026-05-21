@@ -1,10 +1,15 @@
-import { createWalletClient, http } from "viem";
+import { createWalletClient, http, type TransactionReceipt } from "viem";
 import { privateKeyToAccount } from "viem/accounts";
 import { arusRebalanceDelegateAbi } from "../../lib/delegateContract.js";
 import type { Env } from "../../lib/env.js";
 import { getChain, getPublicClient, getRpcUrls } from "../../lib/rpc.js";
 import type { RebalanceEncodedCall } from "../uniswap/rebalanceCalls.js";
 import { planDelegateExecution } from "./planDelegateExecution.js";
+
+export type DelegateTxResult = {
+  txHashes: string[];
+  receipts: TransactionReceipt[];
+};
 
 export async function executeDelegateRebalanceBatch(
   env: Env,
@@ -14,7 +19,7 @@ export async function executeDelegateRebalanceBatch(
     onChainDelegationId: bigint;
     calls: RebalanceEncodedCall[];
   },
-): Promise<{ txHashes: string[] }> {
+): Promise<DelegateTxResult> {
   const pk = env.REBALANCE_RELAYER_PRIVATE_KEY;
   if (!pk) throw new Error("relayer_not_configured");
   const chain = getChain(args.chainId);
@@ -31,6 +36,7 @@ export async function executeDelegateRebalanceBatch(
 
   const plan = planDelegateExecution(args.calls);
   const txHashes: string[] = [];
+  const receipts: TransactionReceipt[] = [];
 
   for (const fund of plan.fundFromUser) {
     const hash = await walletClient.writeContract({
@@ -42,6 +48,7 @@ export async function executeDelegateRebalanceBatch(
     const receipt = await publicClient.waitForTransactionReceipt({ hash });
     if (receipt.status !== "success") throw new Error(`fund_from_user_reverted:${hash}`);
     txHashes.push(hash);
+    receipts.push(receipt);
   }
 
   if (plan.calls.length > 0) {
@@ -57,9 +64,10 @@ export async function executeDelegateRebalanceBatch(
     const receipt = await publicClient.waitForTransactionReceipt({ hash });
     if (receipt.status !== "success") throw new Error(`delegate_rebalance_reverted:${hash}`);
     txHashes.push(hash);
+    receipts.push(receipt);
   }
 
-  return { txHashes };
+  return { txHashes, receipts };
 }
 
 export async function rotateDelegateTokenId(
@@ -70,7 +78,7 @@ export async function rotateDelegateTokenId(
     onChainDelegationId: bigint;
     newTokenId: bigint;
   },
-): Promise<string> {
+): Promise<DelegateTxResult> {
   const pk = env.REBALANCE_RELAYER_PRIVATE_KEY;
   if (!pk) throw new Error("relayer_not_configured");
   const chain = getChain(args.chainId);
@@ -82,10 +90,14 @@ export async function rotateDelegateTokenId(
     chain,
     transport: http(urls[0]),
   });
-  return walletClient.writeContract({
+  const publicClient = getPublicClient(args.chainId, env);
+  const hash = await walletClient.writeContract({
     address: args.delegateAddress,
     abi: arusRebalanceDelegateAbi,
     functionName: "rotateTokenId",
     args: [args.onChainDelegationId, args.newTokenId],
   });
+  const receipt = await publicClient.waitForTransactionReceipt({ hash });
+  if (receipt.status !== "success") throw new Error(`rotate_token_id_reverted:${hash}`);
+  return { txHashes: [hash], receipts: [receipt] };
 }

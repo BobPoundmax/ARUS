@@ -57,6 +57,21 @@ export function insufficientCreditMessage(locale: BotLocale): string {
   ].join("\n");
 }
 
+export function insufficientCreditForGasMessage(locale: BotLocale): string {
+  if (locale === "ru") {
+    return [
+      "Недостаточно USD-кредита для оплаты газа авторебаланса (WalletConnect).",
+      "",
+      "Пополните баланс в приложении → Billing и повторите.",
+    ].join("\n");
+  }
+  return [
+    "Insufficient USD credit to cover relayer gas for WalletConnect auto-rebalance.",
+    "",
+    "Top up in the app → Billing and try again.",
+  ].join("\n");
+}
+
 export function openAppButtonLabel(locale: BotLocale): string {
   return locale === "ru" ? "Открыть ARUS" : "Open ARUS";
 }

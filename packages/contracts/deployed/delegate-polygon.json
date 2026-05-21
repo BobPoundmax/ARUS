@@ -1,0 +1,8 @@
+{
+  "chainId": 137,
+  "network": "Polygon",
+  "arusRebalanceDelegate": "0x0000000000000000000000000000000000000000",
+  "npm": "0xC36442b4a4522E871399CD717aBDD847Ab11FE88",
+  "swapRouter02": "0x68b3465833fb72A70ecDF485E0e4C7bD8665Fc45",
+  "note": "Replace arusRebalanceDelegate after deploy; set REBALANCE_DELEGATE_ADDRESS_137 and add 137 to WC_AUTO_REBALANCE_CHAIN_IDS"
+}

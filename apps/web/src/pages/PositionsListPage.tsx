@@ -554,6 +554,7 @@ export function PositionsListPage() {
   const [expandedClosedIds, setExpandedClosedIds] = useState<Record<string, boolean>>({});
   const [priceQuoteInvertedById, setPriceQuoteInvertedById] = useState<Record<string, boolean>>({});
   const [walletMode, setWalletMode] = useState<"wc" | "pk" | null>(null);
+  const [wcAutoRebalanceChainIds, setWcAutoRebalanceChainIds] = useState<number[]>([]);
   const autoSyncStateRef = useRef<{ chainId: number | null; at: number }>({
     chainId: null,
     at: 0,
@@ -575,6 +576,9 @@ export function PositionsListPage() {
       if (msg === "insufficient_credit_for_rebalance") {
         return t("positions.list.autoRebalanceInsufficientCredit");
       }
+      if (msg === "insufficient_credit_for_gas") {
+        return t("billing.insufficientCreditForGas");
+      }
       if (msg === "auto_rebalance_requires_pk_wallet" || msg === "auto_rebalance_requires_delegation_or_pk") {
         return t("positions.list.autoRebalanceDelegationRequired");
       }
@@ -583,6 +587,9 @@ export function PositionsListPage() {
       }
       if (msg === "delegation_caps_unavailable" || msg === "delegation_grants_missing") {
         return t("positions.list.autoRebalanceDelegationGrantsFailed");
+      }
+      if (msg === "wc_auto_rebalance_unavailable") {
+        return t("positions.list.autoRebalanceWcDevelopment");
       }
       return msg || t("errors.generic");
     },
@@ -594,10 +601,15 @@ export function PositionsListPage() {
       try {
         const res = await apiFetch("/me");
         if (!res.ok) return;
-        const data = (await res.json()) as { wallet?: { mode: string } | null };
+        const data = (await res.json()) as {
+          wallet?: { mode: string } | null;
+          features?: { wcAutoRebalanceChainIds?: number[] };
+        };
         const mode = data.wallet?.mode;
         if (mode === "wc" || mode === "pk") setWalletMode(mode);
         else setWalletMode(null);
+        const ids = data.features?.wcAutoRebalanceChainIds;
+        setWcAutoRebalanceChainIds(Array.isArray(ids) ? ids : []);
       } catch {
         setWalletMode(null);
       }
@@ -901,6 +913,13 @@ export function PositionsListPage() {
       const nextEnabled = !auto.enabled;
 
       if (nextEnabled && walletMode === "wc") {
+        if (!wcAutoRebalanceChainIds.includes(position.chainId)) {
+          setRowMessages((prev) => ({
+            ...prev,
+            [positionId]: t("positions.list.autoRebalanceWcDevelopment"),
+          }));
+          return;
+        }
         const ok = window.confirm(t("positions.list.autoRebalanceDelegationConfirm"));
         if (!ok) return;
         setRowMessages((prev) => ({
@@ -1071,6 +1090,11 @@ export function PositionsListPage() {
         </div>
       </div>
       {listMessage ? <p className="muted">{listMessage}</p> : null}
+      {walletMode === "wc" && wcAutoRebalanceChainIds.length === 0 ? (
+        <p className="muted" style={{ marginBottom: "0.75rem" }}>
+          {t("positions.list.autoRebalanceWcDevelopmentBanner")}
+        </p>
+      ) : null}
       {loading ? (
         <p className="muted">{t("positions.list.loading")}</p>
       ) : loadError ? (
@@ -1179,6 +1203,8 @@ export function PositionsListPage() {
                 : null;
             const autoEnabled = auto.enabled;
             const isBusy = Boolean(rowBusy[p.id]) || refreshing;
+            const wcAutoBlocked =
+              walletMode === "wc" && !wcAutoRebalanceChainIds.includes(p.chainId);
             const message = rowMessages[p.id];
             const isSettingsOpen = settingsOpenId === p.id;
             const dotLabel =
@@ -1336,11 +1362,13 @@ export function PositionsListPage() {
                     <button
                       type="button"
                       className={autoEnabled ? "rebalance-toggle-enabled" : "rebalance-toggle-disabled"}
-                      disabled={isBusy}
+                      disabled={isBusy || (wcAutoBlocked && !autoEnabled)}
                       title={
-                        autoEnabled
-                          ? t("positions.list.disableAutoRebalanceHint")
-                          : t("positions.list.enableAutoRebalanceHint")
+                        wcAutoBlocked && !autoEnabled
+                          ? t("positions.list.autoRebalanceWcDevelopment")
+                          : autoEnabled
+                            ? t("positions.list.disableAutoRebalanceHint")
+                            : t("positions.list.enableAutoRebalanceHint")
                       }
                       onClick={() => void toggleAutoRebalance(p)}
                     >

@@ -17,14 +17,27 @@ import { parseAutoRebalanceSettings, parseSyncSnapshot, shouldTriggerAutoRebalan
 import { getUsdCreditBalance } from "../billing/balance.js";
 import { creditBalanceIsZeroOrNegative } from "../billing/platformFee.js";
 import {
+  collectChainIdsForRateRefresh,
+  refreshNativeUsdRates,
+} from "../billing/nativeUsdRates.js";
+import {
+  assertSufficientCreditForEstimatedGas,
+  debitRelayerGasFromReceipts,
+  estimateDelegateRebalanceGasUsd,
+  InsufficientCreditForGasError,
+  loadNativeUsdRateForChain,
+} from "../billing/relayerGasBilling.js";
+import {
   getBillingPausedUserIdSet,
   isUserBillingCreditPaused,
   refreshBillingCreditPaused,
 } from "../billing/creditPause.js";
 import {
   notifyInsufficientCredit,
+  notifyInsufficientCreditForGas,
   notifyRebalanceSuccess,
 } from "../lib/telegramNotify.js";
+import { planDelegateExecution } from "../services/delegation/planDelegateExecution.js";
 import { syncPositionFromChain } from "../services/uniswap/syncPosition.js";
 import { classifyWorkerError, computeRunAfterFromBackoff, isFatalWorkerMessage } from "./jobRetry.js";
 import {
@@ -391,22 +404,76 @@ async function processOnePendingBatch(
         const batchHashes: string[] = [];
         let lastReceipt: Awaited<ReturnType<typeof publicClient.waitForTransactionReceipt>> | null =
           null;
+        const delegateGasReceipts: { hash: string; receipt: Awaited<
+          ReturnType<typeof publicClient.waitForTransactionReceipt>
+        > }[] = [];
+        let delegateGasRate: Awaited<ReturnType<typeof loadNativeUsdRateForChain>> | null = null;
 
         if (useDelegate && delegationRow) {
-          const { txHashes } = await workerTickDeps.executeDelegateRebalanceBatch(env, {
+          const delegateAddress = delegationRow.delegateAddress as `0x${string}`;
+          const onChainDelegationId = BigInt(delegationRow.onChainDelegationId);
+          const plan = planDelegateExecution(txCalls);
+          try {
+            delegateGasRate = await loadNativeUsdRateForChain(db, p.chainId);
+          } catch (rateErr) {
+            const rm = rateErr instanceof Error ? rateErr.message : String(rateErr);
+            if (rm.includes("native_usd_rate_")) {
+              await db
+                .update(jobs)
+                .set({
+                  status: "failed",
+                  attempts: job.maxAttempts,
+                  lastError: rm,
+                  updatedAt: new Date(),
+                })
+                .where(eq(jobs.id, job.id));
+              processed += 1;
+              continue;
+            }
+            throw rateErr;
+          }
+          const rate = delegateGasRate;
+          const estimateUsd = await estimateDelegateRebalanceGasUsd(publicClient, env, {
+            delegateAddress,
+            onChainDelegationId,
+            plan,
+            includeRotate: built.endsWithMint,
+            rate,
+          });
+          try {
+            assertSufficientCreditForEstimatedGas(usdCreditBalance, estimateUsd);
+          } catch (e) {
+            if (e instanceof InsufficientCreditForGasError) {
+              await notifyInsufficientCreditForGas(env, db, job.userId);
+              await db
+                .update(jobs)
+                .set({
+                  status: "failed",
+                  attempts: job.maxAttempts,
+                  lastError: "insufficient_credit_for_gas",
+                  updatedAt: new Date(),
+                })
+                .where(eq(jobs.id, job.id));
+              processed += 1;
+              continue;
+            }
+            throw e;
+          }
+
+          const batch = await workerTickDeps.executeDelegateRebalanceBatch(env, {
             chainId: p.chainId,
-            delegateAddress: delegationRow.delegateAddress as `0x${string}`,
-            onChainDelegationId: BigInt(delegationRow.onChainDelegationId),
+            delegateAddress,
+            onChainDelegationId,
             calls: txCalls,
           });
-          batchHashes.push(...txHashes);
-          const lastHash = txHashes[txHashes.length - 1];
-          if (lastHash) {
-            lastReceipt = await publicClient.waitForTransactionReceipt({
-              hash: lastHash as `0x${string}`,
-              pollingInterval: 2_000,
-              timeout: 600_000,
-            });
+          batchHashes.push(...batch.txHashes);
+          for (let i = 0; i < batch.txHashes.length; i += 1) {
+            const hash = batch.txHashes[i]!;
+            const receipt = batch.receipts[i];
+            if (receipt) {
+              delegateGasReceipts.push({ hash, receipt });
+              lastReceipt = receipt;
+            }
           }
         } else if (walletClient && account) {
           let nonce = Number(
@@ -458,12 +525,17 @@ async function processOnePendingBatch(
               .set({ nftTokenId: newTok.toString() })
               .where(eq(positions.id, p.id));
             if (useDelegate && delegationRow) {
-              await workerTickDeps.rotateDelegateTokenId(env, {
+              const rot = await workerTickDeps.rotateDelegateTokenId(env, {
                 chainId: p.chainId,
                 delegateAddress: delegationRow.delegateAddress as `0x${string}`,
                 onChainDelegationId: BigInt(delegationRow.onChainDelegationId),
                 newTokenId: newTok,
               });
+              for (let i = 0; i < rot.txHashes.length; i += 1) {
+                const hash = rot.txHashes[i]!;
+                const receipt = rot.receipts[i];
+                if (receipt) delegateGasReceipts.push({ hash, receipt });
+              }
               await db
                 .update(positionDelegations)
                 .set({ nftTokenId: newTok.toString() })
@@ -478,6 +550,17 @@ async function processOnePendingBatch(
               await workerTickDeps.syncPositionFromChain(db, env, pAfterMint);
             }
           }
+        }
+
+        if (useDelegate && delegationRow && delegateGasReceipts.length > 0 && delegateGasRate) {
+          await debitRelayerGasFromReceipts(db, {
+            userId: job.userId,
+            chainId: p.chainId,
+            jobId: job.id,
+            positionId: p.id,
+            receipts: delegateGasReceipts.map(({ hash, receipt }) => ({ hash, receipt })),
+            rate: delegateGasRate,
+          });
         }
 
         const prevHashes = saga?.txHashes ?? [];
@@ -601,6 +684,10 @@ export async function runWorkerTick(
   env: Env,
   options?: RunWorkerTickOptions,
 ): Promise<{ processed: number }> {
+  const chainIdsForRates = await collectChainIdsForRateRefresh(db);
+  if (chainIdsForRates.length > 0) {
+    await refreshNativeUsdRates(db, env, chainIdsForRates);
+  }
   if (!options?.skipEnqueueAutoRebalanceSyncJobs) {
     await enqueueAutoRebalanceSyncJobs(db);
   }

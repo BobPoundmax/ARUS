@@ -1,0 +1,8 @@
+{
+  "chainId": 56,
+  "network": "BSC",
+  "arusRebalanceDelegate": "0x0000000000000000000000000000000000000000",
+  "npm": "0x7b8A01B39D58278b5de7e48b84C45bE9Efc94e8C",
+  "swapRouter02": "0x1b02dA8Cb0d097eB8D57A175b88c7D8b47997506",
+  "note": "Replace arusRebalanceDelegate after deploy; set REBALANCE_DELEGATE_ADDRESS_56 and add 56 to WC_AUTO_REBALANCE_CHAIN_IDS"
+}
