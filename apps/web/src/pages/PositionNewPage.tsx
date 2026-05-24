@@ -575,6 +575,21 @@ export function PositionNewPage() {
       if (other === null) return;
       const nextB = formatWeiToDecimal(other, tokenBInfo.decimals);
       if (nextB === amountBDesired) return;
+      // #region agent log
+      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2f60a1" },
+        body: JSON.stringify({
+          sessionId: "2f60a1",
+          runId: "pre-fix",
+          hypothesisId: "H2",
+          location: "PositionNewPage.tsx:amountSyncEffect",
+          message: "sync overwrite B from A",
+          data: { amountA: amountADesired, amountBBefore: amountBDesired, amountBAfter: nextB },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+      // #endregion
       amountSyncIgnoreRef.current = true;
       setAmountBDesired(nextB);
       return;
@@ -586,6 +601,21 @@ export function PositionNewPage() {
     if (other === null) return;
     const nextA = formatWeiToDecimal(other, tokenAInfo.decimals);
     if (nextA === amountADesired) return;
+    // #region agent log
+    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2f60a1" },
+      body: JSON.stringify({
+        sessionId: "2f60a1",
+        runId: "pre-fix",
+        hypothesisId: "H2",
+        location: "PositionNewPage.tsx:amountSyncEffect",
+        message: "sync overwrite A from B",
+        data: { amountB: amountBDesired, amountABefore: amountADesired, amountAAfter: nextA },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
     amountSyncIgnoreRef.current = true;
     setAmountADesired(nextA);
   }, [amountLead, amountADesired, amountBDesired, tokenAInfo, tokenBInfo, derivedTicks, poolState]);
@@ -659,21 +689,58 @@ export function PositionNewPage() {
     return txHashes;
   }
 
-  async function refreshPairBalances() {
-    if (!tokenASymbol || !tokenBSymbol) return;
+  async function refreshPairBalances(): Promise<BalancesApi | null> {
+    if (!tokenASymbol || !tokenBSymbol) return null;
     const qsBal = new URLSearchParams({
       chainId: String(meChainId),
       tokenA: tokenASymbol,
       tokenB: tokenBSymbol,
     });
     const resBal = await apiFetch(`/wallet/erc20-balances?${qsBal.toString()}`);
-    if (!resBal.ok) return;
+    if (!resBal.ok) return null;
     const balJson = (await resBal.json()) as BalancesApi;
     setBalancesApi(balJson);
+    // #region agent log
+    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2f60a1" },
+      body: JSON.stringify({
+        sessionId: "2f60a1",
+        runId: "pre-fix",
+        hypothesisId: "H1",
+        location: "PositionNewPage.tsx:refreshPairBalances",
+        message: "balances refreshed from api",
+        data: { balance0: balJson.balance0, balance1: balJson.balance1 },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
+    return balJson;
   }
 
-  function applyMintWeiToForm(weiA: bigint, weiB: bigint) {
+  function applyMintWeiToForm(weiA: bigint, weiB: bigint, source: string) {
     if (!tokenAInfo || !tokenBInfo) return;
+    // #region agent log
+    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2f60a1" },
+      body: JSON.stringify({
+        sessionId: "2f60a1",
+        runId: "pre-fix",
+        hypothesisId: "H2",
+        location: "PositionNewPage.tsx:applyMintWeiToForm",
+        message: "apply mint wei to form",
+        data: {
+          source,
+          weiA: weiA.toString(),
+          weiB: weiB.toString(),
+          amountLeadBefore: amountLead,
+          amountSyncIgnoreBefore: amountSyncIgnoreRef.current,
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
     amountSyncIgnoreRef.current = true;
     setAmountLead("A");
     setAmountADesired(formatWeiToDecimal(weiA, tokenAInfo.decimals));
@@ -708,14 +775,36 @@ export function PositionNewPage() {
     return { mintWeiA, mintWeiB, swapPlan };
   }
 
-  async function fetchFullWalletPlan(): Promise<FullWalletPreview | null> {
-    if (!tokenAInfo || !tokenBInfo || fee === null || !derivedTicks || !poolState || !balancesApi) {
+  async function fetchFullWalletPlan(balancesOverride?: BalancesApi): Promise<FullWalletPreview | null> {
+    const balancesForPlan = balancesOverride ?? balancesApi;
+    if (!tokenAInfo || !tokenBInfo || fee === null || !derivedTicks || !poolState || !balancesForPlan) {
       setActionMsg(t("positions.new.fullWalletUnavailable"));
       return null;
     }
     const [token0, token1] = sortTokensLowercase(tokenAInfo.address, tokenBInfo.address);
-    const balance0 = BigInt(balancesApi.balance0);
-    const balance1 = BigInt(balancesApi.balance1);
+    const balance0 = BigInt(balancesForPlan.balance0);
+    const balance1 = BigInt(balancesForPlan.balance1);
+    // #region agent log
+    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2f60a1" },
+      body: JSON.stringify({
+        sessionId: "2f60a1",
+        runId: "pre-fix",
+        hypothesisId: "H1",
+        location: "PositionNewPage.tsx:fetchFullWalletPlan",
+        message: "fetch plan with balances",
+        data: {
+          usedOverride: balancesOverride !== undefined,
+          balance0: balancesForPlan.balance0,
+          balance1: balancesForPlan.balance1,
+          stateBalance0: balancesApi?.balance0 ?? null,
+          stateBalance1: balancesApi?.balance1 ?? null,
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
     if (balance0 <= 0n && balance1 <= 0n) {
       setActionMsg(t("positions.new.fullWalletZeroBalances"));
       return null;
@@ -732,8 +821,8 @@ export function PositionNewPage() {
         tickLower: derivedTicks.tickLower,
         tickUpper: derivedTicks.tickUpper,
         sqrtPriceX96: poolState.sqrtPriceX96,
-        balance0: balancesApi.balance0,
-        balance1: balancesApi.balance1,
+        balance0: balancesForPlan.balance0,
+        balance1: balancesForPlan.balance1,
         mode: "exact",
         ticksBelow: Math.max(0, Math.floor(offsetDown)),
         ticksAbove: Math.max(0, Math.floor(offsetUp)),
@@ -760,7 +849,30 @@ export function PositionNewPage() {
     }
 
     const api = (await res.json()) as PreMintSwapPlanApiResponse;
-    return fullWalletPreviewFromApi(api);
+    const preview = fullWalletPreviewFromApi(api);
+    // #region agent log
+    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2f60a1" },
+      body: JSON.stringify({
+        sessionId: "2f60a1",
+        runId: "pre-fix",
+        hypothesisId: "H5",
+        location: "PositionNewPage.tsx:fetchFullWalletPlan:result",
+        message: "plan api response mapped",
+        data: {
+          swapAmountIn: api.swap?.amountIn ?? null,
+          mint0: api.mintPreview.amount0Desired,
+          mint1: api.mintPreview.amount1Desired,
+          mintWeiA: preview?.mintWeiA.toString() ?? null,
+          mintWeiB: preview?.mintWeiB.toString() ?? null,
+          hasSwapPlan: preview?.swapPlan !== null,
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
+    return preview;
   }
 
   async function runFullWalletUseAll() {
@@ -771,20 +883,65 @@ export function PositionNewPage() {
       const preview = await fetchFullWalletPlan();
       if (preview === null) return;
       setFullWalletPreview(preview);
+      // #region agent log
+      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2f60a1" },
+        body: JSON.stringify({
+          sessionId: "2f60a1",
+          runId: "pre-fix",
+          hypothesisId: "H3",
+          location: "PositionNewPage.tsx:runFullWalletUseAll",
+          message: "initial preview ready",
+          data: {
+            mintWeiA: preview.mintWeiA.toString(),
+            mintWeiB: preview.mintWeiB.toString(),
+            hasSwap: preview.swapPlan !== null,
+            swapInWei: preview.swapPlan?.swapInWei.toString() ?? null,
+          },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+      // #endregion
 
       if (preview.swapPlan !== null) {
         const swapped = await submitSwap(preview.swapPlan, { manageBusy: false });
         if (!swapped) return;
-        await refreshPairBalances();
+        const freshBalances = await refreshPairBalances();
+        // #region agent log
+        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2f60a1" },
+          body: JSON.stringify({
+            sessionId: "2f60a1",
+            runId: "pre-fix",
+            hypothesisId: "H1",
+            location: "PositionNewPage.tsx:runFullWalletUseAll",
+            message: "post-swap stale vs fresh balances",
+            data: {
+              freshBalance0: freshBalances?.balance0 ?? null,
+              freshBalance1: freshBalances?.balance1 ?? null,
+              stateBalance0: balancesApi?.balance0 ?? null,
+              stateBalance1: balancesApi?.balance1 ?? null,
+              staleMatchesFresh:
+                freshBalances !== null &&
+                balancesApi !== null &&
+                freshBalances.balance0 === balancesApi.balance0 &&
+                freshBalances.balance1 === balancesApi.balance1,
+            },
+            timestamp: Date.now(),
+          }),
+        }).catch(() => {});
+        // #endregion
         const after = await fetchFullWalletPlan();
         if (after !== null) {
           setFullWalletPreview(after);
-          applyMintWeiToForm(after.mintWeiA, after.mintWeiB);
+          applyMintWeiToForm(after.mintWeiA, after.mintWeiB, "runFullWalletUseAll:afterSwap");
         }
         return;
       }
 
-      applyMintWeiToForm(preview.mintWeiA, preview.mintWeiB);
+      applyMintWeiToForm(preview.mintWeiA, preview.mintWeiB, "runFullWalletUseAll:noSwap");
       setActionMsg(t("positions.new.fullWalletNoSwapNeeded"));
     } finally {
       setBusy(false);
@@ -869,7 +1026,26 @@ export function PositionNewPage() {
           };
       const txHashes = await runPlanCalls(signedPlan);
       await refreshPairBalances();
-      applyMintWeiToForm(preMintPlan.plannedWeiA, preMintPlan.plannedWeiB);
+      // #region agent log
+      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2f60a1" },
+        body: JSON.stringify({
+          sessionId: "2f60a1",
+          runId: "pre-fix",
+          hypothesisId: "H3",
+          location: "PositionNewPage.tsx:submitSwap",
+          message: "swap completed",
+          data: {
+            plannedWeiA: preMintPlan.plannedWeiA.toString(),
+            plannedWeiB: preMintPlan.plannedWeiB.toString(),
+            txHash: txHashes[txHashes.length - 1] ?? null,
+          },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+      // #endregion
+      applyMintWeiToForm(preMintPlan.plannedWeiA, preMintPlan.plannedWeiB, "submitSwap");
       setActionMsg(`${t("positions.detail.txSent")}: ${txHashes[txHashes.length - 1] ?? "unknown"}`);
       return true;
     } catch (e) {

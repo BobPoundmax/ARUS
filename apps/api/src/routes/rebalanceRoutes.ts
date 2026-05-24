@@ -269,50 +269,16 @@ export function registerRebalanceRoutes(
     };
   });
 
-  app.get("/positions/chain-history", { preHandler: requireUser }, async (req, reply) => {
-    try {
-      const list = await db
-        .select()
-        .from(positions)
-        .where(eq(positions.userId, req.userId!))
-        .orderBy(desc(positions.createdAt));
+  app.get("/positions/chain-history", { preHandler: requireUser }, async (req) => {
+    const list = await db
+      .select()
+      .from(positions)
+      .where(eq(positions.userId, req.userId!))
+      .orderBy(desc(positions.createdAt));
 
-      const segments = flattenChainHistoryForUser(list);
-      // #region agent log
-      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "4945a4" },
-        body: JSON.stringify({
-          sessionId: "4945a4",
-          location: "rebalanceRoutes.ts:chain-history",
-          message: "chain-history ok",
-          data: { positionCount: list.length, segmentCount: segments.length },
-          timestamp: Date.now(),
-          hypothesisId: "A",
-          runId: "post-fix",
-        }),
-      }).catch(() => {});
-      // #endregion
-      return { segments };
-    } catch (error) {
-      const errMsg = error instanceof Error ? error.message : String(error);
-      // #region agent log
-      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "4945a4" },
-        body: JSON.stringify({
-          sessionId: "4945a4",
-          location: "rebalanceRoutes.ts:chain-history",
-          message: "chain-history error",
-          data: { errMsg },
-          timestamp: Date.now(),
-          hypothesisId: "A",
-          runId: "post-fix",
-        }),
-      }).catch(() => {});
-      // #endregion
-      return reply.status(500).send({ error: "chain_history_failed", detail: errMsg });
-    }
+    return {
+      segments: flattenChainHistoryForUser(list),
+    };
   });
 
   app.delete(
