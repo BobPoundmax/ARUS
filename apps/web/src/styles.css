@@ -577,17 +577,94 @@ button:not(.primary) {
   gap: 0.15rem;
 }
 
+.position-chain-table-scroll {
+  overflow-x: auto;
+  overflow-y: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  border: 1px solid var(--arus-border);
+  border-radius: 0.5rem;
+  background: var(--arus-surface);
+  scrollbar-width: thin;
+  scrollbar-color: var(--arus-border) transparent;
+}
+
+.position-chain-table-scroll:focus-visible {
+  outline: 2px solid var(--arus-accent);
+  outline-offset: 2px;
+}
+
+.position-chain-table-scroll::-webkit-scrollbar {
+  height: 6px;
+}
+
+.position-chain-table-scroll::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.position-chain-table-scroll::-webkit-scrollbar-thumb {
+  background: var(--arus-border);
+  border-radius: 999px;
+}
+
+.position-chain-table-scroll-hint {
+  display: none;
+  margin: 0;
+  font-size: 0.75rem;
+}
+
+@media (max-width: 480px) {
+  .position-chain-table-scroll-hint {
+    display: block;
+  }
+}
+
 .position-chain-table {
-  width: 100%;
+  width: max-content;
+  min-width: 100%;
   border-collapse: collapse;
   font-size: 0.8125rem;
 }
 
 .position-chain-table th,
 .position-chain-table td {
-  padding: 0.35rem 0.5rem;
+  padding: 0.35rem 0.65rem;
   text-align: left;
   border-bottom: 1px solid var(--arus-border);
+  white-space: nowrap;
+  min-width: 4.5rem;
+}
+
+.position-chain-col--nft {
+  min-width: 5rem;
+}
+
+.position-chain-col--startDate,
+.position-chain-col--endDate {
+  min-width: 5.25rem;
+}
+
+.position-chain-col--startValue,
+.position-chain-col--endValue,
+.position-chain-col--fees {
+  min-width: 5.5rem;
+}
+
+.position-chain-col--valueChange,
+.position-chain-col--arp {
+  min-width: 5rem;
+}
+
+.position-chain-col--sticky {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  background: var(--arus-surface);
+  box-shadow: 4px 0 8px -4px rgba(0, 0, 0, 0.45);
+}
+
+.position-chain-table thead .position-chain-col--sticky {
+  z-index: 2;
 }
 
 .position-chain-table th {

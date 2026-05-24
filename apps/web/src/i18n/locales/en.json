@@ -209,7 +209,8 @@
       "chainColFees": "Fees",
       "chainColArp": "ARP",
       "chainColumnsSettings": "Table columns",
-      "chainColumnsSettingsHint": "Show or hide chain table columns"
+      "chainColumnsSettingsHint": "Show or hide chain table columns",
+      "chainTableScrollHint": "Swipe horizontally to see all columns"
     }
   },
   "settings": {

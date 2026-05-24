@@ -209,7 +209,8 @@
       "chainColFees": "Комиссии",
       "chainColArp": "ARP",
       "chainColumnsSettings": "Столбцы таблицы",
-      "chainColumnsSettingsHint": "Показать или скрыть столбцы цепочки"
+      "chainColumnsSettingsHint": "Показать или скрыть столбцы цепочки",
+      "chainTableScrollHint": "Проведите влево‑вправо, чтобы увидеть все столбцы"
     }
   },
   "settings": {

@@ -206,6 +206,12 @@ export function PositionChainSection({ automation, performance }: Props) {
 
   const visibleColumnKeys = CHAIN_COLUMN_ORDER.filter((key) => visibleColumns[key]);
 
+  function columnCellClass(key: ChainColumnKey): string {
+    const classes = [`position-chain-col--${key}`];
+    if (key === "nft") classes.push("position-chain-col--sticky");
+    return classes.join(" ");
+  }
+
   return (
     <section className="position-chain-section">
       <div className="position-chain-header">
@@ -258,24 +264,37 @@ export function PositionChainSection({ automation, performance }: Props) {
           </>
         ) : null}
       </div>
-      <table className="position-chain-table">
-        <thead>
-          <tr>
-            {visibleColumnKeys.map((key) => (
-              <th key={key}>{columnLabel[key]}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {chain.segments.map((seg) => (
-            <tr key={`${seg.nftTokenId}-${seg.startedAt}`}>
+      <div
+        className="position-chain-table-scroll"
+        tabIndex={0}
+        aria-label={t("positions.detail.chainTableScrollHint")}
+      >
+        <table className="position-chain-table">
+          <thead>
+            <tr>
               {visibleColumnKeys.map((key) => (
-                <td key={key}>{renderCell(key, seg)}</td>
+                <th key={key} className={columnCellClass(key)}>
+                  {columnLabel[key]}
+                </th>
               ))}
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {chain.segments.map((seg) => (
+              <tr key={`${seg.nftTokenId}-${seg.startedAt}`}>
+                {visibleColumnKeys.map((key) => (
+                  <td key={key} className={columnCellClass(key)}>
+                    {renderCell(key, seg)}
+                  </td>
+                ))}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
+      <p className="position-chain-table-scroll-hint muted">
+        {t("positions.detail.chainTableScrollHint")}
+      </p>
     </section>
   );
 }
