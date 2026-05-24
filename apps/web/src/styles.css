@@ -201,9 +201,22 @@ button:not(.primary) {
 
 .app-nav {
   display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  width: 100%;
+}
+
+.app-nav-left,
+.app-nav-right {
+  display: flex;
   flex-wrap: wrap;
   gap: 0.35rem 0.5rem;
-  width: 100%;
+}
+
+.app-nav-right {
+  margin-left: auto;
+  justify-content: flex-end;
 }
 
 .app-nav a {

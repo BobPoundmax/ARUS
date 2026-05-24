@@ -118,53 +118,62 @@ export function ChainHistoryPage() {
       {!loading && filtered.length === 0 ? (
         <p className="muted">{t("chainHistory.empty")}</p>
       ) : (
-        <div className="position-chain-table-wrap">
-          <table className="position-chain-table">
-            <thead>
-              <tr>
-                <th>{t("chainHistory.colPosition")}</th>
-                <th>{t("chainHistory.colChain")}</th>
-                <th>{t("chainHistory.colNft")}</th>
-                <th>{t("chainHistory.colStart")}</th>
-                <th>{t("chainHistory.colEnd")}</th>
-                <th>{t("chainHistory.colReason")}</th>
-                <th>{t("chainHistory.colApr")}</th>
-                <th />
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((s) => {
-                const rowKey = `${s.positionId}-${s.segmentIndex}`;
-                return (
-                  <tr key={rowKey}>
-                    <td>
-                      <Link to={`/positions/${s.positionId}`}>
-                        {s.positionLabel || s.positionId.slice(0, 8)}
-                      </Link>
-                    </td>
-                    <td>{s.chainId}</td>
-                    <td>{s.nftTokenId}</td>
-                    <td>{formatDate(s.startedAt)}</td>
-                    <td>{s.endedAt ? formatDate(s.endedAt) : "—"}</td>
-                    <td>{s.closeReason ?? "—"}</td>
-                    <td>{s.feeApr !== null ? `${s.feeApr.toFixed(2)}%` : "—"}</td>
-                    <td>
-                      {!s.isActive ? (
-                        <button
-                          type="button"
-                          disabled={busyKey === rowKey}
-                          onClick={() => void deleteSegment(s.positionId, s.segmentIndex)}
-                        >
-                          {t("chainHistory.delete")}
-                        </button>
-                      ) : null}
-                    </td>
-                  </tr>
-                );
-              })}
-            </tbody>
-          </table>
-        </div>
+        <>
+          <div
+            className="position-chain-table-scroll"
+            tabIndex={0}
+            aria-label={t("positions.detail.chainTableScrollHint")}
+          >
+            <table className="position-chain-table">
+              <thead>
+                <tr>
+                  <th className="position-chain-col--sticky">{t("chainHistory.colPosition")}</th>
+                  <th>{t("chainHistory.colChain")}</th>
+                  <th>{t("chainHistory.colNft")}</th>
+                  <th>{t("chainHistory.colStart")}</th>
+                  <th>{t("chainHistory.colEnd")}</th>
+                  <th>{t("chainHistory.colReason")}</th>
+                  <th>{t("chainHistory.colApr")}</th>
+                  <th />
+                </tr>
+              </thead>
+              <tbody>
+                {filtered.map((s) => {
+                  const rowKey = `${s.positionId}-${s.segmentIndex}`;
+                  return (
+                    <tr key={rowKey}>
+                      <td className="position-chain-col--sticky">
+                        <Link to={`/positions/${s.positionId}`}>
+                          {s.positionLabel || s.positionId.slice(0, 8)}
+                        </Link>
+                      </td>
+                      <td>{s.chainId}</td>
+                      <td>{s.nftTokenId}</td>
+                      <td>{formatDate(s.startedAt)}</td>
+                      <td>{s.endedAt ? formatDate(s.endedAt) : "—"}</td>
+                      <td>{s.closeReason ?? "—"}</td>
+                      <td>{s.feeApr !== null ? `${s.feeApr.toFixed(2)}%` : "—"}</td>
+                      <td>
+                        {!s.isActive ? (
+                          <button
+                            type="button"
+                            disabled={busyKey === rowKey}
+                            onClick={() => void deleteSegment(s.positionId, s.segmentIndex)}
+                          >
+                            {t("chainHistory.delete")}
+                          </button>
+                        ) : null}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+          <p className="position-chain-table-scroll-hint muted">
+            {t("positions.detail.chainTableScrollHint")}
+          </p>
+        </>
       )}
 
     </div>

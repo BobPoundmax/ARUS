@@ -255,24 +255,28 @@ export function AppLayout() {
           <span className="header-plan-badge">{t("header.planFree")}</span>
         </div>
         <nav className="app-nav">
-          <NavLink
-            to="/positions"
-            className={({ isActive }) => (isActive ? "active" : "")}
-          >
-            {t("nav.positions")}
-          </NavLink>
-          <NavLink
-            to="/chain-history"
-            className={({ isActive }) => (isActive ? "active" : "")}
-          >
-            {t("nav.chainHistory")}
-          </NavLink>
-          <NavLink
-            to="/settings"
-            className={({ isActive }) => (isActive ? "active" : "")}
-          >
-            {t("nav.settings")}
-          </NavLink>
+          <div className="app-nav-left">
+            <NavLink
+              to="/positions"
+              className={({ isActive }) => (isActive ? "active" : "")}
+            >
+              {t("nav.positions")}
+            </NavLink>
+          </div>
+          <div className="app-nav-right">
+            <NavLink
+              to="/chain-history"
+              className={({ isActive }) => (isActive ? "active" : "")}
+            >
+              {t("nav.chainHistory")}
+            </NavLink>
+            <NavLink
+              to="/settings"
+              className={({ isActive }) => (isActive ? "active" : "")}
+            >
+              {t("nav.settings")}
+            </NavLink>
+          </div>
         </nav>
       </header>
       <div
