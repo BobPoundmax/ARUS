@@ -306,3 +306,122 @@ body {
   justify-content: flex-end;
   margin-top: 1rem;
 }
+
+.admin-user-link {
+  display: block;
+  margin: 0;
+  padding: 0;
+  border: none;
+  background: none;
+  color: #1d9bf0;
+  font: inherit;
+  font-size: 1rem;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+}
+
+.admin-user-link:hover {
+  text-decoration: underline;
+}
+
+.admin-back-btn {
+  margin-bottom: 0.75rem;
+  padding: 0;
+  border: none;
+  background: none;
+  color: #1d9bf0;
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.admin-detail-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  margin-bottom: 0.5rem;
+}
+
+.admin-tabs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.35rem;
+  margin: 1rem 0 0.75rem;
+}
+
+.admin-tab {
+  border: 1px solid #38444d;
+  border-radius: 8px;
+  padding: 0.45rem 0.5rem;
+  background: #15202b;
+  color: #8899a6;
+  font-size: 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.admin-tab--active {
+  background: #1d9bf0;
+  border-color: #1d9bf0;
+  color: #fff;
+}
+
+.admin-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.admin-history-item {
+  background: #15202b;
+  border: 1px solid #38444d;
+  border-radius: 8px;
+  padding: 0.65rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.admin-history-item-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.admin-history-item-title {
+  font-weight: 600;
+  font-size: 0.9rem;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.admin-history-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.5rem;
+  font-size: 0.78rem;
+  color: #8899a6;
+}
+
+.admin-history-item-hint {
+  font-size: 0.72rem;
+  color: #8899a6;
+  overflow-wrap: anywhere;
+}
+
+.admin-amount--credit {
+  color: #00ba7c;
+  font-weight: 600;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+.admin-amount--debit {
+  color: #f4212e;
+  font-weight: 600;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}

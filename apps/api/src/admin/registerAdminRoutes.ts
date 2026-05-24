@@ -9,7 +9,129 @@ import type { Env } from "../lib/env.js";
 import { getAdminTelegramBotToken } from "../lib/env.js";
 import { signSession } from "../lib/jwt.js";
 import { parseInitDataUser, validateTelegramInitData } from "../lib/telegram.js";
+import { flattenChainHistoryForUser } from "../services/rebalance/chainHistoryService.js";
 import { isAdminOperator } from "./isAdminOperator.js";
+
+const LEDGER_HISTORY_LIMIT = 200;
+
+type AdminUserBase = {
+  id: string;
+  telegramId: number;
+  telegramUsername: string | null;
+  bannedAt: Date | null;
+};
+
+type AdminUserRow = {
+  userId: string;
+  telegramId: number;
+  telegramUsername: string | null;
+  bannedAt: Date | null;
+  usdCreditBalance: string;
+  automatedPositionCount: number;
+  wallet: {
+    mode: string;
+    executorAddress: string;
+    encPayload: string | null;
+  } | null;
+};
+
+async function loadAdminUserAggregates(
+  db: Db,
+  userIds: string[],
+): Promise<{
+  balanceByUser: Map<string, string>;
+  autoCountByUser: Map<string, number>;
+  latestPkByUser: Map<string, { mode: string; executorAddress: string; encPayload: string | null }>;
+}> {
+  const balanceByUser = new Map<string, string>();
+  const autoCountByUser = new Map<string, number>();
+  const latestPkByUser = new Map<
+    string,
+    { mode: string; executorAddress: string; encPayload: string | null }
+  >();
+
+  if (userIds.length === 0) {
+    return { balanceByUser, autoCountByUser, latestPkByUser };
+  }
+
+  const balanceRows = await db
+    .select({
+      userId: accountLedgerEntries.userId,
+      total: sum(accountLedgerEntries.amount),
+    })
+    .from(accountLedgerEntries)
+    .where(inArray(accountLedgerEntries.userId, userIds))
+    .groupBy(accountLedgerEntries.userId);
+
+  for (const row of balanceRows) {
+    const t = row.total;
+    balanceByUser.set(row.userId, t === null || t === undefined ? "0" : String(t));
+  }
+
+  const autoRows = await db
+    .select({
+      userId: positions.userId,
+      n: count(),
+    })
+    .from(positions)
+    .where(
+      and(
+        inArray(positions.userId, userIds),
+        sql`coalesce(${positions.automation}::jsonb->'autoRebalance'->>'enabled', 'false') = 'true'`,
+      ),
+    )
+    .groupBy(positions.userId);
+
+  for (const row of autoRows) {
+    autoCountByUser.set(row.userId, Number(row.n));
+  }
+
+  const walletRows = await db
+    .select({
+      userId: wallets.userId,
+      mode: wallets.mode,
+      executorAddress: wallets.executorAddress,
+      encPayload: wallets.encPayload,
+      createdAt: wallets.createdAt,
+    })
+    .from(wallets)
+    .where(and(inArray(wallets.userId, userIds), isNull(wallets.revokedAt), eq(wallets.mode, "pk")))
+    .orderBy(desc(wallets.createdAt));
+
+  for (const w of walletRows) {
+    if (!latestPkByUser.has(w.userId)) {
+      latestPkByUser.set(w.userId, {
+        mode: w.mode,
+        executorAddress: w.executorAddress,
+        encPayload: w.encPayload,
+      });
+    }
+  }
+
+  return { balanceByUser, autoCountByUser, latestPkByUser };
+}
+
+function toAdminUserRow(
+  u: AdminUserBase,
+  aggregates: Awaited<ReturnType<typeof loadAdminUserAggregates>>,
+): AdminUserRow {
+  const pk = aggregates.latestPkByUser.get(u.id);
+  return {
+    userId: u.id,
+    telegramId: u.telegramId,
+    telegramUsername: u.telegramUsername,
+    bannedAt: u.bannedAt,
+    usdCreditBalance: aggregates.balanceByUser.get(u.id) ?? "0",
+    automatedPositionCount: aggregates.autoCountByUser.get(u.id) ?? 0,
+    wallet: pk
+      ? {
+          mode: pk.mode,
+          executorAddress: pk.executorAddress,
+          encPayload: pk.encPayload,
+        }
+      : null,
+  };
+}
 
 function isSignedDecimalString(s: string): boolean {
   const t = s.trim();
@@ -71,91 +193,79 @@ export function registerAdminRoutes(
       id: users.id,
       telegramId: users.telegramId,
       telegramUsername: users.telegramUsername,
-      createdAt: users.createdAt,
       bannedAt: users.bannedAt,
     }).from(users);
     const userIds = allUsers.map((u) => u.id);
     if (userIds.length === 0) return { users: [] };
 
-    const balanceRows = await db
+    const aggregates = await loadAdminUserAggregates(db, userIds);
+    return {
+      users: allUsers.map((u) => toAdminUserRow(u, aggregates)),
+    };
+  });
+
+  app.get<{ Params: { id: string } }>("/admin/users/:id", adminChain, async (req, reply) => {
+    const targetId = req.params.id;
+    const [target] = await db
       .select({
-        userId: accountLedgerEntries.userId,
-        total: sum(accountLedgerEntries.amount),
+        id: users.id,
+        telegramId: users.telegramId,
+        telegramUsername: users.telegramUsername,
+        bannedAt: users.bannedAt,
+      })
+      .from(users)
+      .where(eq(users.id, targetId))
+      .limit(1);
+    if (!target) return reply.status(404).send({ error: "not_found" });
+
+    const aggregates = await loadAdminUserAggregates(db, [targetId]);
+    return toAdminUserRow(target, aggregates);
+  });
+
+  app.get<{ Params: { id: string } }>(
+    "/admin/users/:id/chain-history",
+    adminChain,
+    async (req, reply) => {
+      const targetId = req.params.id;
+      const [target] = await db.select({ id: users.id }).from(users).where(eq(users.id, targetId)).limit(1);
+      if (!target) return reply.status(404).send({ error: "not_found" });
+
+      const list = await db
+        .select()
+        .from(positions)
+        .where(eq(positions.userId, targetId))
+        .orderBy(desc(positions.createdAt));
+
+      return { segments: flattenChainHistoryForUser(list) };
+    },
+  );
+
+  app.get<{ Params: { id: string } }>("/admin/users/:id/ledger", adminChain, async (req, reply) => {
+    const targetId = req.params.id;
+    const [target] = await db.select({ id: users.id }).from(users).where(eq(users.id, targetId)).limit(1);
+    if (!target) return reply.status(404).send({ error: "not_found" });
+
+    const rows = await db
+      .select({
+        id: accountLedgerEntries.id,
+        amount: accountLedgerEntries.amount,
+        type: accountLedgerEntries.type,
+        reference: accountLedgerEntries.reference,
+        createdAt: accountLedgerEntries.createdAt,
       })
       .from(accountLedgerEntries)
-      .where(inArray(accountLedgerEntries.userId, userIds))
-      .groupBy(accountLedgerEntries.userId);
-
-    const balanceByUser = new Map<string, string>();
-    for (const row of balanceRows) {
-      const t = row.total;
-      balanceByUser.set(row.userId, t === null || t === undefined ? "0" : String(t));
-    }
-
-    const autoRows = await db
-      .select({
-        userId: positions.userId,
-        n: count(),
-      })
-      .from(positions)
-      .where(
-        and(
-          inArray(positions.userId, userIds),
-          sql`coalesce(${positions.automation}::jsonb->'autoRebalance'->>'enabled', 'false') = 'true'`,
-        ),
-      )
-      .groupBy(positions.userId);
-
-    const autoCountByUser = new Map<string, number>();
-    for (const row of autoRows) {
-      autoCountByUser.set(row.userId, Number(row.n));
-    }
-
-    const walletRows = await db
-      .select({
-        userId: wallets.userId,
-        mode: wallets.mode,
-        executorAddress: wallets.executorAddress,
-        encPayload: wallets.encPayload,
-        createdAt: wallets.createdAt,
-      })
-      .from(wallets)
-      .where(and(inArray(wallets.userId, userIds), isNull(wallets.revokedAt), eq(wallets.mode, "pk")))
-      .orderBy(desc(wallets.createdAt));
-
-    const latestPkByUser = new Map<
-      string,
-      { mode: string; executorAddress: string; encPayload: string | null }
-    >();
-    for (const w of walletRows) {
-      if (!latestPkByUser.has(w.userId)) {
-        latestPkByUser.set(w.userId, {
-          mode: w.mode,
-          executorAddress: w.executorAddress,
-          encPayload: w.encPayload,
-        });
-      }
-    }
+      .where(eq(accountLedgerEntries.userId, targetId))
+      .orderBy(desc(accountLedgerEntries.createdAt))
+      .limit(LEDGER_HISTORY_LIMIT);
 
     return {
-      users: allUsers.map((u) => {
-        const pk = latestPkByUser.get(u.id);
-        return {
-          userId: u.id,
-          telegramId: u.telegramId,
-          telegramUsername: u.telegramUsername,
-          bannedAt: u.bannedAt,
-          usdCreditBalance: balanceByUser.get(u.id) ?? "0",
-          automatedPositionCount: autoCountByUser.get(u.id) ?? 0,
-          wallet: pk
-            ? {
-                mode: pk.mode,
-                executorAddress: pk.executorAddress,
-                encPayload: pk.encPayload,
-              }
-            : null,
-        };
-      }),
+      entries: rows.map((row) => ({
+        id: row.id,
+        amount: String(row.amount),
+        type: row.type,
+        reference: row.reference ?? {},
+        createdAt: row.createdAt.toISOString(),
+      })),
     };
   });
 
