@@ -5,7 +5,6 @@ import {
   computePerformanceMetrics,
   daysBetween,
   feesUncollectedUsdFromSync,
-  hodlUsdFromBaseline,
   initialChain,
   initialLedger,
   parseUsdRational,
@@ -99,6 +98,9 @@ function parseChain(raw: unknown): PositionChain | null {
         endUsd: parseUsdRational(s.endUsd),
         feesEarnedUsd: parseUsdRational(s.feesEarnedUsd),
         ilPctAtClose: typeof s.ilPctAtClose === "number" ? s.ilPctAtClose : null,
+        valueChangePctAtClose:
+          typeof s.valueChangePctAtClose === "number" ? s.valueChangePctAtClose : null,
+        closeSyncSnapshot: asRecord(s.closeSyncSnapshot),
         feeReturnPct: typeof s.feeReturnPct === "number" ? s.feeReturnPct : null,
         feeApr: typeof s.feeApr === "number" ? s.feeApr : null,
         closeReason:
@@ -154,6 +156,8 @@ function serializeChain(c: PositionChain): Record<string, unknown> {
       endUsd: s.endUsd ? serializeUsdRational(s.endUsd) : null,
       feesEarnedUsd: s.feesEarnedUsd ? serializeUsdRational(s.feesEarnedUsd) : null,
       ilPctAtClose: s.ilPctAtClose,
+      valueChangePctAtClose: s.valueChangePctAtClose,
+      closeSyncSnapshot: s.closeSyncSnapshot,
       feeReturnPct: s.feeReturnPct,
       feeApr: s.feeApr,
       closeReason: s.closeReason,
@@ -224,25 +228,24 @@ export function capturePerformanceOnAutoEnable(params: {
 }
 
 function segmentMetricsAtClose(params: {
-  baseline: PerformanceBaseline;
   sync: ReturnType<typeof syncAmountsFromRecord>;
   meta: TokenMeta;
   segmentStartUsd: UsdRational | null;
   segmentStartedAt: string;
   ledger: PerformanceLedger;
   endedAt: string;
-}): { ilPctAtClose: number | null; feeReturnPct: number | null; feeApr: number | null; feesEarnedUsd: UsdRational | null } {
-  const { baseline, sync, meta, segmentStartUsd, segmentStartedAt, ledger, endedAt } =
-    params;
-  const principal = principalUsdFromSync(sync, meta);
-  const baselineUsd = baseline.usd;
-  const hodl =
-    principal && baselineUsd
-      ? hodlUsdFromBaseline(baseline, meta, sync.sqrtPriceX96)
-      : null;
-  const ilPct =
-    principal && hodl && baselineUsd
-      ? pctFromUsdDelta(subUsd(principal, hodl), baselineUsd)
+  endUsd: UsdRational | null;
+}): {
+  valueChangePctAtClose: number | null;
+  feeReturnPct: number | null;
+  feeApr: number | null;
+  feesEarnedUsd: UsdRational | null;
+} {
+  const { sync, meta, segmentStartUsd, segmentStartedAt, ledger, endedAt, endUsd } = params;
+
+  const valueChangePctAtClose =
+    endUsd && segmentStartUsd
+      ? pctFromUsdDelta(subUsd(endUsd, segmentStartUsd), segmentStartUsd)
       : null;
 
   const uncollected = feesUncollectedUsdFromSync(sync, meta);
@@ -252,7 +255,41 @@ function segmentMetricsAtClose(params: {
   const days = daysBetween(segmentStartedAt, endedAt);
   const feeApr = feeReturnPct !== null ? annualizeFeePct(feeReturnPct, days) : null;
 
-  return { ilPctAtClose: ilPct, feeReturnPct, feeApr, feesEarnedUsd: segmentFees };
+  return { valueChangePctAtClose, feeReturnPct, feeApr, feesEarnedUsd: segmentFees };
+}
+
+/** Freeze pre-exit sync snapshot on the active segment (first-write-wins). */
+export function stampSegmentCloseSnapshot(params: {
+  automation: Record<string, unknown>;
+  closeSyncSnapshot: Record<string, unknown>;
+}): Record<string, unknown> {
+  const chain = parseChain(params.automation.positionChain);
+  if (!chain) return params.automation;
+
+  const activeIdx = chain.segments.findIndex((s) => s.endedAt === null);
+  if (activeIdx < 0) return params.automation;
+
+  const active = chain.segments[activeIdx]!;
+  if (active.closeSyncSnapshot) return params.automation;
+
+  const segments = [...chain.segments];
+  segments[activeIdx] = { ...active, closeSyncSnapshot: params.closeSyncSnapshot };
+
+  return {
+    ...params.automation,
+    positionChain: serializeChain({ ...chain, segments }),
+  };
+}
+
+/** Stamp from `automation.syncSnapshot` when auto-rebalance performance tracking is active. */
+export function stampSegmentCloseFromAutomation(
+  automation: Record<string, unknown> | null,
+): Record<string, unknown> | null {
+  if (!automation) return null;
+  if (!parseAutoRebalanceSettings(automation).enabled) return null;
+  const syncRecord = asRecord(automation.syncSnapshot);
+  if (!syncRecord) return null;
+  return stampSegmentCloseSnapshot({ automation, closeSyncSnapshot: syncRecord });
 }
 
 export function closeAndOpenSegment(params: {
@@ -275,33 +312,40 @@ export function closeAndOpenSegment(params: {
   if (!openSyncRecord || !chain || !baseline) {
     return params.automation;
   }
-  const closeSyncRecord = params.closeSyncRecord ?? openSyncRecord;
-  const meta = params.tokenMeta ?? getTokenMetaForSync(params.chainId, openSyncRecord);
+
+  const segments = [...chain.segments];
+  const activeIdx = chain.segments.findIndex((s) => s.endedAt === null);
+  if (activeIdx < 0) return params.automation;
+
+  const active = segments[activeIdx]!;
+  const closeSyncRecord =
+    active.closeSyncSnapshot ?? params.closeSyncRecord ?? openSyncRecord;
+  const meta =
+    params.tokenMeta ??
+    getTokenMetaForSync(params.chainId, closeSyncRecord) ??
+    getTokenMetaForSync(params.chainId, openSyncRecord);
   if (!meta) return params.automation;
 
   const openSync = syncAmountsFromRecord(openSyncRecord);
   const closeSync = syncAmountsFromRecord(closeSyncRecord);
-  const activeIdx = chain.segments.findIndex((s) => s.endedAt === null);
-  if (activeIdx < 0) return params.automation;
-
-  const segments = [...chain.segments];
-  const active = segments[activeIdx]!;
   const endUsd = principalUsdFromSync(closeSync, meta);
   const closeStats = segmentMetricsAtClose({
-    baseline,
     sync: closeSync,
     meta,
     segmentStartUsd: active.startUsd,
     segmentStartedAt: active.startedAt,
     ledger,
     endedAt: nowIso,
+    endUsd,
   });
   segments[activeIdx] = {
     ...active,
     endedAt: nowIso,
     endUsd,
     feesEarnedUsd: closeStats.feesEarnedUsd,
-    ilPctAtClose: closeStats.ilPctAtClose,
+    ilPctAtClose: null,
+    valueChangePctAtClose: closeStats.valueChangePctAtClose,
+    closeSyncSnapshot: null,
     feeReturnPct: closeStats.feeReturnPct,
     feeApr: closeStats.feeApr,
     closeReason: params.closeReason,
@@ -328,6 +372,8 @@ export function closeAndOpenSegment(params: {
     endUsd: null,
     feesEarnedUsd: null,
     ilPctAtClose: null,
+    valueChangePctAtClose: null,
+    closeSyncSnapshot: null,
     feeReturnPct: null,
     feeApr: null,
     closeReason: null,

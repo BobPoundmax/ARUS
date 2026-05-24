@@ -39,6 +39,7 @@ import {
 } from "../lib/telegramNotify.js";
 import { planDelegateExecution } from "../services/delegation/planDelegateExecution.js";
 import { syncPositionFromChain } from "../services/uniswap/syncPosition.js";
+import { stampSegmentCloseFromAutomation } from "../services/positionPerformanceService.js";
 import { classifyWorkerError, computeRunAfterFromBackoff, isFatalWorkerMessage } from "./jobRetry.js";
 import {
   computeExitProceedsFromAutomation,
@@ -162,6 +163,17 @@ async function processOnePendingBatch(
           const sync = parseSyncSnapshot(fresh.automation);
           const creditPaused = await isUserBillingCreditPaused(db, fresh.userId);
           if (!creditPaused && shouldTriggerAutoRebalance(auto, sync)) {
+            const automationRecord =
+              fresh.automation && typeof fresh.automation === "object"
+                ? (fresh.automation as Record<string, unknown>)
+                : null;
+            const stamped = stampSegmentCloseFromAutomation(automationRecord);
+            if (stamped && stamped !== automationRecord) {
+              await db
+                .update(positions)
+                .set({ automation: stamped })
+                .where(eq(positions.id, fresh.id));
+            }
             const existing = await db
               .select({ id: jobs.id })
               .from(jobs)
@@ -210,6 +222,19 @@ async function processOnePendingBatch(
           .where(eq(positions.id, job.positionId))
           .limit(1);
         if (!p) throw new Error("position_not_found");
+
+        const rebalanceAutomation =
+          p.automation && typeof p.automation === "object"
+            ? (p.automation as Record<string, unknown>)
+            : null;
+        const stampedRebalance = stampSegmentCloseFromAutomation(rebalanceAutomation);
+        if (stampedRebalance && stampedRebalance !== rebalanceAutomation) {
+          await db
+            .update(positions)
+            .set({ automation: stampedRebalance })
+            .where(eq(positions.id, p.id));
+          p.automation = stampedRebalance;
+        }
 
         const usdCreditBalance = await getUsdCreditBalance(db, job.userId);
         if (creditBalanceIsZeroOrNegative(usdCreditBalance)) {

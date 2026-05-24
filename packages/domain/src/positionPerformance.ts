@@ -27,6 +27,9 @@ export type PositionChainSegment = {
   endUsd: UsdRational | null;
   feesEarnedUsd: UsdRational | null;
   ilPctAtClose: number | null;
+  valueChangePctAtClose: number | null;
+  /** Frozen on-chain snapshot captured before rebalance exit txs. */
+  closeSyncSnapshot: Record<string, unknown> | null;
   feeReturnPct: number | null;
   feeApr: number | null;
   closeReason: "rebalance" | "manual_rebalance" | "closed" | null;
@@ -61,6 +64,8 @@ export type ComputedPerformance = {
   ilPct: number | null;
   /** Liquidity-only change vs chain start (excludes uncollected fees). */
   principalGrowthPct: number | null;
+  /** Live principal change vs active segment start (excludes uncollected fees). */
+  activeSegmentValueChangePct: number | null;
   feePct: number | null;
   feeApr: number | null;
   chainFeeApr: number | null;
@@ -295,6 +300,7 @@ export function computePerformanceMetrics(params: {
       hasUsd: false,
       ilPct: null,
       principalGrowthPct: null,
+      activeSegmentValueChangePct: null,
       feePct: null,
       feeApr: null,
       chainFeeApr: null,
@@ -328,10 +334,17 @@ export function computePerformanceMetrics(params: {
     chainFeeApr = feeApr;
   }
 
+  const activeSegment = chain?.segments.find((s) => s.endedAt === null) ?? null;
+  const activeSegmentValueChangePct =
+    activeSegment?.startUsd != null
+      ? pctFromUsdDelta(subUsd(principal, activeSegment.startUsd), activeSegment.startUsd)
+      : null;
+
   return {
     hasUsd: true,
     ilPct,
     principalGrowthPct,
+    activeSegmentValueChangePct,
     feePct,
     feeApr,
     chainFeeApr,
@@ -382,6 +395,8 @@ export function initialChain(
         endUsd: null,
         feesEarnedUsd: null,
         ilPctAtClose: null,
+        valueChangePctAtClose: null,
+        closeSyncSnapshot: null,
         feeReturnPct: null,
         feeApr: null,
         closeReason: null,

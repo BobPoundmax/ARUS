@@ -15,6 +15,7 @@ import {
   closeAndOpenSegment,
   parseChain,
   serializeChain,
+  stampSegmentCloseSnapshot,
 } from "../src/services/positionPerformanceService.js";
 
 const CHAIN_ID = 8453;
@@ -143,4 +144,88 @@ test("applyPerformanceAfterSync: uses previousSyncSnapshot for segment endUsd", 
   const opened = chain.segments.find((s) => s.nftTokenId === "200");
   assertUsdRationalEqual(closed?.endUsd, closePrincipal);
   assertUsdRationalEqual(opened?.startUsd, openPrincipal);
+});
+
+test("closeAndOpenSegment: prefers frozen closeSyncSnapshot over empty previousSyncSnapshot", () => {
+  const { previousSyncSnapshot, newSyncSnapshot, closePrincipal } = makeCloseOpenSnapshots();
+  const emptyPreviousSyncSnapshot = {
+    ...previousSyncSnapshot,
+    amount0: "0",
+    amount1: "0",
+    liquidity: "0",
+  };
+  let automation = {
+    ...baseAutomation(previousSyncSnapshot),
+    syncSnapshot: newSyncSnapshot,
+  };
+  automation = stampSegmentCloseSnapshot({
+    automation,
+    closeSyncSnapshot: previousSyncSnapshot,
+  });
+
+  const out = closeAndOpenSegment({
+    automation,
+    chainId: CHAIN_ID,
+    oldNftTokenId: "100",
+    newNftTokenId: "200",
+    closeReason: "rebalance",
+    closeSyncRecord: emptyPreviousSyncSnapshot,
+    tokenMeta: meta,
+    nowIso: "2025-01-02T00:00:00.000Z",
+  });
+
+  const chain = parseChain(out.positionChain);
+  assert.ok(chain);
+  const closed = chain.segments.find((s) => s.nftTokenId === "100");
+  assertUsdRationalEqual(closed?.endUsd, closePrincipal);
+});
+
+test("closeAndOpenSegment: valueChangePctAtClose from start/end principal", () => {
+  const { previousSyncSnapshot, newSyncSnapshot, closePrincipal, openPrincipal } =
+    makeCloseOpenSnapshots();
+  const automation = {
+    ...baseAutomation(previousSyncSnapshot),
+    syncSnapshot: newSyncSnapshot,
+  };
+
+  const out = closeAndOpenSegment({
+    automation,
+    chainId: CHAIN_ID,
+    oldNftTokenId: "100",
+    newNftTokenId: "200",
+    closeReason: "rebalance",
+    closeSyncRecord: previousSyncSnapshot,
+    tokenMeta: meta,
+    nowIso: "2025-01-02T00:00:00.000Z",
+  });
+
+  const chain = parseChain(out.positionChain);
+  assert.ok(chain);
+  const closed = chain.segments.find((s) => s.nftTokenId === "100");
+  assert.ok(closed?.valueChangePctAtClose !== null);
+  assert.ok(Math.abs(closed!.valueChangePctAtClose!) < 0.01);
+  assert.equal(closed?.ilPctAtClose, null);
+  assert.ok(openPrincipal);
+});
+
+test("stampSegmentCloseSnapshot: first-write-wins", () => {
+  const { previousSyncSnapshot, newSyncSnapshot } = makeCloseOpenSnapshots();
+  const automation = {
+    ...baseAutomation(previousSyncSnapshot),
+    syncSnapshot: newSyncSnapshot,
+  };
+
+  const first = stampSegmentCloseSnapshot({
+    automation,
+    closeSyncSnapshot: previousSyncSnapshot,
+  });
+  const second = stampSegmentCloseSnapshot({
+    automation: first,
+    closeSyncSnapshot: { ...previousSyncSnapshot, amount0: "0", amount1: "0" },
+  });
+
+  assert.equal(first, second);
+  const chain = parseChain(second.positionChain);
+  assert.ok(chain?.segments[0]?.closeSyncSnapshot);
+  assert.equal(chain.segments[0]!.closeSyncSnapshot!.amount0, previousSyncSnapshot.amount0);
 });

@@ -201,12 +201,15 @@
       "chainFeePct": "Комиссии цепочки",
       "chainFeeArp": "ARP комиссий",
       "chainColNft": "NFT",
-      "chainColStart": "Старт",
-      "chainColEnd": "Конец",
+      "chainColStartDate": "Дата старта",
+      "chainColEndDate": "Дата конца",
+      "chainColStartValue": "Старт, $",
+      "chainColEndValue": "Конец, $",
+      "chainColValueChange": "Изменение",
       "chainColFees": "Комиссии",
-      "chainColIl": "IL при закрытии",
-      "chainColFeePct": "Fee %",
-      "chainColArp": "ARP"
+      "chainColArp": "ARP",
+      "chainColumnsSettings": "Столбцы таблицы",
+      "chainColumnsSettingsHint": "Показать или скрыть столбцы цепочки"
     }
   },
   "settings": {

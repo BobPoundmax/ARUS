@@ -201,12 +201,15 @@
       "chainFeePct": "Chain fees",
       "chainFeeArp": "Chain fee ARP",
       "chainColNft": "NFT",
-      "chainColStart": "Start",
-      "chainColEnd": "End",
+      "chainColStartDate": "Start date",
+      "chainColEndDate": "End date",
+      "chainColStartValue": "Start value",
+      "chainColEndValue": "End value",
+      "chainColValueChange": "Value change",
       "chainColFees": "Fees",
-      "chainColIl": "IL at close",
-      "chainColFeePct": "Fee %",
-      "chainColArp": "ARP"
+      "chainColArp": "ARP",
+      "chainColumnsSettings": "Table columns",
+      "chainColumnsSettingsHint": "Show or hide chain table columns"
     }
   },
   "settings": {

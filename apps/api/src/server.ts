@@ -60,6 +60,7 @@ import { AUTO_REBALANCE_FALLBACK_BUFFER_TICKS } from "@arus/domain";
 import {
   computePositionPerformance,
   mergeAutomationOnPatch,
+  stampSegmentCloseFromAutomation,
 } from "./services/positionPerformanceService.js";
 import { getChain, getPublicClient, getWalletClient } from "./lib/rpc.js";
 import { parseInitDataUser, validateTelegramInitData } from "./lib/telegram.js";
@@ -1160,12 +1161,20 @@ app.post("/positions/:id/prepare", { preHandler: requireUser }, async (req, repl
       return { mode: "pk" as const, operation: "rebalance" as const, chainId: p.chainId };
     }
 
+    const stampedAutomation = stampSegmentCloseFromAutomation(automation);
+    if (stampedAutomation && stampedAutomation !== automation) {
+      await db
+        .update(positions)
+        .set({ automation: stampedAutomation })
+        .where(eq(positions.id, p.id));
+    }
+
     const publicClient = getPublicClient(p.chainId, env);
     const built = await buildRebalanceTxCalls(publicClient, {
       chainId: p.chainId,
       recipient,
       nftTokenId: tokenId,
-      automation: p.automation,
+      automation: stampedAutomation ?? automation,
     });
     if (!("calls" in built)) {
       return reply.status(400).send({ error: built.error, detail: built.detail });
@@ -1375,6 +1384,18 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
           return reply.status(402).send({ error: e.code });
         }
         throw e;
+      }
+      const automationBase =
+        p.automation && typeof p.automation === "object"
+          ? (p.automation as Record<string, unknown>)
+          : {};
+      const stampedAutomation = stampSegmentCloseFromAutomation(automationBase);
+      if (stampedAutomation && stampedAutomation !== automationBase) {
+        await db
+          .update(positions)
+          .set({ automation: stampedAutomation })
+          .where(eq(positions.id, p.id));
+        p.automation = stampedAutomation;
       }
       const built = await buildRebalanceTxCalls(publicClient, {
         chainId: p.chainId,

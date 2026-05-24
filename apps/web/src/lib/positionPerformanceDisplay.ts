@@ -19,6 +19,16 @@ export function formatChainArpLabel(value: number | null, digits = 0): string {
   return `chain ARP ${value.toFixed(digits)}%`;
 }
 
+export function formatSegmentDate(iso: string | null | undefined): string {
+  if (!iso) return "—";
+  const d = new Date(iso);
+  if (!Number.isFinite(d.getTime())) return "—";
+  const dd = String(d.getDate()).padStart(2, "0");
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const yy = String(d.getFullYear()).slice(-2);
+  return `${dd}.${mm}.${yy}`;
+}
+
 export function resolvePrincipalGrowthPct(perf: PositionPerformanceDto): number | null {
   if (perf.principalGrowthPct != null) return perf.principalGrowthPct;
   return perf.ilPct ?? null;
