@@ -40,6 +40,7 @@ import {
 import { planDelegateExecution } from "../services/delegation/planDelegateExecution.js";
 import { syncPositionFromChain } from "../services/uniswap/syncPosition.js";
 import { stampSegmentCloseFromAutomation } from "../services/positionPerformanceService.js";
+import { finalizeRebalanceInFlightFlags } from "../services/rebalance/rebalanceInFlight.js";
 import { classifyWorkerError, computeRunAfterFromBackoff, isFatalWorkerMessage } from "./jobRetry.js";
 import {
   computeExitProceedsFromAutomation,
@@ -277,7 +278,12 @@ async function processOnePendingBatch(
 
         const auto = parseAutoRebalanceSettings(p.automation);
         const syncParsed = parseSyncSnapshot(p.automation);
-        if (!shouldTriggerAutoRebalance(auto, syncParsed)) {
+        const jobPayload =
+          job.payload && typeof job.payload === "object"
+            ? (job.payload as Record<string, unknown>)
+            : {};
+        const isManualRebalance = jobPayload.source === "manual";
+        if (!isManualRebalance && !shouldTriggerAutoRebalance(auto, syncParsed)) {
           await db
             .update(jobs)
             .set({
@@ -633,6 +639,9 @@ async function processOnePendingBatch(
             payload: null,
           })
           .where(eq(jobs.id, job.id));
+        if (pDone && job.positionId) {
+          await finalizeRebalanceInFlightFlags(db, job.positionId);
+        }
         if (pDone) {
           await notifyRebalanceSuccess(env, db, {
             userId: job.userId,
@@ -671,6 +680,9 @@ async function processOnePendingBatch(
             updatedAt: new Date(),
           })
           .where(eq(jobs.id, job.id));
+        if (job.type === "rebalance" && job.positionId) {
+          await finalizeRebalanceInFlightFlags(db, job.positionId);
+        }
       } else {
         const kind = classifyWorkerError(msg);
         const runAfter = computeRunAfterFromBackoff(env, job.attempts + 1, kind);
@@ -680,10 +692,11 @@ async function processOnePendingBatch(
                 lastErrorCode: kind,
               })
             : undefined;
+        const terminal = job.attempts + 1 >= job.maxAttempts;
         await db
           .update(jobs)
           .set({
-            status: job.attempts + 1 >= job.maxAttempts ? "dead" : "pending",
+            status: terminal ? "dead" : "pending",
             attempts: job.attempts + 1,
             lastError: msg,
             updatedAt: new Date(),
@@ -691,6 +704,9 @@ async function processOnePendingBatch(
             ...(payloadUpdate !== undefined ? { payload: payloadUpdate } : {}),
           })
           .where(eq(jobs.id, job.id));
+        if (terminal && job.type === "rebalance" && job.positionId) {
+          await finalizeRebalanceInFlightFlags(db, job.positionId);
+        }
       }
     }
   }

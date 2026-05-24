@@ -229,3 +229,28 @@ test("stampSegmentCloseSnapshot: first-write-wins", () => {
   assert.ok(chain?.segments[0]?.closeSyncSnapshot);
   assert.equal(chain.segments[0]!.closeSyncSnapshot!.amount0, previousSyncSnapshot.amount0);
 });
+
+test("applyPerformanceAfterSync uses pendingRebalanceCloseReason manual_rebalance", () => {
+  const { previousSyncSnapshot, newSyncSnapshot } = makeCloseOpenSnapshots();
+  const automation = {
+    ...baseAutomation(previousSyncSnapshot),
+    syncSnapshot: newSyncSnapshot,
+    pendingRebalanceCloseReason: "manual_rebalance",
+    rebalanceInFlight: true,
+  };
+
+  const out = applyPerformanceAfterSync({
+    automation,
+    chainId: CHAIN_ID,
+    nftTokenId: "200",
+    syncedAt: "2025-01-02T00:00:00.000Z",
+    previousSyncSnapshot,
+    tokenMeta: meta,
+  });
+
+  const chain = parseChain(out.positionChain);
+  const closed = chain?.segments.find((s) => s.nftTokenId === "100");
+  assert.equal(closed?.closeReason, "manual_rebalance");
+  assert.equal(out.rebalanceInFlight, undefined);
+  assert.equal(out.pendingRebalanceCloseReason, undefined);
+});

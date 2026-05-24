@@ -49,6 +49,7 @@
   },
   "nav": {
     "positions": "Positions",
+    "chainHistory": "Chain history",
     "settings": "Settings"
   },
   "positions": {
@@ -86,6 +87,7 @@
       "syncErrorGeneric": "Last sync failed. Try Refresh.",
       "refreshNoWallet": "Cannot refresh: connect wallet first.",
       "refreshFailed": "Refresh failed",
+      "refreshBlockedRebalance": "Refresh is disabled while a manual rebalance is in progress.",
       "monitoringSync": "Monitoring sync… {{synced}}/{{total}} updated.",
       "refreshResult": "Refresh complete. NPM positions on wallet: {{found}}; new DB rows: {{inserted}}; reopened from closed: {{reopened}}; sync queued: {{queued}}; synced: {{synced}}; active-with-liquidity (this refresh): {{active}}; queue failed: {{failed}}.",
       "refreshPartial": "Refresh finished with partial sync. NPM on wallet: {{found}}; new rows: {{inserted}}; reopened: {{reopened}}; synced in time: {{synced}}/{{queued}}; active-with-liquidity (this refresh): {{active}}; queue failed: {{failed}}.",
@@ -210,8 +212,53 @@
       "chainColArp": "ARP",
       "chainColumnsSettings": "Table columns",
       "chainColumnsSettingsHint": "Show or hide chain table columns",
-      "chainTableScrollHint": "Swipe horizontally to see all columns"
+      "chainTableScrollHint": "Swipe horizontally to see all columns",
+      "viewAllChains": "All chains"
+    },
+    "rebalanceConfirm": {
+      "title": "Confirm manual rebalance",
+      "subtitle": "Review settings before proceeding. Do not refresh the positions list until rebalance completes.",
+      "loading": "Loading preview…",
+      "mode": "Wallet mode",
+      "modePk": "Private key (server signs)",
+      "modeWc": "WalletConnect (you sign)",
+      "execution": "Execution path",
+      "executionWorker": "Background worker (retries, exit/tail saga)",
+      "executionDirect": "Direct (single flow in app)",
+      "currentRange": "Current tick range",
+      "newRange": "New tick range",
+      "bufferTicks": "Buffer ticks",
+      "ticksBelowAbove": "Ticks below / above price",
+      "preMintSwap": "Pre-mint swap mode",
+      "txCount": "Estimated transactions",
+      "estimatedFee": "Estimated platform fee",
+      "creditBalance": "USD credit balance",
+      "warning": "Avoid using Refresh on the positions list until this rebalance finishes, or chain history may be disrupted.",
+      "cancel": "Cancel",
+      "confirm": "Rebalance now",
+      "confirmBusy": "Working…",
+      "workerStarted": "Rebalance queued — running in background. You can leave this page.",
+      "workerDone": "Background rebalance completed.",
+      "inProgressBanner": "Rebalance in progress — safe to navigate away; avoid Refresh on the list until done."
     }
+  },
+  "chainHistory": {
+    "title": "Chain history",
+    "subtitle": "All position chain segments across your account.",
+    "filterChain": "Chain",
+    "allChains": "All chains",
+    "reload": "Reload",
+    "loading": "Loading…",
+    "empty": "No chain segments yet. Enable auto-rebalance and rebalance to build history.",
+    "colPosition": "Position",
+    "colChain": "Chain",
+    "colNft": "NFT",
+    "colStart": "Start",
+    "colEnd": "End",
+    "colReason": "Close reason",
+    "colApr": "Fee APR",
+    "delete": "Delete",
+    "deleteConfirm": "Remove this closed segment from history? It will be archived server-side."
   },
   "settings": {
     "title": "Settings",

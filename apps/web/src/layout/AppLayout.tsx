@@ -259,6 +259,12 @@ export function AppLayout() {
             {t("nav.positions")}
           </NavLink>
           <NavLink
+            to="/chain-history"
+            className={({ isActive }) => (isActive ? "active" : "")}
+          >
+            {t("nav.chainHistory")}
+          </NavLink>
+          <NavLink
             to="/settings"
             className={({ isActive }) => (isActive ? "active" : "")}
           >

@@ -978,3 +978,76 @@ button:disabled {
   font-size: 0.95rem;
   line-height: 1.5;
 }
+
+.arus-modal-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 1rem;
+  background: rgba(0, 0, 0, 0.55);
+}
+
+.arus-modal {
+  width: min(100%, 28rem);
+  max-height: min(90vh, 36rem);
+  overflow: auto;
+  padding: 1.25rem;
+  border-radius: 12px;
+  background: var(--arus-surface);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: 0 12px 40px rgba(0, 0, 0, 0.45);
+}
+
+.arus-modal h2 {
+  margin: 0 0 0.5rem;
+  font-size: 1.1rem;
+}
+
+.arus-modal-dl {
+  display: grid;
+  gap: 0.5rem;
+  margin: 1rem 0;
+  font-size: 0.9rem;
+}
+
+.arus-modal-dl div {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 0.5rem;
+}
+
+.arus-modal-dl dt {
+  color: var(--arus-muted);
+  margin: 0;
+}
+
+.arus-modal-dl dd {
+  margin: 0;
+  text-align: right;
+}
+
+.arus-modal-warning {
+  font-size: 0.85rem;
+  margin: 0.75rem 0 0;
+}
+
+.arus-modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 1rem;
+}
+
+.position-chain-header-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.position-chain-all-link {
+  font-size: 0.85rem;
+  white-space: nowrap;
+}

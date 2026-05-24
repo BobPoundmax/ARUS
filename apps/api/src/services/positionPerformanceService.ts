@@ -398,6 +398,8 @@ export function applyPerformanceAfterSync(params: {
   syncedAt: string;
   /** Sync snapshot before this run overwrote `automation.syncSnapshot` (old NFT at close). */
   previousSyncSnapshot?: Record<string, unknown> | null;
+  /** Override close reason for segment rollover (defaults to pending flag or `"rebalance"`). */
+  closeReason?: "rebalance" | "manual_rebalance";
   /** @internal Optional override for unit tests (skips registry lookup). */
   tokenMeta?: TokenMeta | null;
 }): Record<string, unknown> {
@@ -421,16 +423,24 @@ export function applyPerformanceAfterSync(params: {
     prevNft !== params.nftTokenId &&
     parseBaseline(automation.performanceBaseline)
   ) {
+    const pendingReason = params.automation.pendingRebalanceCloseReason;
+    const closeReason =
+      params.closeReason ??
+      (pendingReason === "manual_rebalance" || pendingReason === "rebalance"
+        ? pendingReason
+        : "rebalance");
     automation = closeAndOpenSegment({
       automation,
       chainId: params.chainId,
       oldNftTokenId: prevNft,
       newNftTokenId: params.nftTokenId,
-      closeReason: "rebalance",
+      closeReason,
       closeSyncRecord: params.previousSyncSnapshot ?? undefined,
       tokenMeta: params.tokenMeta,
       nowIso: params.syncedAt,
     });
+    delete automation.rebalanceInFlight;
+    delete automation.pendingRebalanceCloseReason;
   }
 
   const ledger = parseLedger(automation.performanceLedger) ?? initialLedger();

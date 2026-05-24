@@ -6,9 +6,18 @@ import { useTranslation } from "react-i18next";
 import { apiFetch, ME_SYNCED_EVENT, readApiErrorBody, SESSION_READY_EVENT } from "../lib/api";
 import { PositionChainSection } from "../components/PositionChainSection";
 import { PositionPerformanceBlock } from "../components/PositionPerformanceBlock";
+import {
+  ManualRebalanceConfirmModal,
+  type RebalancePreview,
+} from "../components/ManualRebalanceConfirmModal";
 import type { PositionPerformanceDto } from "../lib/positionPerformanceDisplay";
 import { formatUsdApproxFromAmounts } from "../lib/positionUsd";
 import { parseAutoRebalanceSettings } from "../lib/positionAutomation";
+import {
+  clearRebalanceInFlight,
+  isRebalanceInFlightForPosition,
+  setRebalanceInFlight,
+} from "../lib/rebalanceSession";
 import {
   creditBalanceAllowsRebalance,
   settlePlatformFeeAfterTx,
@@ -28,6 +37,7 @@ type ApiPosition = {
   automation?: Record<string, unknown> | null;
   createdAt: string;
   performance?: PositionPerformanceDto | null;
+  rebalanceInFlight?: boolean;
 };
 
 type PrepareWc = {
@@ -177,6 +187,11 @@ export function PositionDetailPage() {
   const [actionMsg, setActionMsg] = useState<string | null>(null);
   const [priceQuoteInverted, setPriceQuoteInverted] = useState(false);
   const [usdCreditBalance, setUsdCreditBalance] = useState<string | null>(null);
+  const [rebalanceModalOpen, setRebalanceModalOpen] = useState(false);
+  const [rebalancePreview, setRebalancePreview] = useState<RebalancePreview | null>(null);
+  const [rebalancePreviewLoading, setRebalancePreviewLoading] = useState(false);
+  const [rebalancePreviewError, setRebalancePreviewError] = useState<string | null>(null);
+  const [workerRebalanceActive, setWorkerRebalanceActive] = useState(false);
 
   const loadBilling = useCallback(async () => {
     const res = await apiFetch("/me");
@@ -218,12 +233,66 @@ export function PositionDetailPage() {
 
   useEffect(() => {
     const handler = () => {
+      if (id && isRebalanceInFlightForPosition(id)) return;
       void load();
       void loadBilling();
     };
     window.addEventListener(ME_SYNCED_EVENT, handler);
     return () => window.removeEventListener(ME_SYNCED_EVENT, handler);
-  }, [load, loadBilling]);
+  }, [load, loadBilling, id]);
+
+  const pollRebalanceJobStatus = useCallback(async (): Promise<boolean> => {
+    if (!id) return false;
+    const res = await apiFetch(`/positions/${encodeURIComponent(id)}/rebalance/status`);
+    if (!res.ok) return false;
+    const data = (await res.json()) as {
+      inFlight: boolean;
+      job: { status: string; lastError: string | null; sagaStage: string | null } | null;
+    };
+    if (data.inFlight) return true;
+    if (data.job?.status === "failed" || data.job?.status === "dead") {
+      setActionMsg(data.job.lastError ?? t("positions.detail.actionError"));
+    }
+    return false;
+  }, [id, t]);
+
+  useEffect(() => {
+    if (!id) return;
+    let cancelled = false;
+    void (async () => {
+      const inFlight =
+        isRebalanceInFlightForPosition(id) ||
+        (await pollRebalanceJobStatus());
+      if (!cancelled && inFlight) {
+        setWorkerRebalanceActive(true);
+        setRebalanceInFlight(id);
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [id, pollRebalanceJobStatus]);
+
+  useEffect(() => {
+    if (!id || !workerRebalanceActive) return;
+    let cancelled = false;
+    const tick = async () => {
+      const still = await pollRebalanceJobStatus();
+      if (cancelled) return;
+      if (!still) {
+        setWorkerRebalanceActive(false);
+        clearRebalanceInFlight(id);
+        await load();
+        setActionMsg(t("positions.rebalanceConfirm.workerDone"));
+        return;
+      }
+      setTimeout(tick, 2500);
+    };
+    void tick();
+    return () => {
+      cancelled = true;
+    };
+  }, [id, workerRebalanceActive, pollRebalanceJobStatus, load, t]);
 
   const rebalanceAllowed = creditBalanceAllowsRebalance(usdCreditBalance);
 
@@ -240,7 +309,9 @@ export function PositionDetailPage() {
         return false;
       }
       setUsdCreditBalance(settled.usdCreditBalance);
-      window.dispatchEvent(new Event(ME_SYNCED_EVENT));
+      if (!isRebalanceInFlightForPosition(id)) {
+        window.dispatchEvent(new Event(ME_SYNCED_EVENT));
+      }
       return true;
     },
     [id, t],
@@ -366,26 +437,68 @@ export function PositionDetailPage() {
     }
   }
 
-  async function rebalance() {
+  async function openRebalanceModal() {
     if (!id) return;
-    setBusy(true);
-    setActionMsg(null);
+    setRebalanceModalOpen(true);
+    setRebalancePreview(null);
+    setRebalancePreviewError(null);
+    setRebalancePreviewLoading(true);
     try {
-      const prep = await apiFetch(`/positions/${id}/prepare`, {
+      const res = await apiFetch(`/positions/${encodeURIComponent(id)}/rebalance/preview`, {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ operation: "rebalance" }),
       });
-      if (!prep.ok) {
-        const errBody = await readApiErrorBody(prep);
-        setActionMsg(
-          prep.status === 402 ? t("billing.insufficientCreditRebalance") : errBody,
+      if (!res.ok) {
+        const errBody = await readApiErrorBody(res);
+        setRebalancePreviewError(
+          res.status === 402 ? t("billing.insufficientCreditRebalance") : errBody,
         );
         return;
       }
-      const plan = (await prep.json()) as PrepareRes;
+      setRebalancePreview((await res.json()) as RebalancePreview);
+    } catch (error) {
+      setRebalancePreviewError(
+        error instanceof Error && error.message ? error.message : t("errors.generic"),
+      );
+    } finally {
+      setRebalancePreviewLoading(false);
+    }
+  }
+
+  async function executeConfirmedRebalance() {
+    if (!id || !rebalancePreview) return;
+    setBusy(true);
+    setActionMsg(null);
+    setRebalanceInFlight(id);
+    try {
+      if (rebalancePreview.useWorkerQueue) {
+        const enq = await apiFetch(`/positions/${encodeURIComponent(id)}/rebalance/enqueue`, {
+          method: "POST",
+        });
+        if (!enq.ok) {
+          clearRebalanceInFlight(id);
+          setActionMsg(await readApiErrorBody(enq));
+          return;
+        }
+        setRebalanceModalOpen(false);
+        setWorkerRebalanceActive(true);
+        setActionMsg(t("positions.rebalanceConfirm.workerStarted"));
+        return;
+      }
+
+      const start = await apiFetch(`/positions/${encodeURIComponent(id)}/rebalance/start`, {
+        method: "POST",
+      });
+      if (!start.ok) {
+        clearRebalanceInFlight(id);
+        setActionMsg(await readApiErrorBody(start));
+        return;
+      }
+      const plan = (await start.json()) as PrepareRes;
+      setRebalanceModalOpen(false);
+
       if (plan.mode === "wc") {
         if (plan.calls.length === 0) {
+          clearRebalanceInFlight(id);
           setActionMsg(t("positions.detail.actionError"));
           return;
         }
@@ -400,8 +513,12 @@ export function PositionDetailPage() {
           });
         }
         const lastHash = txHashes[txHashes.length - 1] ?? "unknown";
-        if (!(await settleWcPlatformFee("rebalance", lastHash))) return;
+        setRebalanceInFlight(id, lastHash !== "unknown" ? lastHash : undefined);
+        if (!(await settleWcPlatformFee("rebalance", lastHash))) {
+          return;
+        }
         await refreshAfterTx(false, `${t("positions.detail.txSent")}: ${lastHash}`);
+        clearRebalanceInFlight(id);
         return;
       }
 
@@ -411,14 +528,18 @@ export function PositionDetailPage() {
         body: JSON.stringify({ operation: "rebalance" }),
       });
       if (!exec.ok) {
+        clearRebalanceInFlight(id);
         setActionMsg(await readApiErrorBody(exec));
         return;
       }
       const out = (await exec.json()) as { txHashes?: string[] };
       const txHashes = Array.isArray(out.txHashes) ? out.txHashes : [];
       const lastHash = txHashes[txHashes.length - 1] ?? "unknown";
+      if (lastHash !== "unknown") setRebalanceInFlight(id, lastHash);
       await refreshAfterTx(true, `${t("positions.detail.txSent")}: ${lastHash}`);
+      clearRebalanceInFlight(id);
     } catch (error) {
+      clearRebalanceInFlight(id);
       const message = error instanceof Error && error.message ? error.message : t("errors.generic");
       setActionMsg(message);
     } finally {
@@ -625,17 +746,20 @@ export function PositionDetailPage() {
         ) : null}
         {position.label ? <div>{position.label}</div> : null}
         <PositionChainSection automation={position.automation} performance={position.performance} />
+        {workerRebalanceActive || position.rebalanceInFlight ? (
+          <p className="muted billing-insufficient-hint">{t("positions.rebalanceConfirm.inProgressBanner")}</p>
+        ) : null}
         {kind !== "empty" && kind !== "closed" ? (
           <div className="position-manual-row">
             <button
               type="button"
-              disabled={busy || !rebalanceAllowed}
+              disabled={busy || !rebalanceAllowed || workerRebalanceActive || Boolean(position.rebalanceInFlight)}
               title={
                 rebalanceAllowed
                   ? t("positions.list.manualRebalanceHint")
                   : t("billing.insufficientCreditRebalance")
               }
-              onClick={() => void rebalance()}
+              onClick={() => void openRebalanceModal()}
             >
               {t("positions.list.manualRebalance")}
             </button>
@@ -657,6 +781,19 @@ export function PositionDetailPage() {
         </button>
       </div>
       {actionMsg && <p className="muted">{actionMsg}</p>}
+      <ManualRebalanceConfirmModal
+        open={rebalanceModalOpen}
+        preview={rebalancePreview}
+        loading={rebalancePreviewLoading}
+        error={rebalancePreviewError}
+        busy={busy}
+        onConfirm={() => void executeConfirmedRebalance()}
+        onCancel={() => {
+          if (busy) return;
+          setRebalanceModalOpen(false);
+          setRebalancePreviewError(null);
+        }}
+      />
     </div>
   );
 }

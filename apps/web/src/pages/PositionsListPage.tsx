@@ -13,6 +13,11 @@ import { settlePlatformFeeAfterTx } from "../lib/platformFeeSettle";
 import { syncPositionWithRetry } from "../lib/positionSync";
 import { grantDelegationForPosition, revokeDelegationForPosition } from "../lib/delegationGrant";
 import { sendWcTransaction } from "../lib/walletconnect";
+import {
+  getLastMintHashFromAnyInFlight,
+  isAnyRebalanceInFlight,
+  listInFlightRebalancePositionIds,
+} from "../lib/rebalanceSession";
 
 type LastSyncJob = {
   status: string;
@@ -29,6 +34,7 @@ type ApiPosition = {
   automation?: Record<string, unknown> | null;
   lastSyncJob?: LastSyncJob | null;
   performance?: PositionPerformanceDto | null;
+  rebalanceInFlight?: boolean;
 };
 
 type PositionKind = "active" | "empty" | "closed" | "unsynced";
@@ -427,10 +433,15 @@ async function runPositionsRefreshPipeline(args: PositionsRefreshPipelineArgs): 
       return false;
     }
 
+    const lastMintTxHash = getLastMintHashFromAnyInFlight();
     const discoverRes = await apiFetch("/positions/discover", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ chainId, address: executorAddress }),
+      body: JSON.stringify({
+        chainId,
+        address: executorAddress,
+        ...(lastMintTxHash ? { lastMintTxHash } : {}),
+      }),
     });
     if (!discoverRes.ok) {
       setListMessage(`${t("positions.list.refreshFailed")}: ${await readApiErrorBody(discoverRes)}`);
@@ -645,6 +656,7 @@ export function PositionsListPage() {
 
   useEffect(() => {
     const handler = () => {
+      if (isAnyRebalanceInFlight()) return;
       void reloadList();
     };
     window.addEventListener(ME_SYNCED_EVENT, handler);
@@ -682,7 +694,11 @@ export function PositionsListPage() {
     const now = Date.now();
     const prev = autoSyncStateRef.current;
     if (prev.chainId === chainId && now - prev.at < AUTO_SYNC_COOLDOWN_MS) return;
-    const staleRows = chainPositions.filter((p) => isStalePosition(p, now));
+    const staleRows = chainPositions.filter((p) => {
+      if (p.rebalanceInFlight) return false;
+      if (listInFlightRebalancePositionIds().includes(p.id)) return false;
+      return isStalePosition(p, now);
+    });
     if (staleRows.length === 0) return;
     autoSyncStateRef.current = { chainId, at: now };
     let cancelled = false;
@@ -711,7 +727,13 @@ export function PositionsListPage() {
   }, [chainId, loading, chainPositions, fetchPositions]);
 
   const queueSyncForSelectedNetwork = useCallback(async (list: ApiPosition[]): Promise<string[]> => {
-    const selected = list.filter((position) => position.chainId === chainId);
+    const inFlightIds = new Set(listInFlightRebalancePositionIds());
+    const selected = list.filter(
+      (position) =>
+        position.chainId === chainId &&
+        !position.rebalanceInFlight &&
+        !inFlightIds.has(position.id),
+    );
     if (selected.length === 0) return [];
     const outcomes = await Promise.all(
       selected.map(async (position) => {
@@ -726,7 +748,14 @@ export function PositionsListPage() {
     return outcomes.filter((id): id is string => Boolean(id));
   }, [chainId]);
 
+  const refreshBlocked =
+    isAnyRebalanceInFlight() || positions.some((p) => p.chainId === chainId && p.rebalanceInFlight);
+
   const refreshSelectedNetwork = useCallback(async () => {
+    if (refreshBlocked) {
+      setListMessage(t("positions.list.refreshBlockedRebalance"));
+      return;
+    }
     setRefreshing(true);
     setListMessage(null);
     try {
@@ -745,7 +774,7 @@ export function PositionsListPage() {
     } finally {
       setRefreshing(false);
     }
-  }, [chainId, fetchPositions, queueSyncForSelectedNetwork, t]);
+  }, [chainId, fetchPositions, queueSyncForSelectedNetwork, t, refreshBlocked]);
 
   useEffect(() => {
     if (loading || loadError) return;
@@ -1076,7 +1105,8 @@ export function PositionsListPage() {
           <div className="position-list-toolbar-actions-right">
             <button
               type="button"
-              disabled={refreshing || loading}
+              disabled={refreshing || loading || refreshBlocked}
+              title={refreshBlocked ? t("positions.list.refreshBlockedRebalance") : undefined}
               onClick={() => void refreshSelectedNetwork()}
             >
               {refreshing ? t("positions.list.refreshing") : t("positions.list.refresh")}

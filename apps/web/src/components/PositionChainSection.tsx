@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { parseUsdRational, pctFromUsdDelta, subUsd, usdRationalToNumber } from "@arus/domain";
 import {
@@ -9,6 +10,8 @@ import {
 import type { PositionPerformanceDto } from "../lib/positionPerformanceDisplay";
 
 const CHAIN_COLUMNS_STORAGE_KEY = "arus:positionChainColumns";
+
+export { CHAIN_COLUMNS_STORAGE_KEY };
 
 type ChainColumnKey =
   | "nft"
@@ -216,7 +219,11 @@ export function PositionChainSection({ automation, performance }: Props) {
     <section className="position-chain-section">
       <div className="position-chain-header">
         <h3>{t("positions.detail.chainTitle")}</h3>
-        <div className="position-chain-columns-wrap" ref={columnsRef}>
+        <div className="position-chain-header-actions">
+          <Link to="/chain-history" className="muted position-chain-all-link">
+            {t("positions.detail.viewAllChains")}
+          </Link>
+          <div className="position-chain-columns-wrap" ref={columnsRef}>
           <div className={`position-chain-columns-dropdown ${columnsOpen ? "is-open" : ""}`}>
             <button
               type="button"
@@ -244,6 +251,7 @@ export function PositionChainSection({ automation, performance }: Props) {
               </div>
             ) : null}
           </div>
+        </div>
         </div>
       </div>
       <div className="position-chain-summary">

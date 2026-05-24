@@ -75,8 +75,15 @@ import {
 } from "./services/uniswap/calldata.js";
 import { discoverNpmTokenIds } from "./services/uniswap/discover.js";
 import { extractMintedNpmTokenId } from "./services/uniswap/mintFromReceipt.js";
-import { parseMintedNpmTokenIdFromReceipt } from "./services/uniswap/mintReceipt.js";
-import { collectMissingOwnedActivePositionIds } from "./services/uniswap/positionStatus.js";
+import {
+  filterDiscoverCloseCandidates,
+  findInFlightRebalanceRowForMint,
+  reassignNftToPosition,
+} from "./services/uniswap/discoverRebalance.js";
+import { applyRebalanceMintTokenIdUpdate } from "./services/uniswap/postRebalanceMint.js";
+import { getInFlightRebalancePositionIds } from "./services/rebalance/rebalanceInFlight.js";
+import { markRebalanceInFlight } from "./services/rebalance/rebalanceInFlight.js";
+import { registerRebalanceRoutes, enrichPositionsWithRebalanceInFlight } from "./routes/rebalanceRoutes.js";
 import { readPositionSnapshot } from "./services/uniswap/readPosition.js";
 import { syncPositionFromChain } from "./services/uniswap/syncPosition.js";
 import { buildRebalanceTxCalls, type RebalanceEncodedCall } from "./services/uniswap/rebalanceCalls.js";
@@ -229,6 +236,7 @@ await app.register(cors, {
 });
 
 registerBillingRoutes(app, { db, env, requireUser });
+registerRebalanceRoutes(app, { db, env, requireUser });
 registerRegistryRoutes(app, db);
 
 const isProd = env.NODE_ENV === "production";
@@ -689,11 +697,18 @@ app.get("/positions", { preHandler: requireUser }, async (req, reply) => {
     }
   }
 
+  const rebalanceInFlightById = await enrichPositionsWithRebalanceInFlight(
+    db,
+    req.userId!,
+    positionIds,
+  );
+
   return {
     positions: list.map((p) => ({
       ...p,
       lastSyncJob: lastSyncJobByPositionId[p.id] ?? null,
       performance: computePositionPerformance(p.automation, p.chainId),
+      rebalanceInFlight: rebalanceInFlightById[p.id] ?? false,
     })),
   };
 });
@@ -752,10 +767,20 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
       id: positions.id,
       nftTokenId: positions.nftTokenId,
       status: positions.status,
+      automation: positions.automation,
     })
     .from(positions)
     .where(and(eq(positions.userId, req.userId!), eq(positions.chainId, body.data.chainId)));
-  const positionIdsToClose = collectMissingOwnedActivePositionIds(existingRows, ownedTokenIds);
+  const inFlightIds = await getInFlightRebalancePositionIds(db, {
+    userId: req.userId!,
+    chainId: body.data.chainId,
+    positionIds: existingRows.map((r) => r.id),
+  });
+  const positionIdsToClose = filterDiscoverCloseCandidates(
+    existingRows,
+    ownedTokenIds,
+    inFlightIds,
+  );
   if (positionIdsToClose.length > 0) {
     await db
       .update(positions)
@@ -793,6 +818,19 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
       }
       continue;
     }
+
+    const reassigned = await findInFlightRebalanceRowForMint(db, env, {
+      userId: req.userId!,
+      chainId: body.data.chainId,
+      newNftTokenId: tid,
+      inFlightIds,
+      existingRows,
+    });
+    if (reassigned) {
+      await reassignNftToPosition(db, reassigned.positionId, nftTokenId);
+      continue;
+    }
+
     let automation: Record<string, unknown> | undefined;
     if (mintedTokenIdStr !== null && nftTokenId === mintedTokenIdStr) {
       try {
@@ -858,10 +896,12 @@ app.get("/positions/:id", { preHandler: requireUser }, async (req, reply) => {
     .where(and(eq(positions.id, id), eq(positions.userId, req.userId!)))
     .limit(1);
   if (!p) return reply.status(404).send({ error: "not_found" });
+  const inFlightMap = await enrichPositionsWithRebalanceInFlight(db, req.userId!, [p.id]);
   return {
     position: {
       ...p,
       performance: computePositionPerformance(p.automation, p.chainId),
+      rebalanceInFlight: inFlightMap[p.id] ?? false,
     },
   };
 });
@@ -1161,20 +1201,12 @@ app.post("/positions/:id/prepare", { preHandler: requireUser }, async (req, repl
       return { mode: "pk" as const, operation: "rebalance" as const, chainId: p.chainId };
     }
 
-    const stampedAutomation = stampSegmentCloseFromAutomation(automation);
-    if (stampedAutomation && stampedAutomation !== automation) {
-      await db
-        .update(positions)
-        .set({ automation: stampedAutomation })
-        .where(eq(positions.id, p.id));
-    }
-
     const publicClient = getPublicClient(p.chainId, env);
     const built = await buildRebalanceTxCalls(publicClient, {
       chainId: p.chainId,
       recipient,
       nftTokenId: tokenId,
-      automation: stampedAutomation ?? automation,
+      automation,
     });
     if (!("calls" in built)) {
       return reply.status(400).send({ error: built.error, detail: built.detail });
@@ -1389,14 +1421,24 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
         p.automation && typeof p.automation === "object"
           ? (p.automation as Record<string, unknown>)
           : {};
-      const stampedAutomation = stampSegmentCloseFromAutomation(automationBase);
-      if (stampedAutomation && stampedAutomation !== automationBase) {
-        await db
-          .update(positions)
-          .set({ automation: stampedAutomation })
-          .where(eq(positions.id, p.id));
-        p.automation = stampedAutomation;
+      const autoOn =
+        automationBase.autoRebalance &&
+        typeof automationBase.autoRebalance === "object" &&
+        (automationBase.autoRebalance as Record<string, unknown>).enabled === true;
+      if (autoOn) {
+        return reply.status(400).send({
+          error: "use_worker_enqueue",
+          detail: "Use POST /positions/:id/rebalance/enqueue when auto-rebalance is enabled",
+        });
       }
+      let stampedAutomation = stampSegmentCloseFromAutomation(automationBase);
+      if (!stampedAutomation) stampedAutomation = automationBase;
+      stampedAutomation = markRebalanceInFlight(stampedAutomation, "manual_rebalance");
+      await db
+        .update(positions)
+        .set({ automation: stampedAutomation })
+        .where(eq(positions.id, p.id));
+      p.automation = stampedAutomation;
       const built = await buildRebalanceTxCalls(publicClient, {
         chainId: p.chainId,
         recipient,
@@ -1539,12 +1581,15 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
     }
 
     if (body.data.operation === "rebalance" && lastReceipt) {
-      const newTok = parseMintedNpmTokenIdFromReceipt(p.chainId, lastReceipt);
-      if (newTok !== null && newTok.toString() !== p.nftTokenId) {
-        await db
-          .update(positions)
-          .set({ nftTokenId: newTok.toString() })
-          .where(eq(positions.id, p.id));
+      const lastHash = txHashes[txHashes.length - 1];
+      if (lastHash) {
+        await applyRebalanceMintTokenIdUpdate(db, env, {
+          positionId: p.id,
+          chainId: p.chainId,
+          oldNftTokenId: p.nftTokenId,
+          lastTxHash: lastHash,
+          executorAddress: recipient,
+        });
       }
     }
 
@@ -2064,6 +2109,13 @@ app.post("/positions/:id/settle-platform-fee", { preHandler: requireUser }, asyn
     .limit(1);
   if (!p) return reply.status(404).send({ error: "not_found" });
 
+  const [w] = await db
+    .select()
+    .from(wallets)
+    .where(and(eq(wallets.userId, req.userId!), isNull(wallets.revokedAt)))
+    .orderBy(desc(wallets.createdAt))
+    .limit(1);
+
   const automation =
     p.automation && typeof p.automation === "object"
       ? ({ ...(p.automation as Record<string, unknown>) } as Record<string, unknown>)
@@ -2078,6 +2130,20 @@ app.post("/positions/:id/settle-platform-fee", { preHandler: requireUser }, asyn
     operation: body.data.operation,
     idempotencyKey: body.data.idempotencyKey,
   });
+
+  if (
+    body.data.operation === "rebalance" &&
+    w &&
+    /^0x[a-fA-F0-9]{64}$/.test(body.data.idempotencyKey)
+  ) {
+    await applyRebalanceMintTokenIdUpdate(db, env, {
+      positionId: p.id,
+      chainId: p.chainId,
+      oldNftTokenId: p.nftTokenId,
+      lastTxHash: body.data.idempotencyKey,
+      executorAddress: w.executorAddress as `0x${string}`,
+    });
+  }
 
   const [pFresh] = await db
     .select()

@@ -10,6 +10,7 @@ import { PositionNewPage } from "./pages/PositionNewPage";
 import { PositionDetailPage } from "./pages/PositionDetailPage";
 import { SettingsPage } from "./pages/SettingsPage";
 import { BillingPage } from "./pages/BillingPage";
+import { ChainHistoryPage } from "./pages/ChainHistoryPage";
 
 function AccessRestrictedScreen() {
   const { t } = useTranslation();
@@ -53,6 +54,7 @@ export default function App() {
           <Route path="/positions/:id" element={<PositionDetailPage />} />
           <Route path="/position" element={<Navigate to="/positions" replace />} />
           <Route path="/position/:id" element={<RedirectLegacyPositionDetail />} />
+          <Route path="/chain-history" element={<ChainHistoryPage />} />
           <Route path="/settings" element={<SettingsPage />} />
           <Route path="/billing" element={<BillingPage />} />
         </Route>

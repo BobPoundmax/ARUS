@@ -11,6 +11,10 @@ import { applyPerformanceAfterSync } from "../positionPerformanceService.js";
 import { parseAutoRebalanceSettings } from "./autoRebalance.js";
 import { isBurnedPositionReadError } from "./positionStatus.js";
 import { readPositionSnapshot } from "./readPosition.js";
+import {
+  hasPendingRebalanceJob,
+  isRebalanceInFlightAutomation,
+} from "../rebalance/rebalanceInFlight.js";
 
 export type SyncPositionOptions = {
   /** Skip external-collect fee detection (after in-app collect/rebalance/close settlement). */
@@ -30,6 +34,12 @@ export async function syncPositionFromChain(
     snap = await readPositionSnapshot(client, row.chainId, tokenId);
   } catch (error) {
     if (isBurnedPositionReadError(error)) {
+      const inFlightFlag =
+        isRebalanceInFlightAutomation(row.automation) ||
+        (await hasPendingRebalanceJob(db, row.id));
+      if (inFlightFlag) {
+        return;
+      }
       await db
         .update(positions)
         .set({ status: "closed" })
