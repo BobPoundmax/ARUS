@@ -15,7 +15,7 @@ import {
   MIN_TICK,
 } from "@arus/domain";
 import { apiFetch, ME_SYNCED_EVENT, readApiErrorBody, SESSION_READY_EVENT } from "../lib/api";
-import { sendWcTransaction } from "../lib/walletconnect";
+import { sendWcTransactionBatchAndWait } from "../lib/walletconnect";
 
 const UINT256_MAX = (1n << 256n) - 1n;
 
@@ -575,21 +575,6 @@ export function PositionNewPage() {
       if (other === null) return;
       const nextB = formatWeiToDecimal(other, tokenBInfo.decimals);
       if (nextB === amountBDesired) return;
-      // #region agent log
-      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2f60a1" },
-        body: JSON.stringify({
-          sessionId: "2f60a1",
-          runId: "pre-fix",
-          hypothesisId: "H2",
-          location: "PositionNewPage.tsx:amountSyncEffect",
-          message: "sync overwrite B from A",
-          data: { amountA: amountADesired, amountBBefore: amountBDesired, amountBAfter: nextB },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
       amountSyncIgnoreRef.current = true;
       setAmountBDesired(nextB);
       return;
@@ -601,44 +586,51 @@ export function PositionNewPage() {
     if (other === null) return;
     const nextA = formatWeiToDecimal(other, tokenAInfo.decimals);
     if (nextA === amountADesired) return;
+    amountSyncIgnoreRef.current = true;
+    setAmountADesired(nextA);
+  }, [amountLead, amountADesired, amountBDesired, tokenAInfo, tokenBInfo, derivedTicks, poolState]);
+
+  async function applyMax(side: "A" | "B") {
+    const balances = await refreshPairBalances({ maxAttempts: 3, intervalMs: 1_000 });
+    if (!tokenAInfo || !tokenBInfo || !derivedTicks || !poolState || !balances) return;
+    const { balanceAWei, balanceBWei } = mapSortedBalancesToAB(tokenAInfo, tokenBInfo, balances);
+    const sqrtP = BigInt(poolState.sqrtPriceX96);
+    const { tickLower, tickUpper } = derivedTicks;
+
+    let amountA = "";
+    let amountB = "";
+    if (side === "A") {
+      const bWei = computeCounterpartyWeiForRange("A", balanceAWei, tokenAInfo, tokenBInfo, tickLower, tickUpper, sqrtP);
+      if (bWei === null) return;
+      setAmountLead("A");
+      amountA = formatWeiToDecimal(balanceAWei, tokenAInfo.decimals);
+      amountB = formatWeiToDecimal(bWei, tokenBInfo.decimals);
+      setAmountADesired(amountA);
+      setAmountBDesired(amountB);
+    } else {
+      const aWei = computeCounterpartyWeiForRange("B", balanceBWei, tokenAInfo, tokenBInfo, tickLower, tickUpper, sqrtP);
+      if (aWei === null) return;
+      setAmountLead("B");
+      amountB = formatWeiToDecimal(balanceBWei, tokenBInfo.decimals);
+      amountA = formatWeiToDecimal(aWei, tokenAInfo.decimals);
+      setAmountBDesired(amountB);
+      setAmountADesired(amountA);
+    }
     // #region agent log
     fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
       method: "POST",
       headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2f60a1" },
       body: JSON.stringify({
         sessionId: "2f60a1",
-        runId: "pre-fix",
+        runId: "post-fix",
         hypothesisId: "H2",
-        location: "PositionNewPage.tsx:amountSyncEffect",
-        message: "sync overwrite A from B",
-        data: { amountB: amountBDesired, amountABefore: amountADesired, amountAAfter: nextA },
+        location: "PositionNewPage.tsx:applyMax",
+        message: "max applied",
+        data: { side, balanceAWei: balanceAWei.toString(), balanceBWei: balanceBWei.toString(), amountA, amountB },
         timestamp: Date.now(),
       }),
     }).catch(() => {});
     // #endregion
-    amountSyncIgnoreRef.current = true;
-    setAmountADesired(nextA);
-  }, [amountLead, amountADesired, amountBDesired, tokenAInfo, tokenBInfo, derivedTicks, poolState]);
-
-  function applyMax(side: "A" | "B") {
-    if (!tokenAInfo || !tokenBInfo || !derivedTicks || !poolState || !balancesApi) return;
-    const { balanceAWei, balanceBWei } = mapSortedBalancesToAB(tokenAInfo, tokenBInfo, balancesApi);
-    const sqrtP = BigInt(poolState.sqrtPriceX96);
-    const { tickLower, tickUpper } = derivedTicks;
-
-    if (side === "A") {
-      const bWei = computeCounterpartyWeiForRange("A", balanceAWei, tokenAInfo, tokenBInfo, tickLower, tickUpper, sqrtP);
-      if (bWei === null) return;
-      setAmountLead("A");
-      setAmountADesired(formatWeiToDecimal(balanceAWei, tokenAInfo.decimals));
-      setAmountBDesired(formatWeiToDecimal(bWei, tokenBInfo.decimals));
-    } else {
-      const aWei = computeCounterpartyWeiForRange("B", balanceBWei, tokenAInfo, tokenBInfo, tickLower, tickUpper, sqrtP);
-      if (aWei === null) return;
-      setAmountLead("B");
-      setAmountBDesired(formatWeiToDecimal(balanceBWei, tokenBInfo.decimals));
-      setAmountADesired(formatWeiToDecimal(aWei, tokenAInfo.decimals));
-    }
   }
 
   async function runPlanCalls(
@@ -657,15 +649,13 @@ export function PositionNewPage() {
     const calls = plan.calls;
     let txHashes: string[] = [];
     if (plan.mode === "wc") {
-      for (const call of calls) {
-        const txHash = await sendWcTransaction(call);
-        txHashes.push(txHash);
-        const notify = await apiFetch("/tx/notify", {
+      txHashes = await sendWcTransactionBatchAndWait(calls);
+      for (const txHash of txHashes) {
+        void apiFetch("/tx/notify", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ txHash, chainId: call.chainId }),
+          body: JSON.stringify({ txHash, chainId: plan.chainId }),
         });
-        if (!notify.ok) break;
       }
       return txHashes;
     }
@@ -689,7 +679,7 @@ export function PositionNewPage() {
     return txHashes;
   }
 
-  async function refreshPairBalances(): Promise<BalancesApi | null> {
+  async function fetchPairBalancesFromApi(): Promise<BalancesApi | null> {
     if (!tokenASymbol || !tokenBSymbol) return null;
     const qsBal = new URLSearchParams({
       chainId: String(meChainId),
@@ -698,49 +688,89 @@ export function PositionNewPage() {
     });
     const resBal = await apiFetch(`/wallet/erc20-balances?${qsBal.toString()}`);
     if (!resBal.ok) return null;
-    const balJson = (await resBal.json()) as BalancesApi;
-    setBalancesApi(balJson);
-    // #region agent log
-    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2f60a1" },
-      body: JSON.stringify({
-        sessionId: "2f60a1",
-        runId: "pre-fix",
-        hypothesisId: "H1",
-        location: "PositionNewPage.tsx:refreshPairBalances",
-        message: "balances refreshed from api",
-        data: { balance0: balJson.balance0, balance1: balJson.balance1 },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-    // #endregion
-    return balJson;
+    return (await resBal.json()) as BalancesApi;
   }
 
-  function applyMintWeiToForm(weiA: bigint, weiB: bigint, source: string) {
+  async function refreshPairBalances(options?: {
+    untilChangedFrom?: BalancesApi | null;
+    maxAttempts?: number;
+    intervalMs?: number;
+  }): Promise<BalancesApi | null> {
+    const waitForChange = options?.untilChangedFrom != null;
+    const maxAttempts = options?.maxAttempts ?? (waitForChange ? 20 : 1);
+    const intervalMs = options?.intervalMs ?? 1_500;
+    let last: BalancesApi | null = null;
+
+    for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
+      last = await fetchPairBalancesFromApi();
+      if (!last) return null;
+
+      const unchanged =
+        waitForChange &&
+        options!.untilChangedFrom!.balance0 === last.balance0 &&
+        options!.untilChangedFrom!.balance1 === last.balance1;
+
+      if (!unchanged) {
+        setBalancesApi(last);
+        // #region agent log
+        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2f60a1" },
+          body: JSON.stringify({
+            sessionId: "2f60a1",
+            runId: "post-fix",
+            hypothesisId: "H1",
+            location: "PositionNewPage.tsx:refreshPairBalances",
+            message: "balances updated",
+            data: {
+              attempt,
+              waitForChange,
+              balance0: last.balance0,
+              balance1: last.balance1,
+              prevBalance0: options?.untilChangedFrom?.balance0 ?? null,
+              prevBalance1: options?.untilChangedFrom?.balance1 ?? null,
+            },
+            timestamp: Date.now(),
+          }),
+        }).catch(() => {});
+        // #endregion
+        return last;
+      }
+
+      if (attempt < maxAttempts - 1) {
+        await new Promise((resolve) => setTimeout(resolve, intervalMs));
+      }
+    }
+
+    if (last) {
+      setBalancesApi(last);
+      // #region agent log
+      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2f60a1" },
+        body: JSON.stringify({
+          sessionId: "2f60a1",
+          runId: "post-fix",
+          hypothesisId: "H1",
+          location: "PositionNewPage.tsx:refreshPairBalances",
+          message: "balances unchanged after poll timeout",
+          data: {
+            attempts: maxAttempts,
+            balance0: last.balance0,
+            balance1: last.balance1,
+            prevBalance0: options?.untilChangedFrom?.balance0 ?? null,
+            prevBalance1: options?.untilChangedFrom?.balance1 ?? null,
+          },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+      // #endregion
+    }
+    return last;
+  }
+
+  function applyMintWeiToForm(weiA: bigint, weiB: bigint) {
     if (!tokenAInfo || !tokenBInfo) return;
-    // #region agent log
-    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2f60a1" },
-      body: JSON.stringify({
-        sessionId: "2f60a1",
-        runId: "pre-fix",
-        hypothesisId: "H2",
-        location: "PositionNewPage.tsx:applyMintWeiToForm",
-        message: "apply mint wei to form",
-        data: {
-          source,
-          weiA: weiA.toString(),
-          weiB: weiB.toString(),
-          amountLeadBefore: amountLead,
-          amountSyncIgnoreBefore: amountSyncIgnoreRef.current,
-        },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-    // #endregion
     amountSyncIgnoreRef.current = true;
     setAmountLead("A");
     setAmountADesired(formatWeiToDecimal(weiA, tokenAInfo.decimals));
@@ -784,27 +814,6 @@ export function PositionNewPage() {
     const [token0, token1] = sortTokensLowercase(tokenAInfo.address, tokenBInfo.address);
     const balance0 = BigInt(balancesForPlan.balance0);
     const balance1 = BigInt(balancesForPlan.balance1);
-    // #region agent log
-    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2f60a1" },
-      body: JSON.stringify({
-        sessionId: "2f60a1",
-        runId: "pre-fix",
-        hypothesisId: "H1",
-        location: "PositionNewPage.tsx:fetchFullWalletPlan",
-        message: "fetch plan with balances",
-        data: {
-          usedOverride: balancesOverride !== undefined,
-          balance0: balancesForPlan.balance0,
-          balance1: balancesForPlan.balance1,
-          stateBalance0: balancesApi?.balance0 ?? null,
-          stateBalance1: balancesApi?.balance1 ?? null,
-        },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-    // #endregion
     if (balance0 <= 0n && balance1 <= 0n) {
       setActionMsg(t("positions.new.fullWalletZeroBalances"));
       return null;
@@ -849,30 +858,7 @@ export function PositionNewPage() {
     }
 
     const api = (await res.json()) as PreMintSwapPlanApiResponse;
-    const preview = fullWalletPreviewFromApi(api);
-    // #region agent log
-    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2f60a1" },
-      body: JSON.stringify({
-        sessionId: "2f60a1",
-        runId: "pre-fix",
-        hypothesisId: "H5",
-        location: "PositionNewPage.tsx:fetchFullWalletPlan:result",
-        message: "plan api response mapped",
-        data: {
-          swapAmountIn: api.swap?.amountIn ?? null,
-          mint0: api.mintPreview.amount0Desired,
-          mint1: api.mintPreview.amount1Desired,
-          mintWeiA: preview?.mintWeiA.toString() ?? null,
-          mintWeiB: preview?.mintWeiB.toString() ?? null,
-          hasSwapPlan: preview?.swapPlan !== null,
-        },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-    // #endregion
-    return preview;
+    return fullWalletPreviewFromApi(api);
   }
 
   async function runFullWalletUseAll() {
@@ -883,65 +869,24 @@ export function PositionNewPage() {
       const preview = await fetchFullWalletPlan();
       if (preview === null) return;
       setFullWalletPreview(preview);
-      // #region agent log
-      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2f60a1" },
-        body: JSON.stringify({
-          sessionId: "2f60a1",
-          runId: "pre-fix",
-          hypothesisId: "H3",
-          location: "PositionNewPage.tsx:runFullWalletUseAll",
-          message: "initial preview ready",
-          data: {
-            mintWeiA: preview.mintWeiA.toString(),
-            mintWeiB: preview.mintWeiB.toString(),
-            hasSwap: preview.swapPlan !== null,
-            swapInWei: preview.swapPlan?.swapInWei.toString() ?? null,
-          },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
 
       if (preview.swapPlan !== null) {
-        const swapped = await submitSwap(preview.swapPlan, { manageBusy: false });
+        const swapped = await submitSwap(preview.swapPlan, { manageBusy: false, skipApplyMint: true });
         if (!swapped) return;
-        const freshBalances = await refreshPairBalances();
-        // #region agent log
-        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2f60a1" },
-          body: JSON.stringify({
-            sessionId: "2f60a1",
-            runId: "pre-fix",
-            hypothesisId: "H1",
-            location: "PositionNewPage.tsx:runFullWalletUseAll",
-            message: "post-swap stale vs fresh balances",
-            data: {
-              freshBalance0: freshBalances?.balance0 ?? null,
-              freshBalance1: freshBalances?.balance1 ?? null,
-              stateBalance0: balancesApi?.balance0 ?? null,
-              stateBalance1: balancesApi?.balance1 ?? null,
-              staleMatchesFresh:
-                freshBalances !== null &&
-                balancesApi !== null &&
-                freshBalances.balance0 === balancesApi.balance0 &&
-                freshBalances.balance1 === balancesApi.balance1,
-            },
-            timestamp: Date.now(),
-          }),
-        }).catch(() => {});
-        // #endregion
-        const after = await fetchFullWalletPlan();
+        const freshBalances = await refreshPairBalances({
+          untilChangedFrom: balancesApi,
+          maxAttempts: 20,
+          intervalMs: 1_500,
+        });
+        const after = await fetchFullWalletPlan(freshBalances ?? undefined);
         if (after !== null) {
           setFullWalletPreview(after);
-          applyMintWeiToForm(after.mintWeiA, after.mintWeiB, "runFullWalletUseAll:afterSwap");
+          applyMintWeiToForm(after.mintWeiA, after.mintWeiB);
         }
         return;
       }
 
-      applyMintWeiToForm(preview.mintWeiA, preview.mintWeiB, "runFullWalletUseAll:noSwap");
+      applyMintWeiToForm(preview.mintWeiA, preview.mintWeiB);
       setActionMsg(t("positions.new.fullWalletNoSwapNeeded"));
     } finally {
       setBusy(false);
@@ -951,9 +896,10 @@ export function PositionNewPage() {
 
   async function submitSwap(
     preMintPlan: PreMintSwapPlan,
-    options?: { manageBusy?: boolean },
+    options?: { manageBusy?: boolean; skipApplyMint?: boolean },
   ): Promise<boolean> {
     const manageBusy = options?.manageBusy !== false;
+    const skipApplyMint = options?.skipApplyMint === true;
     if (manageBusy) setBusy(true);
     setActionMsg(null);
     try {
@@ -1025,27 +971,10 @@ export function PositionNewPage() {
             calls: Array<{ chainId: number; to: string; data: string; value: string }>;
           };
       const txHashes = await runPlanCalls(signedPlan);
-      await refreshPairBalances();
-      // #region agent log
-      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2f60a1" },
-        body: JSON.stringify({
-          sessionId: "2f60a1",
-          runId: "pre-fix",
-          hypothesisId: "H3",
-          location: "PositionNewPage.tsx:submitSwap",
-          message: "swap completed",
-          data: {
-            plannedWeiA: preMintPlan.plannedWeiA.toString(),
-            plannedWeiB: preMintPlan.plannedWeiB.toString(),
-            txHash: txHashes[txHashes.length - 1] ?? null,
-          },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
-      applyMintWeiToForm(preMintPlan.plannedWeiA, preMintPlan.plannedWeiB, "submitSwap");
+      await refreshPairBalances({ untilChangedFrom: balancesApi, maxAttempts: 20, intervalMs: 1_500 });
+      if (!skipApplyMint) {
+        applyMintWeiToForm(preMintPlan.plannedWeiA, preMintPlan.plannedWeiB);
+      }
       setActionMsg(`${t("positions.detail.txSent")}: ${txHashes[txHashes.length - 1] ?? "unknown"}`);
       return true;
     } catch (e) {
@@ -1335,7 +1264,7 @@ export function PositionNewPage() {
               <button
                 type="button"
                 disabled={!derivedTicks || !poolState || !balancesApi}
-                onClick={() => applyMax("A")}
+                onClick={() => void applyMax("A")}
               >
                 {t("positions.new.max")}
               </button>
@@ -1367,7 +1296,7 @@ export function PositionNewPage() {
               <button
                 type="button"
                 disabled={!derivedTicks || !poolState || !balancesApi}
-                onClick={() => applyMax("B")}
+                onClick={() => void applyMax("B")}
               >
                 {t("positions.new.max")}
               </button>

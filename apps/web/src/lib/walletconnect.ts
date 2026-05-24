@@ -85,3 +85,40 @@ export async function sendWcTransactionBatch(calls: WcTxCall[]): Promise<string[
   return hashes;
 }
 
+type WcTxReceipt = { status?: string };
+
+/** Poll until the tx is mined (WalletConnect has no built-in receipt waiter). */
+export async function waitForWcTransactionReceipt(
+  provider: WcProvider,
+  txHash: string,
+  options?: { timeoutMs?: number; intervalMs?: number },
+): Promise<void> {
+  const timeoutMs = options?.timeoutMs ?? 600_000;
+  const intervalMs = options?.intervalMs ?? 2_000;
+  const started = Date.now();
+  while (Date.now() - started < timeoutMs) {
+    const receipt = (await provider.request({
+      method: "eth_getTransactionReceipt",
+      params: [txHash],
+    })) as WcTxReceipt | null;
+    if (receipt) {
+      if (receipt.status === "0x0") throw new Error(`chain_tx_reverted:${txHash}`);
+      return;
+    }
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
+  throw new Error(`tx_receipt_timeout:${txHash}`);
+}
+
+export async function sendWcTransactionBatchAndWait(calls: WcTxCall[]): Promise<string[]> {
+  if (calls.length === 0) return [];
+  const provider = await initWcProvider(calls[0]!.chainId);
+  const hashes: string[] = [];
+  for (const call of calls) {
+    const txHash = await sendWcTransactionWithProvider(provider, call);
+    await waitForWcTransactionReceipt(provider, txHash);
+    hashes.push(txHash);
+  }
+  return hashes;
+}
+
