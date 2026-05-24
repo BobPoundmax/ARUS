@@ -14,7 +14,8 @@
     "chainUpdateError": "Failed to update network",
     "usdCreditsTitle": "Account credits — open billing",
     "usdCreditsAmount": "{{amount}} USD",
-    "topUpButton": "Top up balance"
+    "topUpButton": "Top up balance",
+    "planFree": "FREE"
   },
   "billing": {
     "pageTitle": "Account credits",

@@ -227,29 +227,32 @@ export function AppLayout() {
   return (
     <div className="app-shell">
       <header className="app-header">
-        <div className="app-header-brand">
-          <NavLink className="logo" to="/positions">
-            {t("header.brand")}
-          </NavLink>
-          <div className="header-usd-credits-group">
-            <Link
-              className="header-usd-credits"
-              to="/billing"
-              title={t("header.usdCreditsTitle")}
-            >
-              {t("header.usdCreditsAmount", { amount: formatUsdCreditHeader2dp(usdCreditBalance) })}
-            </Link>
-            <Link
-              className="header-top-up-btn"
-              to="/billing"
-              aria-label={t("header.topUpButton")}
-              title={t("header.topUpButton")}
-            >
-              <svg className="header-top-up-btn-icon" viewBox="0 0 16 16" aria-hidden="true">
-                <path d="M8 3.5v9M3.5 8h9" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-              </svg>
-            </Link>
+        <div className="app-header-top">
+          <div className="app-header-brand-row">
+            <NavLink className="logo" to="/positions">
+              {t("header.brand")}
+            </NavLink>
+            <div className="header-usd-credits-group">
+              <Link
+                className="header-usd-credits"
+                to="/billing"
+                title={t("header.usdCreditsTitle")}
+              >
+                {t("header.usdCreditsAmount", { amount: formatUsdCreditHeader2dp(usdCreditBalance) })}
+              </Link>
+              <Link
+                className="header-top-up-btn"
+                to="/billing"
+                aria-label={t("header.topUpButton")}
+                title={t("header.topUpButton")}
+              >
+                <svg className="header-top-up-btn-icon" viewBox="0 0 16 16" aria-hidden="true">
+                  <path d="M8 3.5v9M3.5 8h9" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                </svg>
+              </Link>
+            </div>
           </div>
+          <span className="header-plan-badge">{t("header.planFree")}</span>
         </div>
         <nav className="app-nav">
           <NavLink

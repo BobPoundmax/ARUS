@@ -14,7 +14,8 @@
     "chainUpdateError": "Не удалось сменить сеть",
     "usdCreditsTitle": "Кредиты счёта — открыть пополнение",
     "usdCreditsAmount": "{{amount}} USD",
-    "topUpButton": "Пополнить баланс"
+    "topUpButton": "Пополнить баланс",
+    "planFree": "FREE"
   },
   "billing": {
     "pageTitle": "Кредиты счёта",

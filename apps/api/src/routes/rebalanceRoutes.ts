@@ -269,16 +269,21 @@ export function registerRebalanceRoutes(
     };
   });
 
-  app.get("/positions/chain-history", { preHandler: requireUser }, async (req) => {
-    const list = await db
-      .select()
-      .from(positions)
-      .where(eq(positions.userId, req.userId!))
-      .orderBy(desc(positions.createdAt));
+  app.get("/positions/chain-history", { preHandler: requireUser }, async (req, reply) => {
+    try {
+      const list = await db
+        .select()
+        .from(positions)
+        .where(eq(positions.userId, req.userId!))
+        .orderBy(desc(positions.createdAt));
 
-    return {
-      segments: flattenChainHistoryForUser(list),
-    };
+      return {
+        segments: flattenChainHistoryForUser(list),
+      };
+    } catch (error) {
+      const errMsg = error instanceof Error ? error.message : String(error);
+      return reply.status(500).send({ error: "chain_history_failed", detail: errMsg });
+    }
   });
 
   app.delete(

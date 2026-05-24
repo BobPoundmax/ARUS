@@ -1,7 +1,7 @@
 import {
-  computePositionPerformance,
   parseChain,
 } from "../positionPerformanceService.js";
+import { serializeUsdRational, type UsdRational } from "@arus/domain";
 import type { InferSelectModel } from "drizzle-orm";
 import type { positions } from "../../db/schema.js";
 
@@ -29,6 +29,11 @@ function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : null;
 }
 
+function usdRationalToApiString(value: UsdRational | null): string | null {
+  if (!value) return null;
+  return JSON.stringify(serializeUsdRational(value));
+}
+
 export function flattenChainHistoryForUser(
   rows: InferSelectModel<typeof positions>[],
 ): ChainHistorySegmentRow[] {
@@ -52,9 +57,9 @@ export function flattenChainHistoryForUser(
         startedAt: seg.startedAt,
         endedAt: seg.endedAt,
         isActive: seg.endedAt === null,
-        startUsd: seg.startUsd ? JSON.stringify(seg.startUsd) : null,
-        endUsd: seg.endUsd ? JSON.stringify(seg.endUsd) : null,
-        feesEarnedUsd: seg.feesEarnedUsd ? JSON.stringify(seg.feesEarnedUsd) : null,
+        startUsd: usdRationalToApiString(seg.startUsd),
+        endUsd: usdRationalToApiString(seg.endUsd),
+        feesEarnedUsd: usdRationalToApiString(seg.feesEarnedUsd),
         feeReturnPct: seg.feeReturnPct,
         feeApr: seg.feeApr,
         closeReason: seg.closeReason,
@@ -101,5 +106,3 @@ export function deleteClosedChainSegment(
     deleted: true,
   };
 }
-
-export { computePositionPerformance };
