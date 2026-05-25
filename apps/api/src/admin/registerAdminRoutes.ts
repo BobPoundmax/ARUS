@@ -11,7 +11,9 @@ import { signSession } from "../lib/jwt.js";
 import { parseInitDataUser, validateTelegramInitData } from "../lib/telegram.js";
 import {
   buildAdminGroupsFromFlatSegments,
-  flattenChainHistoryForUser,
+  flattenChainHistoryForAdmin,
+  purgeChainSegmentPermanently,
+  type ChainHistorySegmentSource,
 } from "../services/rebalance/chainHistoryService.js";
 import { isAdminOperator } from "./isAdminOperator.js";
 
@@ -239,11 +241,50 @@ export function registerAdminRoutes(
         .where(eq(positions.userId, targetId))
         .orderBy(desc(positions.createdAt));
 
-      const segments = flattenChainHistoryForUser(list);
+      const segments = flattenChainHistoryForAdmin(list);
       return {
         segments,
         positions: buildAdminGroupsFromFlatSegments(segments, list),
       };
+    },
+  );
+
+  app.delete<{ Params: { positionId: string; segmentIndex: string } }>(
+    "/admin/positions/:positionId/chain-history/segments/:segmentIndex",
+    adminChain,
+    async (req, reply) => {
+      const positionId = req.params.positionId;
+      const segmentIndex = Number(req.params.segmentIndex);
+      if (!Number.isInteger(segmentIndex) || segmentIndex < 0) {
+        return reply.status(400).send({ error: "invalid_segment_index" });
+      }
+
+      const query = z
+        .object({ source: z.enum(["chain", "archived"]).optional() })
+        .safeParse(req.query);
+      const source: ChainHistorySegmentSource = query.success
+        ? (query.data.source ?? "chain")
+        : "chain";
+
+      const [p] = await db.select().from(positions).where(eq(positions.id, positionId)).limit(1);
+      if (!p) return reply.status(404).send({ error: "not_found" });
+
+      const automation =
+        p.automation && typeof p.automation === "object"
+          ? (p.automation as Record<string, unknown>)
+          : {};
+
+      const { automation: next, purged } = purgeChainSegmentPermanently(
+        automation,
+        segmentIndex,
+        source,
+      );
+      if (!purged) {
+        return reply.status(400).send({ error: "segment_not_found" });
+      }
+
+      await db.update(positions).set({ automation: next }).where(eq(positions.id, p.id));
+      return { ok: true };
     },
   );
 

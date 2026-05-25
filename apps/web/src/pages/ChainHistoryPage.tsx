@@ -139,7 +139,7 @@ export function ChainHistoryPage() {
               </thead>
               <tbody>
                 {filtered.map((s) => {
-                  const rowKey = `${s.positionId}-${s.segmentIndex}`;
+                  const rowKey = `${s.positionId}:${s.segmentIndex}`;
                   return (
                     <tr key={rowKey}>
                       <td className="position-chain-col--sticky">
@@ -154,15 +154,13 @@ export function ChainHistoryPage() {
                       <td>{s.closeReason ?? "—"}</td>
                       <td>{s.feeApr !== null ? `${s.feeApr.toFixed(2)}%` : "—"}</td>
                       <td>
-                        {!s.isActive ? (
-                          <button
-                            type="button"
-                            disabled={busyKey === rowKey}
-                            onClick={() => void deleteSegment(s.positionId, s.segmentIndex)}
-                          >
-                            {t("chainHistory.delete")}
-                          </button>
-                        ) : null}
+                        <button
+                          type="button"
+                          disabled={busyKey === rowKey}
+                          onClick={() => void deleteSegment(s.positionId, s.segmentIndex)}
+                        >
+                          {t("chainHistory.delete")}
+                        </button>
                       </td>
                     </tr>
                   );

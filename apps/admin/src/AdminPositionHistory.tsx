@@ -1,4 +1,6 @@
+import { useState } from "react";
 import type { AdminPositionChainHistory, ChainHistorySegment } from "./types";
+import { apiFetch, readApiErrorBody } from "./lib/api";
 import {
   formatArpLabel,
   formatDateTime,
@@ -9,7 +11,17 @@ import {
   shortenAddress,
 } from "./lib/chainHistoryDisplay";
 
-function PositionCard({ position }: { position: AdminPositionChainHistory }) {
+function isUserHiddenSegment(seg: ChainHistorySegment): boolean {
+  return seg.segmentSource === "archived" || seg.hiddenByUserAt !== null;
+}
+
+function PositionCard({
+  position,
+  onSegmentDeleted,
+}: {
+  position: AdminPositionChainHistory;
+  onSegmentDeleted: () => void;
+}) {
   const poolLabel =
     position.poolToken0 || position.poolToken1
       ? `${shortenAddress(position.poolToken0)} / ${shortenAddress(position.poolToken1)}`
@@ -73,12 +85,19 @@ function PositionCard({ position }: { position: AdminPositionChainHistory }) {
                 <th>Fee %</th>
                 <th>APR</th>
                 <th>Reason</th>
+                <th>Status</th>
                 <th>Idx</th>
+                <th />
               </tr>
             </thead>
             <tbody>
               {position.segments.map((seg) => (
-                <SegmentRow key={`${seg.positionId}-${seg.segmentIndex}`} seg={seg} perf={perf} />
+                <SegmentRow
+                  key={`${seg.positionId}-${seg.segmentSource}-${seg.segmentIndex}`}
+                  seg={seg}
+                  perf={perf}
+                  onDeleted={onSegmentDeleted}
+                />
               ))}
             </tbody>
           </table>
@@ -91,16 +110,48 @@ function PositionCard({ position }: { position: AdminPositionChainHistory }) {
 function SegmentRow({
   seg,
   perf,
+  onDeleted,
 }: {
   seg: ChainHistorySegment;
   perf: AdminPositionChainHistory["performance"];
+  onDeleted: () => void;
 }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
   const delta = segmentValueChangePct(seg, perf);
   const deltaClass =
     delta !== null && delta >= 0 ? "admin-pct-positive" : delta !== null ? "admin-pct-negative" : "";
+  const userHidden = isUserHiddenSegment(seg);
+
+  async function deletePermanently() {
+    if (busy) return;
+    if (
+      !window.confirm(
+        "Permanently delete this segment from the database? This cannot be undone.",
+      )
+    ) {
+      return;
+    }
+    setBusy(true);
+    setError(null);
+    try {
+      const params = new URLSearchParams({ source: seg.segmentSource });
+      const res = await apiFetch(
+        `/admin/positions/${encodeURIComponent(seg.positionId)}/chain-history/segments/${seg.segmentIndex}?${params}`,
+        { method: "DELETE" },
+      );
+      if (!res.ok) {
+        setError(await readApiErrorBody(res));
+        return;
+      }
+      onDeleted();
+    } finally {
+      setBusy(false);
+    }
+  }
 
   return (
-    <tr>
+    <tr className={userHidden ? "admin-chain-row--user-hidden" : undefined}>
       <td className="admin-chain-col--sticky admin-mono">#{seg.nftTokenId}</td>
       <td>{formatDateTime(seg.startedAt)}</td>
       <td>{seg.endedAt ? formatDateTime(seg.endedAt) : "active"}</td>
@@ -111,7 +162,24 @@ function SegmentRow({
       <td>{formatSignedPct(seg.feeReturnPct)}</td>
       <td>{seg.feeApr !== null ? formatArpLabel(seg.feeApr) : "—"}</td>
       <td>{seg.closeReason ?? "—"}</td>
-      <td className="admin-mono">{seg.segmentIndex}</td>
+      <td>
+        {userHidden ? (
+          <span className="admin-tag admin-tag--warning" title={seg.hiddenByUserAt ?? undefined}>
+            user deleted
+          </span>
+        ) : (
+          "—"
+        )}
+      </td>
+      <td className="admin-mono">
+        {seg.segmentSource === "archived" ? `A${seg.segmentIndex}` : seg.segmentIndex}
+      </td>
+      <td>
+        <button type="button" disabled={busy} onClick={() => void deletePermanently()}>
+          Delete
+        </button>
+        {error ? <div className="admin-error">{error}</div> : null}
+      </td>
     </tr>
   );
 }
@@ -120,10 +188,12 @@ export function AdminPositionHistory({
   positions,
   loading,
   error,
+  onReload,
 }: {
   positions: AdminPositionChainHistory[];
   loading: boolean;
   error: string | null;
+  onReload?: () => void;
 }) {
   if (loading) return <p className="admin-muted">Loading position history…</p>;
   if (error) return <p className="admin-error">{error}</p>;
@@ -132,7 +202,11 @@ export function AdminPositionHistory({
   return (
     <div className="admin-position-history">
       {positions.map((position) => (
-        <PositionCard key={position.positionId} position={position} />
+        <PositionCard
+          key={position.positionId}
+          position={position}
+          onSegmentDeleted={() => onReload?.()}
+        />
       ))}
     </div>
   );

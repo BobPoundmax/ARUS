@@ -8,7 +8,7 @@ import {
   markRebalanceInFlight,
   clearRebalanceInFlight,
 } from "../src/services/rebalance/rebalanceInFlight.js";
-import { deleteClosedChainSegment } from "../src/services/rebalance/chainHistoryService.js";
+import { hideChainSegmentByUser } from "../src/services/rebalance/chainHistoryService.js";
 import { parseChain } from "../src/services/positionPerformanceService.js";
 
 test("filterDiscoverCloseCandidates skips in-flight rebalance rows", () => {
@@ -47,7 +47,7 @@ test("markRebalanceInFlight and clearRebalanceInFlight", () => {
   assert.equal(cleared.pendingRebalanceCloseReason, undefined);
 });
 
-test("deleteClosedChainSegment archives closed segment only", () => {
+test("hideChainSegmentByUser hides closed segment in place", () => {
   const automation = {
     positionChain: {
       chainStartedAt: "2025-01-01T00:00:00.000Z",
@@ -68,18 +68,19 @@ test("deleteClosedChainSegment archives closed segment only", () => {
       ],
     },
   };
-  const { automation: next, deleted } = deleteClosedChainSegment(
+  const { automation: next, hidden } = hideChainSegmentByUser(
     automation as Record<string, unknown>,
     0,
+    "2025-03-01T00:00:00.000Z",
   );
-  assert.equal(deleted, true);
+  assert.equal(hidden, true);
   const chain = parseChain(next.positionChain);
-  assert.equal(chain?.segments.length, 1);
-  assert.equal(chain?.segments[0]?.nftTokenId, "2");
-  assert.ok(Array.isArray(next.archivedChainSegments));
+  assert.equal(chain?.segments.length, 2);
+  assert.equal(chain?.segments[0]?.hiddenByUserAt, "2025-03-01T00:00:00.000Z");
+  assert.equal(chain?.segments[1]?.nftTokenId, "2");
 });
 
-test("deleteClosedChainSegment rejects active segment", () => {
+test("hideChainSegmentByUser hides active segment", () => {
   const automation = {
     positionChain: {
       chainStartedAt: "2025-01-01T00:00:00.000Z",
@@ -94,6 +95,6 @@ test("deleteClosedChainSegment rejects active segment", () => {
       ],
     },
   };
-  const { deleted } = deleteClosedChainSegment(automation as Record<string, unknown>, 0);
-  assert.equal(deleted, false);
+  const { hidden } = hideChainSegmentByUser(automation as Record<string, unknown>, 0);
+  assert.equal(hidden, true);
 });

@@ -31,6 +31,8 @@ export type ChainHistorySegment = {
   feeReturnPct: number | null;
   feeApr: number | null;
   closeReason: string | null;
+  hiddenByUserAt: string | null;
+  segmentSource: "chain" | "archived";
 };
 
 export type AdminPositionChainHistory = {

@@ -139,6 +139,14 @@ body {
   letter-spacing: 0.02em;
 }
 
+.admin-tag--warning {
+  background: #7a5c00;
+}
+
+.admin-chain-row--user-hidden td {
+  opacity: 0.75;
+}
+
 .admin-copy-btn {
   border: none;
   background: none;

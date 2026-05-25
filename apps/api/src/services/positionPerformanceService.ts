@@ -109,6 +109,7 @@ function parseChain(raw: unknown): PositionChain | null {
           s.closeReason === "closed"
             ? (s.closeReason as "rebalance" | "manual_rebalance" | "closed")
             : null,
+        hiddenByUserAt: typeof s.hiddenByUserAt === "string" ? s.hiddenByUserAt : null,
       };
     })
     .filter((s): s is NonNullable<typeof s> => s !== null);
@@ -161,6 +162,7 @@ function serializeChain(c: PositionChain): Record<string, unknown> {
       feeReturnPct: s.feeReturnPct,
       feeApr: s.feeApr,
       closeReason: s.closeReason,
+      ...(s.hiddenByUserAt ? { hiddenByUserAt: s.hiddenByUserAt } : {}),
     })),
   };
 }

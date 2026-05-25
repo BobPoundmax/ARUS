@@ -16,7 +16,7 @@ import { isSupportedChainId } from "../services/registry.js";
 import { buildRebalanceTxCalls } from "../services/uniswap/rebalanceCalls.js";
 import { buildRebalancePreview } from "../services/rebalance/rebalancePreview.js";
 import {
-  deleteClosedChainSegment,
+  hideChainSegmentByUser,
   flattenChainHistoryForUser,
 } from "../services/rebalance/chainHistoryService.js";
 import {
@@ -299,9 +299,9 @@ export function registerRebalanceRoutes(
           ? (p.automation as Record<string, unknown>)
           : {};
 
-      const { automation: next, deleted } = deleteClosedChainSegment(automation, segmentIndex);
-      if (!deleted) {
-        return reply.status(400).send({ error: "segment_not_deletable" });
+      const { automation: next, hidden } = hideChainSegmentByUser(automation, segmentIndex);
+      if (!hidden) {
+        return reply.status(400).send({ error: "segment_not_found" });
       }
 
       await db.update(positions).set({ automation: next }).where(eq(positions.id, p.id));

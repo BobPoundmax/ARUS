@@ -2,9 +2,11 @@ import {
   computePositionPerformance,
   parseChain,
 } from "../positionPerformanceService.js";
-import { serializeUsdRational, type PositionChainSegment, type UsdRational } from "@arus/domain";
+import { serializeUsdRational, parseUsdRational, type PositionChainSegment, type UsdRational } from "@arus/domain";
 import type { InferSelectModel } from "drizzle-orm";
 import type { positions } from "../../db/schema.js";
+
+export type ChainHistorySegmentSource = "chain" | "archived";
 
 export type ChainHistorySegmentRow = {
   positionId: string;
@@ -14,10 +16,12 @@ export type ChainHistorySegmentRow = {
   poolToken1: string | null;
   poolFee: number | null;
   segmentIndex: number;
+  segmentSource: ChainHistorySegmentSource;
   nftTokenId: string;
   startedAt: string;
   endedAt: string | null;
   isActive: boolean;
+  hiddenByUserAt: string | null;
   startUsd: string | null;
   endUsd: string | null;
   feesEarnedUsd: string | null;
@@ -56,11 +60,38 @@ function usdRationalToApiString(value: UsdRational | null): string | null {
   return JSON.stringify(serializeUsdRational(value));
 }
 
+function parseArchivedSegment(raw: unknown): PositionChainSegment | null {
+  const s = asRecord(raw);
+  if (!s) return null;
+  return {
+    nftTokenId: String(s.nftTokenId ?? ""),
+    startedAt: String(s.startedAt ?? ""),
+    endedAt: typeof s.endedAt === "string" ? s.endedAt : null,
+    startUsd: parseUsdRational(s.startUsd),
+    endUsd: parseUsdRational(s.endUsd),
+    feesEarnedUsd: parseUsdRational(s.feesEarnedUsd),
+    ilPctAtClose: typeof s.ilPctAtClose === "number" ? s.ilPctAtClose : null,
+    valueChangePctAtClose:
+      typeof s.valueChangePctAtClose === "number" ? s.valueChangePctAtClose : null,
+    closeSyncSnapshot: asRecord(s.closeSyncSnapshot),
+    feeReturnPct: typeof s.feeReturnPct === "number" ? s.feeReturnPct : null,
+    feeApr: typeof s.feeApr === "number" ? s.feeApr : null,
+    closeReason:
+      s.closeReason === "rebalance" ||
+      s.closeReason === "manual_rebalance" ||
+      s.closeReason === "closed"
+        ? (s.closeReason as "rebalance" | "manual_rebalance" | "closed")
+        : null,
+    hiddenByUserAt: typeof s.hiddenByUserAt === "string" ? s.hiddenByUserAt : null,
+  };
+}
+
 function buildSegmentRow(
   p: InferSelectModel<typeof positions>,
   sync: Record<string, unknown> | null,
   seg: PositionChainSegment,
   segmentIndex: number,
+  segmentSource: ChainHistorySegmentSource,
 ): ChainHistorySegmentRow {
   return {
     positionId: p.id,
@@ -70,10 +101,12 @@ function buildSegmentRow(
     poolToken1: typeof sync?.token1 === "string" ? sync.token1 : null,
     poolFee: typeof sync?.fee === "number" ? sync.fee : null,
     segmentIndex,
+    segmentSource,
     nftTokenId: seg.nftTokenId,
     startedAt: seg.startedAt,
     endedAt: seg.endedAt,
     isActive: seg.endedAt === null,
+    hiddenByUserAt: seg.hiddenByUserAt ?? null,
     startUsd: usdRationalToApiString(seg.startUsd),
     endUsd: usdRationalToApiString(seg.endUsd),
     feesEarnedUsd: usdRationalToApiString(seg.feesEarnedUsd),
@@ -84,19 +117,50 @@ function buildSegmentRow(
   };
 }
 
+function flattenChainSegmentsFromPosition(
+  p: InferSelectModel<typeof positions>,
+  options: { includeHidden: boolean; includeArchived: boolean },
+): ChainHistorySegmentRow[] {
+  const out: ChainHistorySegmentRow[] = [];
+  const automation = asRecord(p.automation);
+  if (!automation) return out;
+
+  const sync = asRecord(automation.syncSnapshot);
+  const chain = parseChain(automation.positionChain);
+  if (chain) {
+    chain.segments.forEach((seg, segmentIndex) => {
+      if (!options.includeHidden && seg.hiddenByUserAt) return;
+      out.push(buildSegmentRow(p, sync, seg, segmentIndex, "chain"));
+    });
+  }
+
+  if (options.includeArchived && Array.isArray(automation.archivedChainSegments)) {
+    automation.archivedChainSegments.forEach((raw, segmentIndex) => {
+      const seg = parseArchivedSegment(raw);
+      if (!seg) return;
+      out.push(buildSegmentRow(p, sync, seg, segmentIndex, "archived"));
+    });
+  }
+
+  return out;
+}
+
 export function flattenChainHistoryForUser(
   rows: InferSelectModel<typeof positions>[],
 ): ChainHistorySegmentRow[] {
   const out: ChainHistorySegmentRow[] = [];
   for (const p of rows) {
-    const automation = asRecord(p.automation);
-    if (!automation) continue;
-    const chain = parseChain(automation.positionChain);
-    if (!chain) continue;
-    const sync = asRecord(automation.syncSnapshot);
-    chain.segments.forEach((seg, segmentIndex) => {
-      out.push(buildSegmentRow(p, sync, seg, segmentIndex));
-    });
+    out.push(...flattenChainSegmentsFromPosition(p, { includeHidden: false, includeArchived: false }));
+  }
+  return out.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+}
+
+export function flattenChainHistoryForAdmin(
+  rows: InferSelectModel<typeof positions>[],
+): ChainHistorySegmentRow[] {
+  const out: ChainHistorySegmentRow[] = [];
+  for (const p of rows) {
+    out.push(...flattenChainSegmentsFromPosition(p, { includeHidden: true, includeArchived: true }));
   }
   return out.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 }
@@ -120,9 +184,9 @@ export function buildAdminGroupsFromFlatSegments(
     if (!p) continue;
     const automation = asRecord(p.automation);
     if (!automation) continue;
-    const chain = parseChain(automation.positionChain);
-    if (!chain) continue;
 
+    const chain = parseChain(automation.positionChain);
+    const sync = asRecord(automation.syncSnapshot);
     const perf = computePositionPerformance(automation, p.chainId);
     const sortedSegs = [...segs].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
     const first = sortedSegs[0]!;
@@ -131,12 +195,12 @@ export function buildAdminGroupsFromFlatSegments(
       positionId,
       positionLabel: first.positionLabel,
       chainId: first.chainId,
-      poolToken0: first.poolToken0,
-      poolToken1: first.poolToken1,
-      poolFee: first.poolFee,
-      chainStartedAt: chain.chainStartedAt || null,
-      chainStartUsd: usdRationalToApiString(chain.chainStartUsd),
-      hasActiveSegment: sortedSegs.some((s) => s.isActive),
+      poolToken0: first.poolToken0 ?? (typeof sync?.token0 === "string" ? sync.token0 : null),
+      poolToken1: first.poolToken1 ?? (typeof sync?.token1 === "string" ? sync.token1 : null),
+      poolFee: first.poolFee ?? (typeof sync?.fee === "number" ? sync.fee : null),
+      chainStartedAt: chain?.chainStartedAt ?? first.startedAt,
+      chainStartUsd: chain ? usdRationalToApiString(chain.chainStartUsd) : first.startUsd,
+      hasActiveSegment: sortedSegs.some((s) => s.isActive && s.segmentSource === "chain"),
       performance: perf
         ? {
             hasUsd: perf.hasUsd,
@@ -157,44 +221,91 @@ export function buildAdminGroupsFromFlatSegments(
 export function groupChainHistoryForAdmin(
   rows: InferSelectModel<typeof positions>[],
 ): AdminPositionChainHistory[] {
-  const segments = flattenChainHistoryForUser(rows);
+  const segments = flattenChainHistoryForAdmin(rows);
   return buildAdminGroupsFromFlatSegments(segments, rows);
 }
 
-export function deleteClosedChainSegment(
+export function hideChainSegmentByUser(
   automation: Record<string, unknown>,
   segmentIndex: number,
-): { automation: Record<string, unknown>; deleted: boolean } {
+  hiddenAt: string = new Date().toISOString(),
+): { automation: Record<string, unknown>; hidden: boolean } {
   const chain = parseChain(automation.positionChain);
-  if (!chain) return { automation, deleted: false };
+  if (!chain) return { automation, hidden: false };
   if (segmentIndex < 0 || segmentIndex >= chain.segments.length) {
-    return { automation, deleted: false };
+    return { automation, hidden: false };
   }
   const seg = chain.segments[segmentIndex]!;
-  if (seg.endedAt === null) return { automation, deleted: false };
+  if (seg.hiddenByUserAt) return { automation, hidden: true };
 
-  const archived = Array.isArray(automation.archivedChainSegments)
-    ? [...(automation.archivedChainSegments as unknown[])]
-    : [];
-  archived.push(seg);
-
-  const segments = chain.segments.filter((_, i) => i !== segmentIndex);
-  if (segments.length === 0) {
-    const next = { ...automation };
-    delete next.positionChain;
-    next.archivedChainSegments = archived;
-    return { automation: next, deleted: true };
-  }
+  const segments = chain.segments.map((s, i) =>
+    i === segmentIndex ? { ...s, hiddenByUserAt: hiddenAt } : s,
+  );
 
   return {
     automation: {
       ...automation,
-      archivedChainSegments: archived,
       positionChain: {
         ...chain,
         segments,
       },
     },
-    deleted: true,
+    hidden: true,
+  };
+}
+
+/** @deprecated Use hideChainSegmentByUser */
+export function deleteClosedChainSegment(
+  automation: Record<string, unknown>,
+  segmentIndex: number,
+): { automation: Record<string, unknown>; deleted: boolean } {
+  const { automation: next, hidden } = hideChainSegmentByUser(automation, segmentIndex);
+  return { automation: next, deleted: hidden };
+}
+
+export function purgeChainSegmentPermanently(
+  automation: Record<string, unknown>,
+  segmentIndex: number,
+  source: ChainHistorySegmentSource = "chain",
+): { automation: Record<string, unknown>; purged: boolean } {
+  if (source === "archived") {
+    const archived = Array.isArray(automation.archivedChainSegments)
+      ? [...(automation.archivedChainSegments as unknown[])]
+      : [];
+    if (segmentIndex < 0 || segmentIndex >= archived.length) {
+      return { automation, purged: false };
+    }
+    archived.splice(segmentIndex, 1);
+    const next = { ...automation };
+    if (archived.length === 0) {
+      delete next.archivedChainSegments;
+    } else {
+      next.archivedChainSegments = archived;
+    }
+    return { automation: next, purged: true };
+  }
+
+  const chain = parseChain(automation.positionChain);
+  if (!chain) return { automation, purged: false };
+  if (segmentIndex < 0 || segmentIndex >= chain.segments.length) {
+    return { automation, purged: false };
+  }
+
+  const segments = chain.segments.filter((_, i) => i !== segmentIndex);
+  if (segments.length === 0) {
+    const next = { ...automation };
+    delete next.positionChain;
+    return { automation: next, purged: true };
+  }
+
+  return {
+    automation: {
+      ...automation,
+      positionChain: {
+        ...chain,
+        segments,
+      },
+    },
+    purged: true,
   };
 }

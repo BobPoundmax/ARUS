@@ -33,6 +33,8 @@ export type PositionChainSegment = {
   feeReturnPct: number | null;
   feeApr: number | null;
   closeReason: "rebalance" | "manual_rebalance" | "closed" | null;
+  /** Set when user hides this segment from their chain history UI. */
+  hiddenByUserAt?: string | null;
 };
 
 export type PositionChain = {

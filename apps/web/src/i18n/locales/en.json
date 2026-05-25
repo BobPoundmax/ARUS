@@ -259,7 +259,7 @@
     "colReason": "Close reason",
     "colApr": "Fee APR",
     "delete": "Delete",
-    "deleteConfirm": "Remove this closed segment from history? It will be archived server-side."
+    "deleteConfirm": "Hide this segment from your history? Admins can still see it."
   },
   "settings": {
     "title": "Settings",

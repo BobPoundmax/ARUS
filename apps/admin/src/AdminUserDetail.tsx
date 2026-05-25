@@ -205,6 +205,7 @@ export function AdminUserDetail({
           positions={chainQ.data ?? []}
           loading={chainQ.isLoading}
           error={chainQ.isError ? (chainQ.error instanceof Error ? chainQ.error.message : "Error") : null}
+          onReload={() => void chainQ.refetch()}
         />
       ) : (
         <FinanceHistory

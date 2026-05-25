@@ -77,7 +77,9 @@ function parseChain(automation: unknown): {
   return {
     chainStartedAt: String(o.chainStartedAt ?? ""),
     chainStartUsd: o.chainStartUsd,
-    segments: (o.segments as Record<string, unknown>[]).map((seg) => ({
+    segments: (o.segments as Record<string, unknown>[])
+      .filter((seg) => typeof seg.hiddenByUserAt !== "string")
+      .map((seg) => ({
       nftTokenId: String(seg.nftTokenId ?? ""),
       startedAt: String(seg.startedAt ?? ""),
       endedAt: typeof seg.endedAt === "string" ? seg.endedAt : null,
