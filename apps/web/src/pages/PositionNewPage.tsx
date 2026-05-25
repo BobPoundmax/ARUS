@@ -616,21 +616,6 @@ export function PositionNewPage() {
       setAmountBDesired(amountB);
       setAmountADesired(amountA);
     }
-    // #region agent log
-    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2f60a1" },
-      body: JSON.stringify({
-        sessionId: "2f60a1",
-        runId: "post-fix",
-        hypothesisId: "H2",
-        location: "PositionNewPage.tsx:applyMax",
-        message: "max applied",
-        data: { side, balanceAWei: balanceAWei.toString(), balanceBWei: balanceBWei.toString(), amountA, amountB },
-        timestamp: Date.now(),
-      }),
-    }).catch(() => {});
-    // #endregion
   }
 
   async function runPlanCalls(
@@ -712,28 +697,6 @@ export function PositionNewPage() {
 
       if (!unchanged) {
         setBalancesApi(last);
-        // #region agent log
-        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2f60a1" },
-          body: JSON.stringify({
-            sessionId: "2f60a1",
-            runId: "post-fix",
-            hypothesisId: "H1",
-            location: "PositionNewPage.tsx:refreshPairBalances",
-            message: "balances updated",
-            data: {
-              attempt,
-              waitForChange,
-              balance0: last.balance0,
-              balance1: last.balance1,
-              prevBalance0: options?.untilChangedFrom?.balance0 ?? null,
-              prevBalance1: options?.untilChangedFrom?.balance1 ?? null,
-            },
-            timestamp: Date.now(),
-          }),
-        }).catch(() => {});
-        // #endregion
         return last;
       }
 
@@ -744,27 +707,6 @@ export function PositionNewPage() {
 
     if (last) {
       setBalancesApi(last);
-      // #region agent log
-      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2f60a1" },
-        body: JSON.stringify({
-          sessionId: "2f60a1",
-          runId: "post-fix",
-          hypothesisId: "H1",
-          location: "PositionNewPage.tsx:refreshPairBalances",
-          message: "balances unchanged after poll timeout",
-          data: {
-            attempts: maxAttempts,
-            balance0: last.balance0,
-            balance1: last.balance1,
-            prevBalance0: options?.untilChangedFrom?.balance0 ?? null,
-            prevBalance1: options?.untilChangedFrom?.balance1 ?? null,
-          },
-          timestamp: Date.now(),
-        }),
-      }).catch(() => {});
-      // #endregion
     }
     return last;
   }
