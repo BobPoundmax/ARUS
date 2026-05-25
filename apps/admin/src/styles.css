@@ -425,3 +425,117 @@ body {
   font-size: 0.85rem;
   white-space: nowrap;
 }
+
+.admin-position-history {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.admin-position-card {
+  background: #15202b;
+  border: 1px solid #38444d;
+  border-radius: 8px;
+  overflow: hidden;
+}
+
+.admin-position-card > summary {
+  list-style: none;
+  cursor: pointer;
+  padding: 0.65rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
+.admin-position-card > summary::-webkit-details-marker {
+  display: none;
+}
+
+.admin-position-card[open] > summary {
+  border-bottom: 1px solid #38444d;
+}
+
+.admin-position-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.admin-position-card-title {
+  font-weight: 600;
+  font-size: 0.9rem;
+  min-width: 0;
+  overflow-wrap: break-word;
+}
+
+.admin-position-card-badges {
+  display: flex;
+  align-items: center;
+  gap: 0.35rem;
+  flex-shrink: 0;
+}
+
+.admin-position-card-segments {
+  font-size: 0.72rem;
+}
+
+.admin-position-card-body {
+  padding: 0.65rem 0.75rem 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.65rem;
+}
+
+.admin-position-chain-summary {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+}
+
+.admin-position-chain-summary-item {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+  font-size: 0.82rem;
+}
+
+.admin-chain-table-scroll {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+.admin-chain-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.72rem;
+  white-space: nowrap;
+}
+
+.admin-chain-table th,
+.admin-chain-table td {
+  padding: 0.35rem 0.5rem;
+  border-bottom: 1px solid #38444d;
+  text-align: left;
+}
+
+.admin-chain-table th {
+  color: #8899a6;
+  font-weight: 600;
+}
+
+.admin-chain-col--sticky {
+  position: sticky;
+  left: 0;
+  background: #15202b;
+  z-index: 1;
+}
+
+.admin-pct-positive {
+  color: #00ba7c;
+}
+
+.admin-pct-negative {
+  color: #f4212e;
+}

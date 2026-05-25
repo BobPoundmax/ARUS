@@ -9,7 +9,7 @@ import type { Env } from "../lib/env.js";
 import { getAdminTelegramBotToken } from "../lib/env.js";
 import { signSession } from "../lib/jwt.js";
 import { parseInitDataUser, validateTelegramInitData } from "../lib/telegram.js";
-import { flattenChainHistoryForUser } from "../services/rebalance/chainHistoryService.js";
+import { groupChainHistoryForAdmin } from "../services/rebalance/chainHistoryService.js";
 import { isAdminOperator } from "./isAdminOperator.js";
 
 const LEDGER_HISTORY_LIMIT = 200;
@@ -236,7 +236,7 @@ export function registerAdminRoutes(
         .where(eq(positions.userId, targetId))
         .orderBy(desc(positions.createdAt));
 
-      return { segments: flattenChainHistoryForUser(list) };
+      return { positions: groupChainHistoryForAdmin(list) };
     },
   );
 

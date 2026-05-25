@@ -1,8 +1,9 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState } from "react";
 import { AdminUserCard, AdminUserCardTitle } from "./AdminUserCard";
+import { AdminPositionHistory } from "./AdminPositionHistory";
 import { apiFetch, readApiErrorBody } from "./lib/api";
-import type { AdminUserRow, ChainHistorySegment, LedgerEntry } from "./types";
+import type { AdminUserRow, AdminPositionChainHistory, LedgerEntry } from "./types";
 
 type HistoryTab = "positions" | "finance";
 
@@ -32,47 +33,6 @@ function ledgerReferenceHint(reference: Record<string, unknown>): string | null 
     if (typeof value === "string" && value.length > 0) return `${key}: ${value}`;
   }
   return null;
-}
-
-function PositionsHistory({ segments, loading, error }: {
-  segments: ChainHistorySegment[];
-  loading: boolean;
-  error: string | null;
-}) {
-  if (loading) return <p className="admin-muted">Loading position history…</p>;
-  if (error) return <p className="admin-error">{error}</p>;
-  if (segments.length === 0) return <p className="admin-muted">No position history</p>;
-
-  return (
-    <div className="admin-history-list">
-      {segments.map((s) => {
-        const key = `${s.positionId}-${s.segmentIndex}`;
-        return (
-          <article key={key} className="admin-history-item">
-            <div className="admin-history-item-header">
-              <span className="admin-history-item-title">
-                {s.positionLabel || s.positionId.slice(0, 8)}
-              </span>
-              {s.isActive ? <span className="admin-tag">active</span> : null}
-            </div>
-            <div className="admin-history-item-meta">
-              <span>Chain {s.chainId}</span>
-              <span className="admin-mono">NFT {s.nftTokenId}</span>
-            </div>
-            <div className="admin-history-item-meta">
-              <span>{formatDate(s.startedAt)}</span>
-              <span>→</span>
-              <span>{s.endedAt ? formatDate(s.endedAt) : "active"}</span>
-            </div>
-            <div className="admin-history-item-meta">
-              <span>{s.closeReason ?? "—"}</span>
-              <span>{s.feeApr !== null ? `${s.feeApr.toFixed(2)}% APR` : "—"}</span>
-            </div>
-          </article>
-        );
-      })}
-    </div>
-  );
 }
 
 function FinanceHistory({ entries, loading, error }: {
@@ -141,8 +101,8 @@ export function AdminUserDetail({
     queryFn: async () => {
       const res = await apiFetch(`/admin/users/${encodeURIComponent(userId)}/chain-history`);
       if (!res.ok) throw new Error(await readApiErrorBody(res));
-      const data = (await res.json()) as { segments: ChainHistorySegment[] };
-      return Array.isArray(data.segments) ? data.segments : [];
+      const data = (await res.json()) as { positions: AdminPositionChainHistory[] };
+      return Array.isArray(data.positions) ? data.positions : [];
     },
   });
 
@@ -240,8 +200,8 @@ export function AdminUserDetail({
       </div>
 
       {tab === "positions" ? (
-        <PositionsHistory
-          segments={chainQ.data ?? []}
+        <AdminPositionHistory
+          positions={chainQ.data ?? []}
           loading={chainQ.isLoading}
           error={chainQ.isError ? (chainQ.error instanceof Error ? chainQ.error.message : "Error") : null}
         />
