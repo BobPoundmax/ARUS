@@ -259,7 +259,11 @@
     "colReason": "Close reason",
     "colApr": "Fee APR",
     "delete": "Delete",
-    "deleteConfirm": "Hide this segment from your history? Admins can still see it."
+    "deleteConfirm": "Hide this segment from your history? Admins can still see it.",
+    "activeBadge": "Active",
+    "segmentsCount": "{{count}} segment",
+    "segmentsCount_other": "{{count}} segments",
+    "poolFee": "Fee"
   },
   "settings": {
     "title": "Settings",

@@ -1,31 +1,13 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
+import { ChainHistoryPositionCard } from "../components/ChainHistoryPositionCard";
 import { apiFetch, readApiErrorBody } from "../lib/api";
-
-type ChainHistorySegment = {
-  positionId: string;
-  positionLabel: string;
-  chainId: number;
-  segmentIndex: number;
-  nftTokenId: string;
-  startedAt: string;
-  endedAt: string | null;
-  isActive: boolean;
-  feeReturnPct: number | null;
-  feeApr: number | null;
-  closeReason: string | null;
-};
-
-function formatDate(iso: string): string {
-  const d = Date.parse(iso);
-  if (Number.isNaN(d)) return iso;
-  return new Date(d).toLocaleString();
-}
+import { parseChainHistoryResponse, removeSegmentFromGroups } from "../lib/chainHistoryDisplay";
+import type { PositionChainHistoryGroup } from "../types/chainHistory";
 
 export function ChainHistoryPage() {
   const { t } = useTranslation();
-  const [segments, setSegments] = useState<ChainHistorySegment[]>([]);
+  const [positions, setPositions] = useState<PositionChainHistoryGroup[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busyKey, setBusyKey] = useState<string | null>(null);
@@ -40,8 +22,8 @@ export function ChainHistoryPage() {
         setError(await readApiErrorBody(res));
         return;
       }
-      const data = (await res.json()) as { segments: ChainHistorySegment[] };
-      setSegments(Array.isArray(data.segments) ? data.segments : []);
+      const data = await res.json();
+      setPositions(parseChainHistoryResponse(data));
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {
@@ -55,14 +37,14 @@ export function ChainHistoryPage() {
 
   const chainIds = useMemo(() => {
     const ids = new Set<number>();
-    for (const s of segments) ids.add(s.chainId);
+    for (const p of positions) ids.add(p.chainId);
     return [...ids].sort((a, b) => a - b);
-  }, [segments]);
+  }, [positions]);
 
   const filtered = useMemo(() => {
-    if (chainFilter === "all") return segments;
-    return segments.filter((s) => s.chainId === chainFilter);
-  }, [segments, chainFilter]);
+    if (chainFilter === "all") return positions;
+    return positions.filter((p) => p.chainId === chainFilter);
+  }, [positions, chainFilter]);
 
   async function deleteSegment(positionId: string, segmentIndex: number) {
     const key = `${positionId}:${segmentIndex}`;
@@ -78,7 +60,8 @@ export function ChainHistoryPage() {
         setError(await readApiErrorBody(res));
         return;
       }
-      await load();
+      setPositions((prev) => removeSegmentFromGroups(prev, positionId, segmentIndex));
+      void load();
     } finally {
       setBusyKey(null);
     }
@@ -118,62 +101,19 @@ export function ChainHistoryPage() {
       {!loading && filtered.length === 0 ? (
         <p className="muted">{t("chainHistory.empty")}</p>
       ) : (
-        <>
-          <div
-            className="position-chain-table-scroll"
-            tabIndex={0}
-            aria-label={t("positions.detail.chainTableScrollHint")}
-          >
-            <table className="position-chain-table">
-              <thead>
-                <tr>
-                  <th className="position-chain-col--sticky">{t("chainHistory.colPosition")}</th>
-                  <th>{t("chainHistory.colChain")}</th>
-                  <th>{t("chainHistory.colNft")}</th>
-                  <th>{t("chainHistory.colStart")}</th>
-                  <th>{t("chainHistory.colEnd")}</th>
-                  <th>{t("chainHistory.colReason")}</th>
-                  <th>{t("chainHistory.colApr")}</th>
-                  <th />
-                </tr>
-              </thead>
-              <tbody>
-                {filtered.map((s) => {
-                  const rowKey = `${s.positionId}:${s.segmentIndex}`;
-                  return (
-                    <tr key={rowKey}>
-                      <td className="position-chain-col--sticky">
-                        <Link to={`/positions/${s.positionId}`}>
-                          {s.positionLabel || s.positionId.slice(0, 8)}
-                        </Link>
-                      </td>
-                      <td>{s.chainId}</td>
-                      <td>{s.nftTokenId}</td>
-                      <td>{formatDate(s.startedAt)}</td>
-                      <td>{s.endedAt ? formatDate(s.endedAt) : "—"}</td>
-                      <td>{s.closeReason ?? "—"}</td>
-                      <td>{s.feeApr !== null ? `${s.feeApr.toFixed(2)}%` : "—"}</td>
-                      <td>
-                        <button
-                          type="button"
-                          disabled={busyKey === rowKey}
-                          onClick={() => void deleteSegment(s.positionId, s.segmentIndex)}
-                        >
-                          {t("chainHistory.delete")}
-                        </button>
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          <p className="position-chain-table-scroll-hint muted">
-            {t("positions.detail.chainTableScrollHint")}
-          </p>
-        </>
+        <div className="chain-history-list">
+          {filtered.map((position) => (
+            <ChainHistoryPositionCard
+              key={position.positionId}
+              position={position}
+              busyKey={busyKey}
+              onDeleteSegment={(positionId, segmentIndex) =>
+                void deleteSegment(positionId, segmentIndex)
+              }
+            />
+          ))}
+        </div>
       )}
-
     </div>
   );
 }

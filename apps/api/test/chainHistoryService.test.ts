@@ -103,6 +103,47 @@ test("hideChainSegmentByUser hides active segment in place", () => {
   assert.equal(chain?.segments[0]?.hiddenByUserAt, "2025-03-01T00:00:00.000Z");
 });
 
+test("hideChainSegmentByUser serializes positionChain for JSON storage", () => {
+  const automation = {
+    positionChain: {
+      chainStartedAt: "2025-01-01T00:00:00.000Z",
+      chainStartUsd: { num: "11447", den: "100" },
+      chainFeesCollectedUsd: { num: "0", den: "1" },
+      segments: [
+        {
+          nftTokenId: "100",
+          startedAt: "2025-01-01T00:00:00.000Z",
+          endedAt: "2025-01-02T00:00:00.000Z",
+          startUsd: { num: "11447", den: "100" },
+          endUsd: { num: "11000", den: "100" },
+          feesEarnedUsd: { num: "175", den: "100" },
+          closeReason: "rebalance",
+        },
+      ],
+    },
+  };
+  const { automation: next, hidden } = hideChainSegmentByUser(
+    automation as Record<string, unknown>,
+    0,
+    "2025-03-01T00:00:00.000Z",
+  );
+  assert.equal(hidden, true);
+  assert.doesNotThrow(() => JSON.stringify(next));
+  const stored = JSON.parse(JSON.stringify(next)) as Record<string, unknown>;
+  const rows = [
+    {
+      id: "p1",
+      userId: "u1",
+      chainId: 8453,
+      label: "Test",
+      nftTokenId: "1",
+      status: "active",
+      automation: stored,
+    },
+  ] as Parameters<typeof flattenChainHistoryForUser>[0];
+  assert.equal(flattenChainHistoryForUser(rows).length, 0);
+});
+
 test("flattenChainHistoryForUser excludes user-hidden segments", () => {
   const rows = [
     {

@@ -1091,3 +1091,80 @@ button:disabled {
   font-size: 0.85rem;
   white-space: nowrap;
 }
+
+.chain-history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.chain-history-card {
+  border: 1px solid var(--border, #38444d);
+  border-radius: 8px;
+  background: var(--surface, #15202b);
+}
+
+.chain-history-card-summary {
+  cursor: pointer;
+  padding: 0.75rem 1rem;
+  list-style: none;
+}
+
+.chain-history-card-summary::-webkit-details-marker {
+  display: none;
+}
+
+.chain-history-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.chain-history-card-title {
+  font-weight: 600;
+  color: inherit;
+  text-decoration: none;
+}
+
+.chain-history-card-title:hover {
+  text-decoration: underline;
+}
+
+.chain-history-card-badges {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+
+.chain-history-card-segments {
+  font-size: 0.85rem;
+}
+
+.chain-history-card-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem;
+  margin-top: 0.35rem;
+  font-size: 0.85rem;
+}
+
+.chain-history-tag {
+  display: inline-block;
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+  background: #1d9bf0;
+  font-size: 0.65rem;
+  font-weight: 600;
+  text-transform: uppercase;
+}
+
+.chain-history-card-body {
+  padding: 0 1rem 1rem;
+  border-top: 1px solid var(--border, #38444d);
+}
+
+.chain-history-card-body .position-chain-summary {
+  margin-top: 0.75rem;
+}

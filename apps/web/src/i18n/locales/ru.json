@@ -259,7 +259,12 @@
     "colReason": "Причина закрытия",
     "colApr": "Fee APR",
     "delete": "Удалить",
-    "deleteConfirm": "Скрыть этот сегмент из вашей истории? Администраторы по-прежнему смогут его видеть."
+    "deleteConfirm": "Скрыть этот сегмент из вашей истории? Администраторы по-прежнему смогут его видеть.",
+    "activeBadge": "Активен",
+    "segmentsCount": "{{count}} сегмент",
+    "segmentsCount_few": "{{count}} сегмента",
+    "segmentsCount_many": "{{count}} сегментов",
+    "poolFee": "Fee"
   },
   "settings": {
     "title": "Настройки",

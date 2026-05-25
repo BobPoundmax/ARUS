@@ -18,6 +18,7 @@ import { buildRebalancePreview } from "../services/rebalance/rebalancePreview.js
 import {
   hideChainSegmentByUser,
   flattenChainHistoryForUser,
+  buildAdminGroupsFromFlatSegments,
 } from "../services/rebalance/chainHistoryService.js";
 import {
   getInFlightRebalancePositionIds,
@@ -276,8 +277,10 @@ export function registerRebalanceRoutes(
       .where(eq(positions.userId, req.userId!))
       .orderBy(desc(positions.createdAt));
 
+    const segments = flattenChainHistoryForUser(list);
     return {
-      segments: flattenChainHistoryForUser(list),
+      segments,
+      positions: buildAdminGroupsFromFlatSegments(segments, list),
     };
   });
 

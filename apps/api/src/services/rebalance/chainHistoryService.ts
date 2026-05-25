@@ -1,6 +1,7 @@
 import {
   computePositionPerformance,
   parseChain,
+  serializeChain,
 } from "../positionPerformanceService.js";
 import { serializeUsdRational, parseUsdRational, type PositionChainSegment, type UsdRational } from "@arus/domain";
 import type { InferSelectModel } from "drizzle-orm";
@@ -245,10 +246,7 @@ export function hideChainSegmentByUser(
   return {
     automation: {
       ...automation,
-      positionChain: {
-        ...chain,
-        segments,
-      },
+      positionChain: serializeChain({ ...chain, segments }),
     },
     hidden: true,
   };
@@ -301,10 +299,7 @@ export function purgeChainSegmentPermanently(
   return {
     automation: {
       ...automation,
-      positionChain: {
-        ...chain,
-        segments,
-      },
+      positionChain: serializeChain({ ...chain, segments }),
     },
     purged: true,
   };
