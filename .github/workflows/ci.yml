@@ -27,6 +27,9 @@ jobs:
       - name: Build Web
         run: npm run build -w @arus/web
 
+      - name: Build Admin
+        run: npm run build -w @arus/admin
+
       - name: Run API unit tests
         run: npx tsx --test apps/api/test/*.test.ts
 
