@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  buildAdminGroupsFromFlatSegments,
   flattenChainHistoryForUser,
   groupChainHistoryForAdmin,
 } from "../src/services/rebalance/chainHistoryService.js";
@@ -59,4 +60,13 @@ test("groupChainHistoryForAdmin groups segments by position with chain summary",
   assert.equal(out[0]!.hasActiveSegment, false);
   assert.equal(out[0]!.segments.length, 1);
   assert.equal(out[0]!.segments[0]!.valueChangePctAtClose, -3.9);
+});
+
+test("buildAdminGroupsFromFlatSegments matches flatten segment count", () => {
+  const flat = flattenChainHistoryForUser(sampleRows);
+  const grouped = buildAdminGroupsFromFlatSegments(flat, sampleRows);
+  const groupedCount = grouped.reduce((n, p) => n + p.segments.length, 0);
+  assert.equal(flat.length, groupedCount);
+  assert.equal(flat[0]!.nftTokenId, grouped[0]!.segments[0]!.nftTokenId);
+  assert.equal(flat[0]!.segmentIndex, grouped[0]!.segments[0]!.segmentIndex);
 });

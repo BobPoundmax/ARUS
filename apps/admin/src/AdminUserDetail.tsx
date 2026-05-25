@@ -3,7 +3,8 @@ import { useState } from "react";
 import { AdminUserCard, AdminUserCardTitle } from "./AdminUserCard";
 import { AdminPositionHistory } from "./AdminPositionHistory";
 import { apiFetch, readApiErrorBody } from "./lib/api";
-import type { AdminUserRow, AdminPositionChainHistory, LedgerEntry } from "./types";
+import { parseAdminChainHistory } from "./lib/groupChainHistory";
+import type { AdminUserRow, LedgerEntry } from "./types";
 
 type HistoryTab = "positions" | "finance";
 
@@ -101,8 +102,8 @@ export function AdminUserDetail({
     queryFn: async () => {
       const res = await apiFetch(`/admin/users/${encodeURIComponent(userId)}/chain-history`);
       if (!res.ok) throw new Error(await readApiErrorBody(res));
-      const data = (await res.json()) as { positions: AdminPositionChainHistory[] };
-      return Array.isArray(data.positions) ? data.positions : [];
+      const data = await res.json();
+      return parseAdminChainHistory(data);
     },
   });
 

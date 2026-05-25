@@ -101,30 +101,42 @@ export function flattenChainHistoryForUser(
   return out.sort((a, b) => b.startedAt.localeCompare(a.startedAt));
 }
 
-export function groupChainHistoryForAdmin(
+export function buildAdminGroupsFromFlatSegments(
+  segments: ChainHistorySegmentRow[],
   rows: InferSelectModel<typeof positions>[],
 ): AdminPositionChainHistory[] {
+  const rowById = new Map(rows.map((p) => [p.id, p]));
+  const grouped = new Map<string, ChainHistorySegmentRow[]>();
+
+  for (const seg of segments) {
+    const list = grouped.get(seg.positionId) ?? [];
+    list.push(seg);
+    grouped.set(seg.positionId, list);
+  }
+
   const out: AdminPositionChainHistory[] = [];
-  for (const p of rows) {
+  for (const [positionId, segs] of grouped) {
+    const p = rowById.get(positionId);
+    if (!p) continue;
     const automation = asRecord(p.automation);
     if (!automation) continue;
     const chain = parseChain(automation.positionChain);
     if (!chain) continue;
-    const sync = asRecord(automation.syncSnapshot);
+
     const perf = computePositionPerformance(automation, p.chainId);
-    const segments = chain.segments
-      .map((seg, segmentIndex) => buildSegmentRow(p, sync, seg, segmentIndex))
-      .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+    const sortedSegs = [...segs].sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+    const first = sortedSegs[0]!;
+
     out.push({
-      positionId: p.id,
-      positionLabel: p.label ?? "",
-      chainId: p.chainId,
-      poolToken0: typeof sync?.token0 === "string" ? sync.token0 : null,
-      poolToken1: typeof sync?.token1 === "string" ? sync.token1 : null,
-      poolFee: typeof sync?.fee === "number" ? sync.fee : null,
+      positionId,
+      positionLabel: first.positionLabel,
+      chainId: first.chainId,
+      poolToken0: first.poolToken0,
+      poolToken1: first.poolToken1,
+      poolFee: first.poolFee,
       chainStartedAt: chain.chainStartedAt || null,
       chainStartUsd: usdRationalToApiString(chain.chainStartUsd),
-      hasActiveSegment: segments.some((s) => s.isActive),
+      hasActiveSegment: sortedSegs.some((s) => s.isActive),
       performance: perf
         ? {
             hasUsd: perf.hasUsd,
@@ -134,10 +146,19 @@ export function groupChainHistoryForAdmin(
             activeSegmentValueChangePct: perf.activeSegmentValueChangePct,
           }
         : null,
-      segments,
+      segments: sortedSegs,
     });
   }
+
   return out.sort((a, b) => (b.chainStartedAt ?? "").localeCompare(a.chainStartedAt ?? ""));
+}
+
+/** @deprecated Use flattenChainHistoryForUser + buildAdminGroupsFromFlatSegments */
+export function groupChainHistoryForAdmin(
+  rows: InferSelectModel<typeof positions>[],
+): AdminPositionChainHistory[] {
+  const segments = flattenChainHistoryForUser(rows);
+  return buildAdminGroupsFromFlatSegments(segments, rows);
 }
 
 export function deleteClosedChainSegment(
