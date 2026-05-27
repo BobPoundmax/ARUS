@@ -1,7 +1,7 @@
 {
   "chainId": 8453,
   "network": "Base",
-  "arusRebalanceDelegate": "0x0000000000000000000000000000000000000000",
+  "arusRebalanceDelegate": "0x8a747e4bfdCDe6277BA76862D6Ca0cAB0b6Ddbba",
   "npm": "0x03a520b32C04BF3bEEf7BEb72E919cf822Ed34f1",
   "swapRouter02": "0x2626664c2603336E57B271c5C0b26F421741e481",
   "note": "Replace arusRebalanceDelegate after forge deploy; set REBALANCE_DELEGATE_ADDRESS_8453 and add 8453 to WC_AUTO_REBALANCE_CHAIN_IDS"
