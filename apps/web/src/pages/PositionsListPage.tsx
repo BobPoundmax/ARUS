@@ -628,6 +628,20 @@ export function PositionsListPage() {
   );
 
   const reloadList = useCallback(async () => {
+    // #region agent log
+    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2190e9" },
+      body: JSON.stringify({
+        sessionId: "2190e9",
+        location: "PositionsListPage.tsx:reloadList",
+        message: "reload_list",
+        data: { chainId },
+        timestamp: Date.now(),
+        hypothesisId: "H1",
+      }),
+    }).catch(() => {});
+    // #endregion
     setLoading(true);
     setLoadError(null);
     try {
@@ -781,6 +795,21 @@ export function PositionsListPage() {
     if (typeof sessionStorage === "undefined") return;
     if (!initData || initData.length === 0) return;
     if (sessionStorage.getItem(TG_POSITIONS_BOOTSTRAP_KEY) === "1") return;
+
+    // #region agent log
+    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2190e9" },
+      body: JSON.stringify({
+        sessionId: "2190e9",
+        location: "PositionsListPage.tsx:tgBootstrap",
+        message: "tg_bootstrap_start",
+        data: { chainId, loading, loadError },
+        timestamp: Date.now(),
+        hypothesisId: "H4",
+      }),
+    }).catch(() => {});
+    // #endregion
 
     let finished = false;
     sessionStorage.setItem(TG_POSITIONS_BOOTSTRAP_KEY, "1");
