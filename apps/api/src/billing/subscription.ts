@@ -143,7 +143,13 @@ export async function purchaseSubscription(
   now: Date = new Date(),
 ): Promise<EffectiveSubscription> {
   const [profile] = await db
-    .select()
+    .select({
+      subscriptionTier: profiles.subscriptionTier,
+      subscriptionExpiresAt: profiles.subscriptionExpiresAt,
+      subscriptionAutoRenew: profiles.subscriptionAutoRenew,
+      subscriptionLastPaidUsd: profiles.subscriptionLastPaidUsd,
+      subscriptionRenewalTier: profiles.subscriptionRenewalTier,
+    })
     .from(profiles)
     .where(eq(profiles.userId, userId))
     .limit(1);

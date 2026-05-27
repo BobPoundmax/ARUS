@@ -292,7 +292,16 @@ app.post("/auth/telegram", async (req, reply) => {
 });
 
 app.get("/me", { preHandler: requireUser }, async (req) => {
-  const [p] = await db.select().from(profiles).where(eq(profiles.userId, req.userId!)).limit(1);
+  const [p] = await db
+    .select({
+      userId: profiles.userId,
+      uiDefaultChainId: profiles.uiDefaultChainId,
+      locale: profiles.locale,
+      utilizationPercent: profiles.utilizationPercent,
+    })
+    .from(profiles)
+    .where(eq(profiles.userId, req.userId!))
+    .limit(1);
   const w = await getActiveWalletForUser(req.userId!);
   const pauseRefresh = await refreshBillingCreditPaused(db, req.userId!);
   const usdCreditBalance = await getUsdCreditBalance(db, req.userId!);

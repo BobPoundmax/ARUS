@@ -12,7 +12,9 @@
     "db:ensure-banned-at": "tsx scripts/ensure-banned-at.ts",
     "db:ensure-position-delegations": "tsx scripts/ensure-position-delegations.ts",
     "db:push": "drizzle-kit push",
-    "db:seed": "tsx src/db/seed/registry.ts"
+    "db:seed": "tsx src/db/seed/registry.ts",
+    "db:audit-schema": "tsx scripts/audit-db-schema.ts",
+    "db:ensure-subscription": "tsx scripts/ensure-subscription-columns.ts"
   },
   "dependencies": {
     "@arus/contracts": "0.0.0",

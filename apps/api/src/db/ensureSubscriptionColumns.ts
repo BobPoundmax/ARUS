@@ -20,6 +20,9 @@ export async function ensureSubscriptionColumns(databaseUrl: string): Promise<vo
     await sql.unsafe(
       `ALTER TABLE "profiles" ADD COLUMN IF NOT EXISTS "subscription_last_paid_usd" numeric(18, 8)`,
     );
+    await sql.unsafe(
+      `ALTER TABLE "profiles" ADD COLUMN IF NOT EXISTS "subscription_renewal_tier" text`,
+    );
   } finally {
     await sql.end();
   }

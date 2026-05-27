@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { apiFetch, readApiErrorBody, waitUntilMeAuthorized } from "../lib/api";
+import { useEffect } from "react";
+import { apiFetch, ME_SYNCED_EVENT, readApiErrorBody, SESSION_READY_EVENT, waitUntilMeAuthorized } from "../lib/api";
 
 export const subscriptionQueryKeys = {
   subscription: ["billing", "subscription"] as const,
@@ -51,12 +52,27 @@ export async function fetchSubscription(): Promise<SubscriptionState> {
 }
 
 export function useSubscription(enabled = true) {
-  return useQuery({
+  const { refetch, ...query } = useQuery({
     queryKey: subscriptionQueryKeys.subscription,
     queryFn: fetchSubscription,
     staleTime: 60_000,
     enabled,
   });
+
+  useEffect(() => {
+    if (!enabled) return;
+    const onSync = () => {
+      void refetch();
+    };
+    window.addEventListener(ME_SYNCED_EVENT, onSync);
+    window.addEventListener(SESSION_READY_EVENT, onSync);
+    return () => {
+      window.removeEventListener(ME_SYNCED_EVENT, onSync);
+      window.removeEventListener(SESSION_READY_EVENT, onSync);
+    };
+  }, [enabled, refetch]);
+
+  return { refetch, ...query };
 }
 
 export function usePurchaseSubscription() {
