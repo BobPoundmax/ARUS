@@ -66,3 +66,46 @@ Sent from the same API process (no extra Render service):
 Requires the user to have pressed **Start** so `profiles.telegram_chat_id` is stored.
 
 Cron for rebalance is unchanged: `POST /internal/worker/tick` — see [RENDER_CRON.md](./RENDER_CRON.md).
+
+## Admin Mini App (`apps/admin`)
+
+Static site: `https://telegram-mini-admin.onrender.com` (build `npm run build -w @arus/admin`, publish `apps/admin/dist`, set `VITE_API_URL` to the public API base).
+
+Admin access is **not stored in the database**. After Telegram `initData` is verified, the API checks an env allowlist on the **API Web Service**:
+
+| Variable | Purpose |
+|----------|---------|
+| `ADMIN_ALLOWED_TELEGRAM_USERNAMES` | Comma-separated `@username` values **without** `@` (case-insensitive) |
+| `ADMIN_ALLOWED_TELEGRAM_IDS` | Comma-separated numeric Telegram user IDs (stable; preferred) |
+| `ADMIN_TELEGRAM_BOT_TOKEN` | Optional. Token of the bot whose Menu Button opens the admin Mini App. If unset, `TELEGRAM_BOT_TOKEN` is used |
+
+If both allowlists are empty, every operator gets **403** `admin_forbidden` and the admin UI shows a decoy screen (“Use the main ARUS pool bot…”).
+
+### Which bot opens the admin app?
+
+- **Same bot as the main TMA (`@arus_pool_bot`):** set only the allowlist vars; leave `ADMIN_TELEGRAM_BOT_TOKEN` unset.
+- **Dedicated admin bot:** set `ADMIN_TELEGRAM_BOT_TOKEN` to that bot’s token from BotFather. The Menu Button URL must be `https://telegram-mini-admin.onrender.com`.
+
+Check in [@BotFather](https://t.me/BotFather) → your bot → **Menu Button** / Web App URL.
+
+### Restore admin access
+
+1. On Render → **arus-api** → **Environment**, add (or import from [`scripts/render-admin-env.snippet.env`](../scripts/render-admin-env.snippet.env)):
+
+   ```env
+   ADMIN_ALLOWED_TELEGRAM_USERNAMES=IvanVinnikov
+   ADMIN_ALLOWED_TELEGRAM_IDS=378939739
+   ```
+
+2. **Save and deploy** the API service.
+
+3. Fully close and reopen the admin Mini App in Telegram.
+
+Automation (requires [Render API key](https://dashboard.render.com/u/settings#api-keys)):
+
+```powershell
+$env:RENDER_API_KEY = "rnd_..."
+.\scripts\set-render-admin-env.ps1
+```
+
+CORS: if `CORS_ORIGIN` is unset in production, the API falls back to hardcoded origins in `apps/api/src/lib/prodOrigins.ts` (includes the admin static site).

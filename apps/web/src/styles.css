@@ -1238,10 +1238,17 @@ button:disabled {
   display: inline-block;
   padding: 0.1rem 0.35rem;
   border-radius: 4px;
-  background: #1d9bf0;
   font-size: 0.65rem;
   font-weight: 600;
   text-transform: uppercase;
+}
+
+.chain-history-tag--active {
+  background: #00ba7c;
+}
+
+.chain-history-tag--closed {
+  background: #f4212e;
 }
 
 .chain-history-card-body {

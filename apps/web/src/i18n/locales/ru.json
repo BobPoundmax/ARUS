@@ -317,7 +317,7 @@
     }
   },
   "chainHistory": {
-    "title": "История цепочек",
+    "title": "История",
     "subtitle": "Все сегменты position chain по вашему аккаунту.",
     "filterChain": "Сеть",
     "allChains": "Все сети",
@@ -334,6 +334,7 @@
     "delete": "Удалить",
     "deleteConfirm": "Скрыть этот сегмент из вашей истории? Администраторы по-прежнему смогут его видеть.",
     "activeBadge": "Активен",
+    "closedBadge": "Закрыта",
     "segmentsCount": "{{count}} сегмент",
     "segmentsCount_few": "{{count}} сегмента",
     "segmentsCount_many": "{{count}} сегментов",

@@ -2,6 +2,8 @@
   color-scheme: dark light;
   font-family: system-ui, sans-serif;
   line-height: 1.4;
+  --admin-accent: #00ba7c;
+  --admin-accent-hover: #00a370;
 }
 
 body {
@@ -29,7 +31,7 @@ body {
 
 .admin-link {
   margin-top: 1rem;
-  color: #1d9bf0;
+  color: var(--admin-accent);
   font-weight: 600;
   text-decoration: none;
 }
@@ -221,7 +223,7 @@ body {
   border: none;
   background: none;
   padding: 0;
-  color: #1d9bf0;
+  color: var(--admin-accent);
   font-size: 0.75rem;
   font-weight: 600;
   cursor: pointer;
@@ -310,11 +312,15 @@ body {
   border: none;
   border-radius: 8px;
   padding: 0.45rem 0.75rem;
-  background: #1d9bf0;
+  background: var(--admin-accent);
   color: #fff;
   font-weight: 600;
   cursor: pointer;
   font-size: 0.85rem;
+}
+
+.admin-btn:hover:not(:disabled) {
+  background: var(--admin-accent-hover);
 }
 
 .admin-btn.secondary {
@@ -391,7 +397,7 @@ body {
   padding: 0;
   border: none;
   background: none;
-  color: #1d9bf0;
+  color: var(--admin-accent);
   font: inherit;
   font-size: 1rem;
   font-weight: 600;
@@ -408,7 +414,7 @@ body {
   padding: 0;
   border: none;
   background: none;
-  color: #1d9bf0;
+  color: var(--admin-accent);
   font-size: 0.9rem;
   font-weight: 600;
   cursor: pointer;
@@ -441,8 +447,8 @@ body {
 }
 
 .admin-tab--active {
-  background: #1d9bf0;
-  border-color: #1d9bf0;
+  background: var(--admin-accent);
+  border-color: var(--admin-accent);
   color: #fff;
 }
 

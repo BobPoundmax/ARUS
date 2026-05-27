@@ -79,8 +79,14 @@ export function ChainHistoryPositionCard({
           </Link>
           <div className="chain-history-card-badges">
             {position.hasActiveSegment ? (
-              <span className="chain-history-tag">{t("chainHistory.activeBadge")}</span>
-            ) : null}
+              <span className="chain-history-tag chain-history-tag--active">
+                {t("chainHistory.activeBadge")}
+              </span>
+            ) : (
+              <span className="chain-history-tag chain-history-tag--closed">
+                {t("chainHistory.closedBadge")}
+              </span>
+            )}
             <span className="muted chain-history-card-segments">
               {t("chainHistory.segmentsCount", { count: position.segments.length })}
             </span>

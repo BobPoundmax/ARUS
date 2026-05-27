@@ -317,7 +317,7 @@
     }
   },
   "chainHistory": {
-    "title": "Chain history",
+    "title": "History",
     "subtitle": "All position chain segments across your account.",
     "filterChain": "Chain",
     "allChains": "All chains",
@@ -334,6 +334,7 @@
     "delete": "Delete",
     "deleteConfirm": "Hide this segment from your history? Admins can still see it.",
     "activeBadge": "Active",
+    "closedBadge": "Closed",
     "segmentsCount": "{{count}} segment",
     "segmentsCount_other": "{{count}} segments",
     "poolFee": "Fee"

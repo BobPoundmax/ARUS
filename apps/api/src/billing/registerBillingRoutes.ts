@@ -58,9 +58,15 @@ export function registerBillingRoutes(
     return subscriptionApiPayload(effective, { slotsUsed });
   }
 
-  app.get("/billing/subscription", { preHandler: requireUser }, async (req) => {
-    const effective = await getUserSubscriptionState(db, req.userId!);
-    return subscriptionResponse(req.userId!, effective);
+  app.get("/billing/subscription", { preHandler: requireUser }, async (req, reply) => {
+    try {
+      const effective = await getUserSubscriptionState(db, req.userId!);
+      return await subscriptionResponse(req.userId!, effective);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      app.log.error({ err: e, userId: req.userId }, "billing_subscription_get_failed");
+      return reply.status(500).send({ error: "subscription_load_failed", detail: msg.slice(0, 400) });
+    }
   });
 
   app.post("/billing/subscription/purchase", { preHandler: requireUser }, async (req, reply) => {
