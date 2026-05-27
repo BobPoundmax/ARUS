@@ -2,13 +2,14 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   ADMIN_USERS_DEFAULT_LIMIT,
+  countAutoRebalanceHistorySegments,
   parseAdminUsersListQuery,
   parseIsoDateEnd,
   parseIsoDateStart,
   userMatchesDateRange,
   userMatchesDecimalRange,
+  userMatchesIntRange,
   userMatchesSearch,
-  weiToEth,
 } from "../src/admin/adminUsersList.ts";
 
 test("parseAdminUsersListQuery applies defaults", () => {
@@ -28,8 +29,10 @@ test("parseAdminUsersListQuery parses pagination and filters", () => {
     createdTo: "2025-12-31",
     creditsMin: "5",
     creditsMax: "100.5",
-    nativeMin: "0.01",
-    nativeMax: "1",
+    autoHistoryMin: "1",
+    autoHistoryMax: "10",
+    activeAutoMin: "0",
+    activeAutoMax: "5",
   });
   assert.equal(parsed.ok, true);
   if (!parsed.ok) return;
@@ -38,13 +41,16 @@ test("parseAdminUsersListQuery parses pagination and filters", () => {
   assert.equal(parsed.data.search, "alice");
   assert.equal(parsed.data.createdFrom, "2025-01-01");
   assert.equal(parsed.data.creditsMin, "5");
-  assert.equal(parsed.data.nativeMax, "1");
+  assert.equal(parsed.data.autoHistoryMin, 1);
+  assert.equal(parsed.data.activeAutoMax, 5);
 });
 
 test("parseAdminUsersListQuery rejects invalid query", () => {
   assert.equal(parseAdminUsersListQuery({ limit: 0 }).ok, false);
   assert.equal(parseAdminUsersListQuery({ creditsMin: "abc" }).ok, false);
   assert.equal(parseAdminUsersListQuery({ createdFrom: "2025-13-01" }).ok, false);
+  assert.equal(parseAdminUsersListQuery({ autoHistoryMin: "-1" }).ok, false);
+  assert.equal(parseAdminUsersListQuery({ activeAutoMin: "1.5" }).ok, false);
 });
 
 test("userMatchesSearch is case-insensitive substring", () => {
@@ -71,10 +77,26 @@ test("userMatchesDecimalRange checks min and max", () => {
   assert.equal(userMatchesDecimalRange("25", undefined, "20"), false);
 });
 
-test("weiToEth converts wei string to ETH units", () => {
-  assert.equal(weiToEth("1000000000000000000"), 1);
-  assert.equal(weiToEth(null), 0);
-  assert.equal(weiToEth("0"), 0);
+test("userMatchesIntRange checks min and max", () => {
+  assert.equal(userMatchesIntRange(10, 5, 20), true);
+  assert.equal(userMatchesIntRange(3, 5), false);
+  assert.equal(userMatchesIntRange(25, undefined, 20), false);
+});
+
+test("countAutoRebalanceHistorySegments counts only rebalance closeReason", () => {
+  const automation = {
+    positionChain: {
+      segments: [
+        { closeReason: "rebalance" },
+        { closeReason: "rebalance" },
+        { closeReason: "manual_rebalance" },
+        { closeReason: "closed" },
+      ],
+    },
+  };
+  assert.equal(countAutoRebalanceHistorySegments(automation), 2);
+  assert.equal(countAutoRebalanceHistorySegments(null), 0);
+  assert.equal(countAutoRebalanceHistorySegments({}), 0);
 });
 
 test("in-memory pagination slice mirrors limit/offset semantics", () => {
@@ -91,7 +113,8 @@ test("in-memory filter pipeline matches expected totals", () => {
     username: string | null;
     createdAt: Date;
     credits: string;
-    nativeWei: string | null;
+    autoHistory: number;
+    activeAuto: number;
   };
 
   const rows: MemUser[] = [
@@ -99,19 +122,22 @@ test("in-memory filter pipeline matches expected totals", () => {
       username: "alpha",
       createdAt: new Date("2025-01-10T00:00:00.000Z"),
       credits: "15",
-      nativeWei: "2000000000000000000",
+      autoHistory: 3,
+      activeAuto: 1,
     },
     {
       username: "beta",
       createdAt: new Date("2025-02-01T00:00:00.000Z"),
       credits: "3",
-      nativeWei: "500000000000000000",
+      autoHistory: 0,
+      activeAuto: 0,
     },
     {
       username: "alphabet",
       createdAt: new Date("2025-03-01T00:00:00.000Z"),
       credits: "50",
-      nativeWei: null,
+      autoHistory: 5,
+      activeAuto: 2,
     },
   ];
 
@@ -120,7 +146,8 @@ test("in-memory filter pipeline matches expected totals", () => {
     createdFrom: "2025-01-01",
     createdTo: "2025-02-28",
     creditsMin: "10",
-    nativeMin: "1",
+    autoHistoryMin: 1,
+    activeAutoMin: 1,
   };
 
   const filtered = rows.filter(
@@ -128,7 +155,8 @@ test("in-memory filter pipeline matches expected totals", () => {
       userMatchesSearch(u.username, filters.search) &&
       userMatchesDateRange(u.createdAt, filters.createdFrom, filters.createdTo) &&
       userMatchesDecimalRange(u.credits, filters.creditsMin) &&
-      userMatchesDecimalRange(weiToEth(u.nativeWei), filters.nativeMin),
+      userMatchesIntRange(u.autoHistory, filters.autoHistoryMin) &&
+      userMatchesIntRange(u.activeAuto, filters.activeAutoMin),
   );
 
   assert.equal(filtered.length, 1);

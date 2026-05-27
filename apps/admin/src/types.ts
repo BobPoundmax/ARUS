@@ -5,9 +5,9 @@ export type AdminUserRow = {
   bannedAt: string | null;
   createdAt: string;
   usdCreditBalance: string;
-  automatedPositionCount: number;
-  walletNativeWei: string | null;
-  walletNativeChainId: number | null;
+  autoRebalanceHistoryCount: number;
+  activeAutoCount: number;
+  subscriptionMaxSlots: number | null;
   wallet: {
     mode: string;
     executorAddress: string;
@@ -79,8 +79,10 @@ export type AdminUsersFilters = {
   createdTo: string;
   creditsMin: string;
   creditsMax: string;
-  nativeMin: string;
-  nativeMax: string;
+  autoHistoryMin: string;
+  autoHistoryMax: string;
+  activeAutoMin: string;
+  activeAutoMax: string;
 };
 
 export const EMPTY_ADMIN_USERS_FILTERS: AdminUsersFilters = {
@@ -89,8 +91,10 @@ export const EMPTY_ADMIN_USERS_FILTERS: AdminUsersFilters = {
   createdTo: "",
   creditsMin: "",
   creditsMax: "",
-  nativeMin: "",
-  nativeMax: "",
+  autoHistoryMin: "",
+  autoHistoryMax: "",
+  activeAutoMin: "",
+  activeAutoMax: "",
 };
 
 export const ADMIN_USERS_PAGE_SIZE = 10;

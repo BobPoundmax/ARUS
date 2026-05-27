@@ -15,8 +15,10 @@ export function buildAdminUsersQueryPath(
   if (filters.createdTo) params.set("createdTo", filters.createdTo);
   if (filters.creditsMin.trim()) params.set("creditsMin", filters.creditsMin.trim());
   if (filters.creditsMax.trim()) params.set("creditsMax", filters.creditsMax.trim());
-  if (filters.nativeMin.trim()) params.set("nativeMin", filters.nativeMin.trim());
-  if (filters.nativeMax.trim()) params.set("nativeMax", filters.nativeMax.trim());
+  if (filters.autoHistoryMin.trim()) params.set("autoHistoryMin", filters.autoHistoryMin.trim());
+  if (filters.autoHistoryMax.trim()) params.set("autoHistoryMax", filters.autoHistoryMax.trim());
+  if (filters.activeAutoMin.trim()) params.set("activeAutoMin", filters.activeAutoMin.trim());
+  if (filters.activeAutoMax.trim()) params.set("activeAutoMax", filters.activeAutoMax.trim());
 
   return `/admin/users?${params.toString()}`;
 }
@@ -28,7 +30,9 @@ export function hasActiveAdminUsersFilters(filters: AdminUsersFilters): boolean 
     filters.createdTo.length > 0 ||
     filters.creditsMin.trim().length > 0 ||
     filters.creditsMax.trim().length > 0 ||
-    filters.nativeMin.trim().length > 0 ||
-    filters.nativeMax.trim().length > 0
+    filters.autoHistoryMin.trim().length > 0 ||
+    filters.autoHistoryMax.trim().length > 0 ||
+    filters.activeAutoMin.trim().length > 0 ||
+    filters.activeAutoMax.trim().length > 0
   );
 }

@@ -75,32 +75,61 @@ export function AdminUserFilters({
 
       <div className="admin-filter-row">
         <label className="admin-filter-field">
-          <span className="admin-filter-label">Native min (ETH)</span>
+          <span className="admin-filter-label">Auto rebalances min</span>
           <input
             className="admin-input"
             type="text"
-            inputMode="decimal"
-            value={filters.nativeMin}
-            onChange={(e) => onChange("nativeMin", e.target.value)}
+            inputMode="numeric"
+            value={filters.autoHistoryMin}
+            onChange={(e) => onChange("autoHistoryMin", e.target.value)}
             placeholder="0"
             autoComplete="off"
           />
         </label>
         <label className="admin-filter-field">
-          <span className="admin-filter-label">Native max (ETH)</span>
+          <span className="admin-filter-label">Auto rebalances max</span>
           <input
             className="admin-input"
             type="text"
-            inputMode="decimal"
-            value={filters.nativeMax}
-            onChange={(e) => onChange("nativeMax", e.target.value)}
+            inputMode="numeric"
+            value={filters.autoHistoryMax}
+            onChange={(e) => onChange("autoHistoryMax", e.target.value)}
             placeholder="any"
             autoComplete="off"
           />
         </label>
       </div>
 
-      <p className="admin-muted admin-filter-hint">Native balance uses the user&apos;s default chain.</p>
+      <div className="admin-filter-row">
+        <label className="admin-filter-field">
+          <span className="admin-filter-label">Active auto min</span>
+          <input
+            className="admin-input"
+            type="text"
+            inputMode="numeric"
+            value={filters.activeAutoMin}
+            onChange={(e) => onChange("activeAutoMin", e.target.value)}
+            placeholder="0"
+            autoComplete="off"
+          />
+        </label>
+        <label className="admin-filter-field">
+          <span className="admin-filter-label">Active auto max</span>
+          <input
+            className="admin-input"
+            type="text"
+            inputMode="numeric"
+            value={filters.activeAutoMax}
+            onChange={(e) => onChange("activeAutoMax", e.target.value)}
+            placeholder="any"
+            autoComplete="off"
+          />
+        </label>
+      </div>
+
+      <p className="admin-muted admin-filter-hint">
+        Active auto slots use subscription limits (e.g. 1/1 free, 2/5 club, n/∞ unlimited).
+      </p>
 
       <button type="button" className="admin-btn secondary small admin-filter-reset" onClick={onReset}>
         Reset filters

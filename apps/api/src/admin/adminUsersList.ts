@@ -1,17 +1,16 @@
 import { and, count, desc, eq, gte, ilike, inArray, isNull, lte, sql, sum, type SQL } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client.js";
+import { getEffectiveSubscription } from "../billing/subscription.js";
 import {
   accountLedgerEntries,
   positions,
   profiles,
   users,
-  walletNativeBalances,
   wallets,
 } from "../db/schema.js";
 
 export const ADMIN_USERS_DEFAULT_LIMIT = 10;
-export const ADMIN_USERS_DEFAULT_CHAIN_ID = 8453;
 
 const optionalDecimal = z
   .string()
@@ -20,6 +19,16 @@ const optionalDecimal = z
   .refine((s) => /^-?\d+(\.\d+)?$/.test(s) && Number.isFinite(Number(s)), {
     message: "invalid_decimal",
   })
+  .optional();
+
+const optionalNonNegativeInt = z
+  .string()
+  .trim()
+  .min(1)
+  .refine((s) => /^\d+$/.test(s) && Number.isFinite(Number(s)), {
+    message: "invalid_int",
+  })
+  .transform((s) => Number(s))
   .optional();
 
 function isValidIsoDateString(s: string): boolean {
@@ -46,8 +55,10 @@ export const adminUsersListQuerySchema = z.object({
   createdTo: isoDateString,
   creditsMin: optionalDecimal,
   creditsMax: optionalDecimal,
-  nativeMin: optionalDecimal,
-  nativeMax: optionalDecimal,
+  autoHistoryMin: optionalNonNegativeInt,
+  autoHistoryMax: optionalNonNegativeInt,
+  activeAutoMin: optionalNonNegativeInt,
+  activeAutoMax: optionalNonNegativeInt,
 });
 
 export type AdminUsersListQuery = z.infer<typeof adminUsersListQuerySchema>;
@@ -59,9 +70,9 @@ export type AdminUserRow = {
   bannedAt: Date | null;
   createdAt: Date;
   usdCreditBalance: string;
-  automatedPositionCount: number;
-  walletNativeWei: string | null;
-  walletNativeChainId: number | null;
+  autoRebalanceHistoryCount: number;
+  activeAutoCount: number;
+  subscriptionMaxSlots: number | null;
   wallet: {
     mode: string;
     executorAddress: string;
@@ -97,6 +108,21 @@ export function parseIsoDateEnd(isoDate: string): Date {
   return new Date(`${isoDate}T23:59:59.999Z`);
 }
 
+/** Count auto-rebalance segments (closeReason = rebalance) across positionChain JSON. */
+export function countAutoRebalanceHistorySegments(automation: unknown): number {
+  if (!automation || typeof automation !== "object") return 0;
+  const chain = (automation as Record<string, unknown>).positionChain;
+  if (!chain || typeof chain !== "object") return 0;
+  const segments = (chain as Record<string, unknown>).segments;
+  if (!Array.isArray(segments)) return 0;
+  let n = 0;
+  for (const seg of segments) {
+    if (!seg || typeof seg !== "object") continue;
+    if ((seg as Record<string, unknown>).closeReason === "rebalance") n += 1;
+  }
+  return n;
+}
+
 function creditsTotalSql(): SQL {
   return sql`(
     SELECT COALESCE(SUM(${accountLedgerEntries.amount}::numeric), 0)
@@ -105,19 +131,30 @@ function creditsTotalSql(): SQL {
   )`;
 }
 
-function nativeEthSql(): SQL {
+function autoRebalanceHistoryCountSql(): SQL {
   return sql`COALESCE((
-    SELECT COALESCE(${walletNativeBalances.nativeWei}::numeric, 0) / 1e18
-    FROM ${wallets} w
-    LEFT JOIN ${profiles} p ON p.user_id = w.user_id
-    LEFT JOIN ${walletNativeBalances} wnb
-      ON wnb.wallet_id = w.id
-      AND wnb.chain_id = COALESCE(p.ui_default_chain_id, ${ADMIN_USERS_DEFAULT_CHAIN_ID})
-    WHERE w.user_id = ${users.id}
-      AND w.mode = 'pk'
-      AND w.revoked_at IS NULL
-    ORDER BY w.created_at DESC
-    LIMIT 1
+    SELECT SUM(sub.c)::int
+    FROM (
+      SELECT (
+        SELECT COUNT(*)::int
+        FROM jsonb_array_elements(
+          COALESCE(${positions.automation}::jsonb->'positionChain'->'segments', '[]'::jsonb)
+        ) AS seg
+        WHERE seg->>'closeReason' = 'rebalance'
+      ) AS c
+      FROM ${positions}
+      WHERE ${positions.userId} = ${users.id}
+    ) AS sub
+  ), 0)`;
+}
+
+function activeAutoCountSql(): SQL {
+  return sql`COALESCE((
+    SELECT COUNT(*)::int
+    FROM ${positions}
+    WHERE ${positions.userId} = ${users.id}
+      AND ${positions.status} = 'active'
+      AND coalesce(${positions.automation}::jsonb->'autoRebalance'->>'enabled', 'false') = 'true'
   ), 0)`;
 }
 
@@ -139,11 +176,17 @@ function buildUserFilterConditions(filters: AdminUsersListQuery): SQL | undefine
   if (filters.creditsMax !== undefined) {
     conditions.push(sql`${creditsTotalSql()} <= ${filters.creditsMax}::numeric`);
   }
-  if (filters.nativeMin !== undefined) {
-    conditions.push(sql`${nativeEthSql()} >= ${filters.nativeMin}::numeric`);
+  if (filters.autoHistoryMin !== undefined) {
+    conditions.push(sql`${autoRebalanceHistoryCountSql()} >= ${filters.autoHistoryMin}`);
   }
-  if (filters.nativeMax !== undefined) {
-    conditions.push(sql`${nativeEthSql()} <= ${filters.nativeMax}::numeric`);
+  if (filters.autoHistoryMax !== undefined) {
+    conditions.push(sql`${autoRebalanceHistoryCountSql()} <= ${filters.autoHistoryMax}`);
+  }
+  if (filters.activeAutoMin !== undefined) {
+    conditions.push(sql`${activeAutoCountSql()} >= ${filters.activeAutoMin}`);
+  }
+  if (filters.activeAutoMax !== undefined) {
+    conditions.push(sql`${activeAutoCountSql()} <= ${filters.activeAutoMax}`);
   }
 
   return conditions.length > 0 ? and(...conditions) : undefined;
@@ -173,13 +216,11 @@ export function userMatchesDecimalRange(
   return true;
 }
 
-export function weiToEth(wei: string | null | undefined): number {
-  if (!wei) return 0;
-  try {
-    return Number(BigInt(wei)) / 1e18;
-  } catch {
-    return 0;
-  }
+export function userMatchesIntRange(value: number, min?: number, max?: number): boolean {
+  if (!Number.isFinite(value)) return false;
+  if (min !== undefined && value < min) return false;
+  if (max !== undefined && value > max) return false;
+  return true;
 }
 
 async function loadAdminUserAggregates(
@@ -187,25 +228,25 @@ async function loadAdminUserAggregates(
   userIds: string[],
 ): Promise<{
   balanceByUser: Map<string, string>;
-  autoCountByUser: Map<string, number>;
+  autoHistoryByUser: Map<string, number>;
+  activeAutoByUser: Map<string, number>;
+  maxSlotsByUser: Map<string, number | null>;
   latestPkByUser: Map<
     string,
     { walletId: string; mode: string; executorAddress: string; encPayload: string | null }
   >;
-  defaultChainByUser: Map<string, number>;
-  nativeByUser: Map<string, { wei: string; chainId: number }>;
 }> {
   const balanceByUser = new Map<string, string>();
-  const autoCountByUser = new Map<string, number>();
+  const autoHistoryByUser = new Map<string, number>();
+  const activeAutoByUser = new Map<string, number>();
+  const maxSlotsByUser = new Map<string, number | null>();
   const latestPkByUser = new Map<
     string,
     { walletId: string; mode: string; executorAddress: string; encPayload: string | null }
   >();
-  const defaultChainByUser = new Map<string, number>();
-  const nativeByUser = new Map<string, { wei: string; chainId: number }>();
 
   if (userIds.length === 0) {
-    return { balanceByUser, autoCountByUser, latestPkByUser, defaultChainByUser, nativeByUser };
+    return { balanceByUser, autoHistoryByUser, activeAutoByUser, maxSlotsByUser, latestPkByUser };
   }
 
   const balanceRows = await db
@@ -222,7 +263,26 @@ async function loadAdminUserAggregates(
     balanceByUser.set(row.userId, t === null || t === undefined ? "0" : String(t));
   }
 
-  const autoRows = await db
+  const historyRows = await db
+    .select({
+      userId: positions.userId,
+      n: sql<number>`SUM((
+        SELECT COUNT(*)::int
+        FROM jsonb_array_elements(
+          COALESCE(${positions.automation}::jsonb->'positionChain'->'segments', '[]'::jsonb)
+        ) AS seg
+        WHERE seg->>'closeReason' = 'rebalance'
+      ))`.mapWith(Number),
+    })
+    .from(positions)
+    .where(inArray(positions.userId, userIds))
+    .groupBy(positions.userId);
+
+  for (const row of historyRows) {
+    autoHistoryByUser.set(row.userId, Number(row.n) || 0);
+  }
+
+  const activeRows = await db
     .select({
       userId: positions.userId,
       n: count(),
@@ -231,25 +291,31 @@ async function loadAdminUserAggregates(
     .where(
       and(
         inArray(positions.userId, userIds),
+        eq(positions.status, "active"),
         sql`coalesce(${positions.automation}::jsonb->'autoRebalance'->>'enabled', 'false') = 'true'`,
       ),
     )
     .groupBy(positions.userId);
 
-  for (const row of autoRows) {
-    autoCountByUser.set(row.userId, Number(row.n));
+  for (const row of activeRows) {
+    activeAutoByUser.set(row.userId, Number(row.n));
   }
 
   const profileRows = await db
     .select({
       userId: profiles.userId,
-      uiDefaultChainId: profiles.uiDefaultChainId,
+      subscriptionTier: profiles.subscriptionTier,
+      subscriptionExpiresAt: profiles.subscriptionExpiresAt,
+      subscriptionAutoRenew: profiles.subscriptionAutoRenew,
+      subscriptionLastPaidUsd: profiles.subscriptionLastPaidUsd,
+      subscriptionRenewalTier: profiles.subscriptionRenewalTier,
     })
     .from(profiles)
     .where(inArray(profiles.userId, userIds));
 
   for (const row of profileRows) {
-    defaultChainByUser.set(row.userId, row.uiDefaultChainId);
+    const sub = getEffectiveSubscription(row);
+    maxSlotsByUser.set(row.userId, sub.maxSlots);
   }
 
   const walletRows = await db
@@ -276,30 +342,7 @@ async function loadAdminUserAggregates(
     }
   }
 
-  const walletIds = [...latestPkByUser.values()].map((w) => w.walletId);
-  if (walletIds.length > 0) {
-    const nativeRows = await db
-      .select({
-        userId: walletNativeBalances.userId,
-        walletId: walletNativeBalances.walletId,
-        chainId: walletNativeBalances.chainId,
-        nativeWei: walletNativeBalances.nativeWei,
-      })
-      .from(walletNativeBalances)
-      .where(inArray(walletNativeBalances.walletId, walletIds));
-
-    for (const userId of userIds) {
-      const pk = latestPkByUser.get(userId);
-      if (!pk) continue;
-      const chainId = defaultChainByUser.get(userId) ?? ADMIN_USERS_DEFAULT_CHAIN_ID;
-      const hit = nativeRows.find((r) => r.walletId === pk.walletId && r.chainId === chainId);
-      if (hit) {
-        nativeByUser.set(userId, { wei: hit.nativeWei, chainId: hit.chainId });
-      }
-    }
-  }
-
-  return { balanceByUser, autoCountByUser, latestPkByUser, defaultChainByUser, nativeByUser };
+  return { balanceByUser, autoHistoryByUser, activeAutoByUser, maxSlotsByUser, latestPkByUser };
 }
 
 function toAdminUserRow(
@@ -313,7 +356,6 @@ function toAdminUserRow(
   aggregates: Awaited<ReturnType<typeof loadAdminUserAggregates>>,
 ): AdminUserRow {
   const pk = aggregates.latestPkByUser.get(u.id);
-  const native = aggregates.nativeByUser.get(u.id);
   return {
     userId: u.id,
     telegramId: u.telegramId,
@@ -321,9 +363,9 @@ function toAdminUserRow(
     bannedAt: u.bannedAt,
     createdAt: u.createdAt,
     usdCreditBalance: aggregates.balanceByUser.get(u.id) ?? "0",
-    automatedPositionCount: aggregates.autoCountByUser.get(u.id) ?? 0,
-    walletNativeWei: native?.wei ?? null,
-    walletNativeChainId: native?.chainId ?? null,
+    autoRebalanceHistoryCount: aggregates.autoHistoryByUser.get(u.id) ?? 0,
+    activeAutoCount: aggregates.activeAutoByUser.get(u.id) ?? 0,
+    subscriptionMaxSlots: aggregates.maxSlotsByUser.get(u.id) ?? null,
     wallet: pk
       ? {
           mode: pk.mode,
@@ -342,9 +384,9 @@ function serializeAdminUserRow(row: AdminUserRow): AdminUsersListResponse["users
     bannedAt: row.bannedAt ? row.bannedAt.toISOString() : null,
     createdAt: row.createdAt.toISOString(),
     usdCreditBalance: row.usdCreditBalance,
-    automatedPositionCount: row.automatedPositionCount,
-    walletNativeWei: row.walletNativeWei,
-    walletNativeChainId: row.walletNativeChainId,
+    autoRebalanceHistoryCount: row.autoRebalanceHistoryCount,
+    activeAutoCount: row.activeAutoCount,
+    subscriptionMaxSlots: row.subscriptionMaxSlots,
     wallet: row.wallet,
   };
 }

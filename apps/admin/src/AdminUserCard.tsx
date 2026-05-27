@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { copyToClipboard } from "./lib/copy";
+import { formatSlotsLabel } from "./lib/formatSlotsLabel";
 import type { AdminUserRow } from "./types";
 
 const ENC_PREVIEW_LEN = 24;
@@ -8,17 +9,6 @@ function formatDate(iso: string): string {
   const d = Date.parse(iso);
   if (Number.isNaN(d)) return iso;
   return new Date(d).toLocaleDateString();
-}
-
-function formatNativeEth(wei: string | null): string {
-  if (!wei) return "—";
-  try {
-    const eth = Number(BigInt(wei)) / 1e18;
-    if (!Number.isFinite(eth)) return "—";
-    return eth.toLocaleString(undefined, { maximumFractionDigits: 6 });
-  } catch {
-    return "—";
-  }
 }
 
 function shortAddress(addr: string): string {
@@ -109,17 +99,14 @@ export function AdminUserCard({
           <span className="admin-kv-value">{user.usdCreditBalance}</span>
         </div>
         <div className="admin-kv-row">
-          <span className="admin-kv-label">Native (ETH)</span>
-          <span className="admin-kv-value">
-            {formatNativeEth(user.walletNativeWei)}
-            {user.walletNativeChainId ? (
-              <span className="admin-user-card-subtitle"> · chain {user.walletNativeChainId}</span>
-            ) : null}
-          </span>
+          <span className="admin-kv-label">Auto rebalances (history)</span>
+          <span className="admin-kv-value">{user.autoRebalanceHistoryCount}</span>
         </div>
         <div className="admin-kv-row">
-          <span className="admin-kv-label">Auto positions</span>
-          <span className="admin-kv-value">{user.automatedPositionCount}</span>
+          <span className="admin-kv-label">Active auto slots</span>
+          <span className="admin-kv-value">
+            {formatSlotsLabel(user.activeAutoCount, user.subscriptionMaxSlots)}
+          </span>
         </div>
         <div className="admin-kv-row">
           <span className="admin-kv-label">Executor</span>
