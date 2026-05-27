@@ -142,20 +142,6 @@ export function notifySessionReady() {
 
 export function notifyMeSynced() {
   if (typeof window !== "undefined") {
-    // #region agent log
-    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2190e9" },
-      body: JSON.stringify({
-        sessionId: "2190e9",
-        location: "api.ts:notifyMeSynced",
-        message: "me_synced_dispatch",
-        data: { stack: new Error().stack?.split("\n").slice(1, 4).join(" | ") ?? "" },
-        timestamp: Date.now(),
-        hypothesisId: "H1",
-      }),
-    }).catch(() => {});
-    // #endregion
     window.dispatchEvent(new Event(ME_SYNCED_EVENT));
   }
 }

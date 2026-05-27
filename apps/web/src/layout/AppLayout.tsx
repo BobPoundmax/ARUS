@@ -110,20 +110,6 @@ export function AppLayout() {
 
   const loadBalance = useCallback(
     async (opts?: { forceRefresh?: boolean }) => {
-      // #region agent log
-      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2190e9" },
-        body: JSON.stringify({
-          sessionId: "2190e9",
-          location: "AppLayout.tsx:loadBalance:start",
-          message: "load_balance_start",
-          data: { forceRefresh: !!opts?.forceRefresh, chainId },
-          timestamp: Date.now(),
-          hypothesisId: "H1",
-        }),
-      }).catch(() => {});
-      // #endregion
       setBalanceState("loading");
       try {
         const meRes = await apiFetch("/me");
@@ -149,25 +135,6 @@ export function AppLayout() {
         const selectedChainId = isSupportedChainId(selectedChainIdRaw, supportedChainIds)
           ? selectedChainIdRaw
           : DEFAULT_CHAIN_ID;
-        // #region agent log
-        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2190e9" },
-          body: JSON.stringify({
-            sessionId: "2190e9",
-            location: "AppLayout.tsx:loadBalance:chain",
-            message: "load_balance_chain",
-            data: {
-              selectedChainId,
-              selectedChainIdRaw,
-              prevChainId: chainId,
-              supportedLen: supportedChainIds.length,
-            },
-            timestamp: Date.now(),
-            hypothesisId: "H2",
-          }),
-        }).catch(() => {});
-        // #endregion
         setChainId(selectedChainId);
         if (!me.wallet) {
           writeCachedPkWallet(null);

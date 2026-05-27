@@ -41,28 +41,9 @@ function RedirectLegacyPositionDetail() {
   return <Navigate to={`/positions/${id}`} replace />;
 }
 
-let debugAppMountSeq = 0;
-
 export default function App() {
   const { initData } = useTelegram();
   useTelegramSession(initData);
-  useEffect(() => {
-    debugAppMountSeq += 1;
-    // #region agent log
-    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-      method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "2190e9" },
-      body: JSON.stringify({
-        sessionId: "2190e9",
-        location: "App.tsx:mount",
-        message: "app_mount",
-        data: { seq: debugAppMountSeq, path: window.location.pathname, hasInitData: !!initData },
-        timestamp: Date.now(),
-        hypothesisId: "H3",
-      }),
-    }).catch(() => {});
-    // #endregion
-  }, [initData]);
   return (
     <AccessGate>
       <Routes>
