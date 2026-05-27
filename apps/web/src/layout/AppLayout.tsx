@@ -7,7 +7,6 @@ import { useTelegram } from "../hooks/useTelegram";
 import {
   apiFetch,
   getNativeBalance,
-  ME_SYNCED_EVENT,
   NATIVE_BALANCE_REFRESH_EVENT,
   notifyMeSynced,
   patchMe,
@@ -282,14 +281,6 @@ export function AppLayout() {
     };
     window.addEventListener(SESSION_READY_EVENT, handler);
     return () => window.removeEventListener(SESSION_READY_EVENT, handler);
-  }, [loadBalance]);
-
-  useEffect(() => {
-    const handler = () => {
-      void loadBalance({ forceRefresh: true });
-    };
-    window.addEventListener(ME_SYNCED_EVENT, handler);
-    return () => window.removeEventListener(ME_SYNCED_EVENT, handler);
   }, [loadBalance]);
 
   useEffect(() => {

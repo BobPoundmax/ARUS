@@ -576,6 +576,7 @@ export function PositionsListPage() {
     chainId: null,
     at: 0,
   });
+  const tgBootstrapStartedRef = useRef(false);
 
   const fetchPositions = useCallback(async (): Promise<ApiPosition[]> => {
     const params = new URLSearchParams({ chainId: String(chainId) });
@@ -794,7 +795,13 @@ export function PositionsListPage() {
     if (loading || loadError) return;
     if (typeof sessionStorage === "undefined") return;
     if (!initData || initData.length === 0) return;
-    if (sessionStorage.getItem(TG_POSITIONS_BOOTSTRAP_KEY) === "1") return;
+    if (tgBootstrapStartedRef.current) return;
+    if (sessionStorage.getItem(TG_POSITIONS_BOOTSTRAP_KEY) === "1") {
+      tgBootstrapStartedRef.current = true;
+      return;
+    }
+    tgBootstrapStartedRef.current = true;
+    sessionStorage.setItem(TG_POSITIONS_BOOTSTRAP_KEY, "1");
 
     // #region agent log
     fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
@@ -804,15 +811,13 @@ export function PositionsListPage() {
         sessionId: "2190e9",
         location: "PositionsListPage.tsx:tgBootstrap",
         message: "tg_bootstrap_start",
-        data: { chainId, loading, loadError },
+        data: { chainId, loading, loadError, runId: "post-fix" },
         timestamp: Date.now(),
         hypothesisId: "H4",
       }),
     }).catch(() => {});
     // #endregion
 
-    let finished = false;
-    sessionStorage.setItem(TG_POSITIONS_BOOTSTRAP_KEY, "1");
     void runPositionsRefreshPipeline({
       chainId,
       silent: true,
@@ -824,14 +829,7 @@ export function PositionsListPage() {
       bumpAutoSyncCooldown: () => {
         autoSyncStateRef.current = { chainId, at: Date.now() };
       },
-    }).finally(() => {
-      finished = true;
     });
-    return () => {
-      if (!finished) {
-        sessionStorage.removeItem(TG_POSITIONS_BOOTSTRAP_KEY);
-      }
-    };
   }, [loading, loadError, chainId, initData, fetchPositions, queueSyncForSelectedNetwork, t]);
 
   const runPrepareSingleTx = useCallback(
