@@ -13,3 +13,10 @@ npm-debug.log*
 coverage/
 .turbo/
 *.tsbuildinfo
+
+# Foundry / local Solidity toolchain
+.foundry-bin/
+packages/protocol/out/
+packages/protocol/cache/
+packages/protocol/broadcast/
+packages/protocol/foundry.lock
