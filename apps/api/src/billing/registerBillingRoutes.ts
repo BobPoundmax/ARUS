@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { randomUUID } from "node:crypto";
-import { and, eq, ne } from "drizzle-orm";
+import { and, desc, eq, ne } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client.js";
 import { accountLedgerEntries, depositIntents } from "../db/schema.js";
@@ -26,6 +26,10 @@ const depositBodySchema = z.object({
   payCurrency: z.string().trim().min(2).max(64),
 });
 
+const ledgerQuerySchema = z.object({
+  limit: z.coerce.number().int().min(1).max(100).optional(),
+});
+
 export function registerBillingRoutes(
   app: FastifyInstance,
   opts: {
@@ -35,6 +39,35 @@ export function registerBillingRoutes(
   },
 ): void {
   const { db, env, requireUser } = opts;
+
+  app.get("/billing/ledger", { preHandler: requireUser }, async (req, reply) => {
+    const parsed = ledgerQuerySchema.safeParse(req.query);
+    if (!parsed.success) return reply.status(400).send({ error: "invalid_query" });
+    const limit = parsed.data.limit ?? 20;
+
+    const rows = await db
+      .select({
+        id: accountLedgerEntries.id,
+        amount: accountLedgerEntries.amount,
+        type: accountLedgerEntries.type,
+        reference: accountLedgerEntries.reference,
+        createdAt: accountLedgerEntries.createdAt,
+      })
+      .from(accountLedgerEntries)
+      .where(eq(accountLedgerEntries.userId, req.userId!))
+      .orderBy(desc(accountLedgerEntries.createdAt))
+      .limit(limit);
+
+    return {
+      entries: rows.map((row) => ({
+        id: row.id,
+        amount: String(row.amount),
+        type: row.type,
+        reference: row.reference ?? {},
+        createdAt: row.createdAt.toISOString(),
+      })),
+    };
+  });
 
   app.get(
     "/billing/nowpayments/currency-options",
