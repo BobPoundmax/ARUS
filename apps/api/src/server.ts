@@ -38,6 +38,7 @@ import {
 import {
   assertAutoRebalanceSlotAvailable,
   AutoRebalanceSlotLimitError,
+  countEnabledAutoRebalancePositions,
 } from "./billing/subscriptionSlots.js";
 import { serializeUsdRational } from "@arus/domain";
 import { createDb } from "./db/client.js";
@@ -295,7 +296,9 @@ app.get("/me", { preHandler: requireUser }, async (req) => {
   const w = await getActiveWalletForUser(req.userId!);
   const pauseRefresh = await refreshBillingCreditPaused(db, req.userId!);
   const usdCreditBalance = await getUsdCreditBalance(db, req.userId!);
-  const subscription = subscriptionApiPayload(await getUserSubscriptionState(db, req.userId!));
+  const effectiveSub = await getUserSubscriptionState(db, req.userId!);
+  const slotsUsed = await countEnabledAutoRebalancePositions(db, req.userId!);
+  const subscription = subscriptionApiPayload(effectiveSub, { slotsUsed });
   return {
     profile: p ?? null,
     wallet: w

@@ -14,6 +14,7 @@ import {
   SubscriptionUpgradeNotAllowedError,
   getUserSubscriptionState,
 } from "./subscription.js";
+import { countEnabledAutoRebalancePositions } from "./subscriptionSlots.js";
 import { isBillingConfigured } from "./billingEnv.js";
 import { getBillingCurrencyOptions, invalidateBillingCurrencyOptionsCache } from "./currencyOptions.js";
 import { resolveEffectiveMinTopUpUsdForPayCurrency } from "./effectiveMinTopUpUsd.js";
@@ -48,9 +49,14 @@ export function registerBillingRoutes(
 ): void {
   const { db, env, requireUser } = opts;
 
+  async function subscriptionResponse(userId: string, effective: Awaited<ReturnType<typeof getUserSubscriptionState>>) {
+    const slotsUsed = await countEnabledAutoRebalancePositions(db, userId);
+    return subscriptionApiPayload(effective, { slotsUsed });
+  }
+
   app.get("/billing/subscription", { preHandler: requireUser }, async (req) => {
     const effective = await getUserSubscriptionState(db, req.userId!);
-    return subscriptionApiPayload(effective);
+    return subscriptionResponse(req.userId!, effective);
   });
 
   app.post("/billing/subscription/purchase", { preHandler: requireUser }, async (req, reply) => {
@@ -61,7 +67,7 @@ export function registerBillingRoutes(
     try {
       const effective = await purchaseSubscription(db, req.userId!, parsed.data.tier);
       await refreshBillingCreditPaused(db, req.userId!);
-      return subscriptionApiPayload(effective);
+      return subscriptionResponse(req.userId!, effective);
     } catch (e) {
       if (e instanceof InsufficientCreditForSubscriptionError) {
         return reply.status(402).send({ error: e.code });
@@ -77,7 +83,7 @@ export function registerBillingRoutes(
     const parsed = z.object({ autoRenew: z.boolean() }).safeParse(req.body);
     if (!parsed.success) return reply.status(400).send({ error: "invalid_body" });
     const effective = await setSubscriptionAutoRenew(db, req.userId!, parsed.data.autoRenew);
-    return subscriptionApiPayload(effective);
+    return subscriptionResponse(req.userId!, effective);
   });
 
   app.get("/billing/ledger", { preHandler: requireUser }, async (req, reply) => {

@@ -15,7 +15,9 @@
     "usdCreditsTitle": "Кредиты счёта — открыть пополнение",
     "usdCreditsAmount": "{{amount}} USD",
     "topUpButton": "Пополнить баланс",
-    "planFree": "FREE"
+    "planFree": "FREE",
+    "planStats": "{{slots}} · {{fee}}%",
+    "planStatsTitle": "{{tier}} — {{slots}} · {{fee}}% комиссия"
   },
   "subscription": {
     "title": "Тарифные планы",

@@ -50,6 +50,7 @@ test("subscriptionApiPayload includes plan catalog", () => {
       },
       new Date(),
     ),
+    { slotsUsed: 1 },
   );
   const plans = payload.plans as Array<{ tier: string }>;
   assert.equal(plans.length, 3);
@@ -57,4 +58,24 @@ test("subscriptionApiPayload includes plan catalog", () => {
     plans.map((p) => p.tier),
     ["free", "club", "unlimited"],
   );
+  assert.equal(payload.slotsUsed, 1);
+  assert.equal(payload.feePercent, "10");
+});
+
+test("subscriptionApiPayload feePercent for club tier", () => {
+  const payload = subscriptionApiPayload(
+    getEffectiveSubscription(
+      {
+        subscriptionTier: "club",
+        subscriptionExpiresAt: new Date("2030-01-01T00:00:00.000Z"),
+        subscriptionAutoRenew: true,
+        subscriptionLastPaidUsd: "1",
+      },
+      new Date("2025-01-01T00:00:00.000Z"),
+    ),
+    { slotsUsed: 2 },
+  );
+  assert.equal(payload.feePercent, "2");
+  assert.equal(payload.slotsUsed, 2);
+  assert.equal(payload.maxSlots, 5);
 });

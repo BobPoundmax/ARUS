@@ -9,7 +9,7 @@ import { PositionPriceRangeBar } from "../components/PositionPriceRangeBar";
 import { Link, useNavigate, useOutletContext } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
-import { apiFetch, ME_SYNCED_EVENT, readApiErrorBody, SESSION_READY_EVENT } from "../lib/api";
+import { apiFetch, ME_SYNCED_EVENT, notifyMeSynced, readApiErrorBody, SESSION_READY_EVENT } from "../lib/api";
 import { PositionPerformanceBlock } from "../components/PositionPerformanceBlock";
 import type { PositionPerformanceDto } from "../lib/positionPerformanceDisplay";
 import { formatUsdApproxFromAmounts } from "../lib/positionUsd";
@@ -976,6 +976,7 @@ export function PositionsListPage() {
           ? t("positions.list.autoEnabled")
           : t("positions.list.autoDisabled"),
       }));
+      notifyMeSynced();
     } catch (error) {
       const msg = error instanceof Error ? error.message : "";
       if (msg === "auto_rebalance_slot_limit") {

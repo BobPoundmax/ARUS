@@ -7,6 +7,7 @@ import { useTelegram } from "../hooks/useTelegram";
 import {
   apiFetch,
   getNativeBalance,
+  ME_SYNCED_EVENT,
   NATIVE_BALANCE_REFRESH_EVENT,
   notifyMeSynced,
   patchMe,
@@ -16,8 +17,40 @@ import {
 import { writeCachedPkWallet } from "../lib/walletCache";
 import { MiddleEllipsisCode } from "../components/MiddleEllipsisCode";
 import { formatUsdCreditHeader2dp } from "../lib/billingFormat";
+import {
+  formatFeePercent,
+  formatSlotsLabel,
+  type HeaderSubscriptionStats,
+} from "../lib/subscriptionHeaderFormat";
 
 const DEFAULT_CHAIN_ID = 8453;
+
+const DEFAULT_SUBSCRIPTION: HeaderSubscriptionStats = {
+  tier: "free",
+  maxSlots: 1,
+  slotsUsed: 0,
+  feePercent: "10",
+};
+
+function parseMeSubscription(raw: unknown): HeaderSubscriptionStats {
+  if (!raw || typeof raw !== "object") return DEFAULT_SUBSCRIPTION;
+  const o = raw as Record<string, unknown>;
+  const tier = typeof o.tier === "string" ? o.tier : "free";
+  const maxSlots =
+    o.maxSlots === null || o.maxSlots === undefined
+      ? tier === "unlimited"
+        ? null
+        : DEFAULT_SUBSCRIPTION.maxSlots
+      : typeof o.maxSlots === "number"
+        ? o.maxSlots
+        : DEFAULT_SUBSCRIPTION.maxSlots;
+  const slotsUsed = typeof o.slotsUsed === "number" ? o.slotsUsed : 0;
+  const feePercent = formatFeePercent(
+    typeof o.feePercent === "string" ? o.feePercent : undefined,
+    typeof o.feeBps === "string" ? o.feeBps : undefined,
+  );
+  return { tier, maxSlots, slotsUsed, feePercent };
+}
 
 function isSupportedChainId(value: number, supported: readonly number[]): boolean {
   return supported.includes(value);
@@ -53,7 +86,7 @@ export function AppLayout() {
   const [chainId, setChainId] = useState(DEFAULT_CHAIN_ID);
   const [nativeWei, setNativeWei] = useState<string | null>(null);
   const [usdCreditBalance, setUsdCreditBalance] = useState<string | null>(null);
-  const [subscriptionTier, setSubscriptionTier] = useState<string>("free");
+  const [subscription, setSubscription] = useState<HeaderSubscriptionStats>(DEFAULT_SUBSCRIPTION);
   const [billingCreditPaused, setBillingCreditPaused] = useState(false);
   const [executorAddress, setExecutorAddress] = useState<string | null>(null);
   const [balanceState, setBalanceState] = useState<"loading" | "ready" | "no_wallet" | "error">(
@@ -86,7 +119,7 @@ export function AppLayout() {
           setExecutorAddress(null);
           clearNativeWei();
           setUsdCreditBalance(null);
-          setSubscriptionTier("free");
+          setSubscription(DEFAULT_SUBSCRIPTION);
           setBalanceState("error");
           return;
         }
@@ -94,10 +127,10 @@ export function AppLayout() {
           profile?: { uiDefaultChainId?: number } | null;
           wallet?: { mode: string; executorAddress: string } | null;
           billing?: { usdCreditBalance: string; creditPaused?: boolean };
-          subscription?: { tier?: string };
+          subscription?: Record<string, unknown>;
         };
         setUsdCreditBalance(me.billing?.usdCreditBalance ?? null);
-        setSubscriptionTier(me.subscription?.tier ?? "free");
+        setSubscription(parseMeSubscription(me.subscription));
         setBillingCreditPaused(me.billing?.creditPaused === true);
         const selectedChainIdRaw = me.profile?.uiDefaultChainId ?? DEFAULT_CHAIN_ID;
         const selectedChainId = isSupportedChainId(selectedChainIdRaw, supportedChainIds)
@@ -219,6 +252,14 @@ export function AppLayout() {
   }, [loadBalance]);
 
   useEffect(() => {
+    const handler = () => {
+      void loadBalance({ forceRefresh: true });
+    };
+    window.addEventListener(ME_SYNCED_EVENT, handler);
+    return () => window.removeEventListener(ME_SYNCED_EVENT, handler);
+  }, [loadBalance]);
+
+  useEffect(() => {
     const onVisible = () => {
       if (document.visibilityState === "visible") {
         void loadBalance({ forceRefresh: true });
@@ -227,6 +268,16 @@ export function AppLayout() {
     document.addEventListener("visibilitychange", onVisible);
     return () => document.removeEventListener("visibilitychange", onVisible);
   }, [loadBalance]);
+
+  const tierBadge = t(`subscription.tierBadge.${subscription.tier}`, {
+    defaultValue: subscription.tier.toUpperCase(),
+  });
+  const slotsLabel = formatSlotsLabel(subscription.slotsUsed, subscription.maxSlots);
+  const planStatsTitle = t("header.planStatsTitle", {
+    tier: tierBadge,
+    slots: slotsLabel,
+    fee: subscription.feePercent,
+  });
 
   return (
     <div className="app-shell">
@@ -256,8 +307,11 @@ export function AppLayout() {
               </Link>
             </div>
           </div>
-          <Link className="header-plan-badge" to="/billing" title={t("subscription.openBilling")}>
-            {t(`subscription.tierBadge.${subscriptionTier}`, { defaultValue: subscriptionTier.toUpperCase() })}
+          <Link className="header-plan-badge" to="/billing" title={planStatsTitle}>
+            <span className="header-plan-tier">{tierBadge}</span>
+            <span className="header-plan-stats">
+              {t("header.planStats", { slots: slotsLabel, fee: subscription.feePercent })}
+            </span>
           </Link>
         </div>
         <nav className="app-nav">

@@ -15,7 +15,9 @@
     "usdCreditsTitle": "Account credits — open billing",
     "usdCreditsAmount": "{{amount}} USD",
     "topUpButton": "Top up balance",
-    "planFree": "FREE"
+    "planFree": "FREE",
+    "planStats": "{{slots}} · {{fee}}%",
+    "planStatsTitle": "{{tier}} — {{slots}} · {{fee}}% fee"
   },
   "subscription": {
     "title": "Subscription plans",

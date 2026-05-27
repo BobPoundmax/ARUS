@@ -22,7 +22,9 @@ export type SubscriptionState = {
   expiresAt: string | null;
   autoRenew: boolean;
   feeBps: string;
+  feePercent: string;
   maxSlots: number | null;
+  slotsUsed: number;
   isActivePaid: boolean;
   plans: SubscriptionPlanCatalogEntry[];
 };

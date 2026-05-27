@@ -328,8 +328,16 @@ export async function processSubscriptionRenewals(
   return { renewed, downgraded };
 }
 
+export function feePercentFromFeeBps(feeBps: string): string {
+  const n = Number(feeBps);
+  if (!Number.isFinite(n)) return "0";
+  const pct = n / 100;
+  return Number.isInteger(pct) ? String(pct) : pct.toFixed(1).replace(/\.0$/, "");
+}
+
 export function subscriptionApiPayload(
   effective: EffectiveSubscription,
+  opts?: { slotsUsed?: number },
 ): Record<string, unknown> {
   return {
     tier: effective.tier,
@@ -337,7 +345,9 @@ export function subscriptionApiPayload(
     expiresAt: effective.expiresAt,
     autoRenew: effective.autoRenew,
     feeBps: effective.feeBps,
+    feePercent: feePercentFromFeeBps(effective.feeBps),
     maxSlots: effective.maxSlots,
+    slotsUsed: opts?.slotsUsed ?? 0,
     isActivePaid: effective.isActivePaid,
     plans: subscriptionPlanCatalog(),
   };
