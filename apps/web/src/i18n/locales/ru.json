@@ -17,6 +17,41 @@
     "topUpButton": "Пополнить баланс",
     "planFree": "FREE"
   },
+  "subscription": {
+    "title": "Тарифные планы",
+    "summary": "Комиссия платформы взимается с собранных LP-комиссий. Слоты авторебаланса ограничивают число позиций с включённой автоматизацией.",
+    "loading": "Загрузка тарифов…",
+    "loadError": "Не удалось загрузить тарифы.",
+    "currentPlan": "Текущий",
+    "subscribe": "Оформить",
+    "purchasing": "Оформление…",
+    "purchaseSuccess": "Тариф обновлён.",
+    "insufficientCredit": "Недостаточно средств на счёте. Сначала пополните баланс.",
+    "upgradeNotAllowed": "Можно только повысить тариф.",
+    "freeAlwaysAvailable": "Доступен при регистрации.",
+    "includedOnSignup": "Бесплатно при регистрации",
+    "feeOnLpFees": "{{percent}}% комиссии с LP-комиссий",
+    "slotsCount": "{{count}} слот(ов) авторебаланса",
+    "slotsUnlimited": "Неограниченно слотов авторебаланса",
+    "pricePerPeriod": "${{price}} / {{days}} дн. с внутреннего счёта",
+    "activeUntil": "{{tier}} активен до {{date}}",
+    "openBilling": "Открыть пополнение и тарифы",
+    "infoTitle": "О тарифах",
+    "infoFree": "Free — 10% комиссии с собранных LP-комиссий, 1 слот авторебаланса.",
+    "infoClub": "Club — 2% комиссии, 5 слотов — $1 за 31 день с внутреннего счёта.",
+    "infoUnlimited": "Unlimited — 1% комиссии, неограниченно слотов — $10 за 31 день с внутреннего счёта.",
+    "infoUpgradeRefund": "При повышении тарифа неиспользованные дни текущего плана возвращаются пропорционально на счёт.",
+    "tier": {
+      "free": "Free",
+      "club": "Club",
+      "unlimited": "Unlimited"
+    },
+    "tierBadge": {
+      "free": "FREE",
+      "club": "CLUB",
+      "unlimited": "UNLIMITED"
+    }
+  },
   "billing": {
     "pageTitle": "Кредиты счёта",
     "sectionTitle": "Кредиты счёта (USD)",
@@ -57,6 +92,8 @@
     "ledgerTypeCryptoDeposit": "Пополнение",
     "ledgerTypePromoSignup": "Промо-кредит",
     "ledgerTypeAdminAdjust": "Корректировка баланса",
+    "ledgerTypeSubscriptionPurchase": "Подписка",
+    "ledgerTypeSubscriptionRefund": "Возврат за подписку",
     "ledgerTypeOther": "Запись в ledger",
     "ledgerViewTx": "Открыть транзакцию"
   },
@@ -144,6 +181,7 @@
       "autoSettingsSaved": "Настройки авторебаланса сохранены.",
       "autoRebalancePkRequired": "Авторебаланс доступен только с импортированным кошельком по приватному ключу. Подключите PK-кошелёк в Настройках и повторите попытку.",
       "autoRebalanceInsufficientCredit": "Баланс USD-кредита пустой или отрицательный. Пополните в разделе Billing перед включением авторебаланса.",
+      "autoRebalanceSlotLimit": "Достигнут лимит слотов авторебаланса. Повысьте тариф на странице пополнения.",
       "billingCreditPausedBanner": "Авторебаланс приостановлен — недостаточно USD-кредита. Пополните баланс в Billing.",
       "autoRebalanceDelegationRequired": "Включите авторебаланс, подписав делегирование в кошельке (WalletConnect), или импортируйте PK-кошелёк в Настройках.",
       "autoRebalanceDelegateNotDeployed": "Делегирование для авторебаланса ещё не развёрнуто в этой сети.",
@@ -302,7 +340,11 @@
     "telegram": "Пользователь Telegram",
     "sessionWait": "Ожидание входа Telegram…",
     "sessionWaitTimeout": "Вход Telegram не завершился. Закройте мини-приложение и откройте снова.",
-    "billingOpenPage": "Кредиты и пополнение"
+    "billingOpenPage": "Кредиты и пополнение",
+    "subscriptionTitle": "Подписка",
+    "subscriptionExpires": "до {{date}}",
+    "subscriptionAutoRenew": "Автопродление тарифа",
+    "subscriptionAutoRenewSaved": "Настройка автопродления сохранена."
   },
   "errors": {
     "generic": "Что-то пошло не так"

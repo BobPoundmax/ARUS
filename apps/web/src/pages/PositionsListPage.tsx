@@ -6,7 +6,7 @@ import {
 } from "../lib/wcAutoRebalanceNetworks";
 import { resolveSuggestedAutoRebalanceTicks } from "@arus/domain";
 import { PositionPriceRangeBar } from "../components/PositionPriceRangeBar";
-import { Link, useOutletContext } from "react-router-dom";
+import { Link, useNavigate, useOutletContext } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { apiFetch, ME_SYNCED_EVENT, readApiErrorBody, SESSION_READY_EVENT } from "../lib/api";
@@ -541,6 +541,7 @@ export function PositionsListPage() {
   const { t, i18n } = useTranslation();
   const { initData } = useTelegram();
   const { chainId } = useOutletContext<OutletContext>();
+  const navigate = useNavigate();
   const [positions, setPositions] = useState<ApiPosition[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -606,6 +607,9 @@ export function PositionsListPage() {
       }
       if (msg === "wc_auto_rebalance_unavailable") {
         return t("positions.list.autoRebalanceWcDevelopment");
+      }
+      if (msg === "auto_rebalance_slot_limit") {
+        return t("positions.list.autoRebalanceSlotLimit");
       }
       return msg || t("errors.generic");
     },
@@ -973,6 +977,10 @@ export function PositionsListPage() {
           : t("positions.list.autoDisabled"),
       }));
     } catch (error) {
+      const msg = error instanceof Error ? error.message : "";
+      if (msg === "auto_rebalance_slot_limit") {
+        navigate("/billing");
+      }
       setRowMessages((prev) => ({ ...prev, [positionId]: getAutoRebalancePatchErrorMessage(error) }));
     } finally {
       setRowBusy((prev) => ({ ...prev, [positionId]: false }));
@@ -1018,6 +1026,10 @@ export function PositionsListPage() {
       setSettingsOpenId(null);
       setRowMessages((prev) => ({ ...prev, [positionId]: t("positions.list.autoSettingsSaved") }));
     } catch (error) {
+      const msg = error instanceof Error ? error.message : "";
+      if (msg === "auto_rebalance_slot_limit") {
+        navigate("/billing");
+      }
       setRowMessages((prev) => ({ ...prev, [positionId]: getAutoRebalancePatchErrorMessage(error) }));
     } finally {
       setRowBusy((prev) => ({ ...prev, [positionId]: false }));

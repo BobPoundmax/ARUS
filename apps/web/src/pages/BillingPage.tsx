@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BillingTopUpPanel } from "../components/BillingTopUpPanel";
 import { BillingLedgerPanel } from "../components/BillingLedgerPanel";
+import { SubscriptionPlansPanel } from "../components/SubscriptionPlansPanel";
 import {
   apiFetch,
   ME_SYNCED_EVENT,
@@ -72,6 +73,10 @@ export function BillingPage() {
   return (
     <div className="stack">
       <h2>{t("billing.pageTitle")}</h2>
+
+      <div className="card stack">
+        <SubscriptionPlansPanel meLoading={meLoading} onSubscriptionUpdated={refreshMe} />
+      </div>
 
       <div className="card stack">
         <div className="muted">{t("billing.sectionTitle")}</div>

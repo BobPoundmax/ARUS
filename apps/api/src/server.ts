@@ -31,12 +31,21 @@ import {
   InsufficientCreditForRebalanceError,
   type ManualFeeOperation,
 } from "./billing/platformFee.js";
+import {
+  getUserSubscriptionState,
+  subscriptionApiPayload,
+} from "./billing/subscription.js";
+import {
+  assertAutoRebalanceSlotAvailable,
+  AutoRebalanceSlotLimitError,
+} from "./billing/subscriptionSlots.js";
 import { serializeUsdRational } from "@arus/domain";
 import { createDb } from "./db/client.js";
 import { syncUserFromTelegramAuth } from "./db/syncUserFromTelegram.js";
 import { ensureBannedAtColumn } from "./db/ensureBannedAt.js";
 import { ensureTelegramUsernameColumn } from "./db/ensureTelegramUsername.js";
 import { ensureBillingCreditPausedColumn } from "./db/ensureBillingCreditPaused.js";
+import { ensureSubscriptionColumns } from "./db/ensureSubscriptionColumns.js";
 import { ensurePositionDelegationsTable } from "./db/ensurePositionDelegations.js";
 import { ensureNativeUsdRatesTable } from "./db/ensureNativeUsdRates.js";
 import { registerTelegramWebhookRoutes } from "./routes/telegramWebhook.js";
@@ -110,6 +119,7 @@ if (process.env.RUN_MIGRATIONS === "1") {
 await ensureBannedAtColumn(env.DATABASE_URL);
 await ensureTelegramUsernameColumn(env.DATABASE_URL);
 await ensureBillingCreditPausedColumn(env.DATABASE_URL);
+await ensureSubscriptionColumns(env.DATABASE_URL);
 await ensurePositionDelegationsTable(env.DATABASE_URL);
 await ensureNativeUsdRatesTable(env.DATABASE_URL);
 const db = createDb(env);
@@ -285,12 +295,14 @@ app.get("/me", { preHandler: requireUser }, async (req) => {
   const w = await getActiveWalletForUser(req.userId!);
   const pauseRefresh = await refreshBillingCreditPaused(db, req.userId!);
   const usdCreditBalance = await getUsdCreditBalance(db, req.userId!);
+  const subscription = subscriptionApiPayload(await getUserSubscriptionState(db, req.userId!));
   return {
     profile: p ?? null,
     wallet: w
       ? { mode: w.mode, executorAddress: w.executorAddress }
       : null,
     billing: { usdCreditBalance, creditPaused: pauseRefresh.paused },
+    subscription,
     features: { wcAutoRebalanceChainIds: getWcAutoRebalanceChainIds(env) },
   };
 });
@@ -1013,7 +1025,30 @@ app.patch("/positions/:id", { preHandler: requireUser }, async (req, reply) => {
   if (Object.keys(upd).length === 0) return { ok: true };
   if (upd.automation !== undefined) {
     const ar = upd.automation.autoRebalance;
+    const prevAutomationObj =
+      existing.automation && typeof existing.automation === "object"
+        ? (existing.automation as Record<string, unknown>)
+        : null;
+    const prevAr =
+      prevAutomationObj?.autoRebalance && typeof prevAutomationObj.autoRebalance === "object"
+        ? (prevAutomationObj.autoRebalance as { enabled?: boolean })
+        : null;
+    const wasEnabled = prevAr?.enabled === true;
     if (ar && typeof ar === "object" && (ar as { enabled?: boolean }).enabled === true) {
+      if (!wasEnabled) {
+        try {
+          await assertAutoRebalanceSlotAvailable(db, req.userId!, id);
+        } catch (e) {
+          if (e instanceof AutoRebalanceSlotLimitError) {
+            return reply.status(403).send({
+              error: e.code,
+              limit: e.limit,
+              current: e.current,
+            });
+          }
+          throw e;
+        }
+      }
       const wcGuardPatch = await assertWcAutoRebalanceAllowed(db, env, req.userId!, existing.chainId);
       if (!wcGuardPatch.ok) return reply.status(400).send({ error: wcGuardPatch.error });
       if (!(await userCanAutoRebalance(db, env, req.userId!, id, existing.chainId))) {

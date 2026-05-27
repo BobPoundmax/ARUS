@@ -130,6 +130,56 @@ button:not(.primary) {
   letter-spacing: 0.04em;
   color: var(--arus-muted);
   text-transform: uppercase;
+  text-decoration: none;
+}
+
+.subscription-plans-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  gap: 0.75rem;
+}
+
+.subscription-plan-card {
+  border: 1px solid var(--arus-border, rgba(255, 255, 255, 0.08));
+  border-radius: 0.5rem;
+  padding: 0.75rem;
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+}
+
+.subscription-plan-card-current {
+  border-color: var(--arus-accent, #6ea8fe);
+}
+
+.subscription-plan-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.subscription-plan-badge {
+  font-size: 0.65rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--arus-accent, #6ea8fe);
+}
+
+.subscription-plan-features {
+  margin: 0;
+  padding-left: 1rem;
+  font-size: 0.875rem;
+}
+
+.subscription-plan-note {
+  margin: 0;
+  font-size: 0.8rem;
+}
+
+.subscription-info-block {
+  border-top: 1px solid var(--arus-border, rgba(255, 255, 255, 0.08));
+  padding-top: 0.75rem;
 }
 
 .app-header-brand {

@@ -53,6 +53,7 @@ export function AppLayout() {
   const [chainId, setChainId] = useState(DEFAULT_CHAIN_ID);
   const [nativeWei, setNativeWei] = useState<string | null>(null);
   const [usdCreditBalance, setUsdCreditBalance] = useState<string | null>(null);
+  const [subscriptionTier, setSubscriptionTier] = useState<string>("free");
   const [billingCreditPaused, setBillingCreditPaused] = useState(false);
   const [executorAddress, setExecutorAddress] = useState<string | null>(null);
   const [balanceState, setBalanceState] = useState<"loading" | "ready" | "no_wallet" | "error">(
@@ -85,6 +86,7 @@ export function AppLayout() {
           setExecutorAddress(null);
           clearNativeWei();
           setUsdCreditBalance(null);
+          setSubscriptionTier("free");
           setBalanceState("error");
           return;
         }
@@ -92,8 +94,10 @@ export function AppLayout() {
           profile?: { uiDefaultChainId?: number } | null;
           wallet?: { mode: string; executorAddress: string } | null;
           billing?: { usdCreditBalance: string; creditPaused?: boolean };
+          subscription?: { tier?: string };
         };
         setUsdCreditBalance(me.billing?.usdCreditBalance ?? null);
+        setSubscriptionTier(me.subscription?.tier ?? "free");
         setBillingCreditPaused(me.billing?.creditPaused === true);
         const selectedChainIdRaw = me.profile?.uiDefaultChainId ?? DEFAULT_CHAIN_ID;
         const selectedChainId = isSupportedChainId(selectedChainIdRaw, supportedChainIds)
@@ -252,7 +256,9 @@ export function AppLayout() {
               </Link>
             </div>
           </div>
-          <span className="header-plan-badge">{t("header.planFree")}</span>
+          <Link className="header-plan-badge" to="/billing" title={t("subscription.openBilling")}>
+            {t(`subscription.tierBadge.${subscriptionTier}`, { defaultValue: subscriptionTier.toUpperCase() })}
+          </Link>
         </div>
         <nav className="app-nav">
           <div className="app-nav-left">

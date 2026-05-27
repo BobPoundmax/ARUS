@@ -1,0 +1,344 @@
+import {
+  feeBpsForTier,
+  maxSlotsForTier,
+  parseSubscriptionTier,
+  proratedRefundUsd,
+  priceUsdForTier,
+  subscriptionExpiresAtFromNow,
+  subscriptionPlanCatalog,
+  tierRank,
+  type PaidSubscriptionTier,
+  type SubscriptionTier,
+} from "@arus/domain";
+import { and, eq, inArray, lte } from "drizzle-orm";
+import type { InferSelectModel } from "drizzle-orm";
+import type { Db } from "../db/client.js";
+import { accountLedgerEntries, profiles } from "../db/schema.js";
+import type { Env } from "../lib/env.js";
+import { getUsdCreditBalance } from "./balance.js";
+
+export type SubscriptionProfile = Pick<
+  InferSelectModel<typeof profiles>,
+  | "subscriptionTier"
+  | "subscriptionExpiresAt"
+  | "subscriptionAutoRenew"
+  | "subscriptionLastPaidUsd"
+>;
+
+export type EffectiveSubscription = {
+  tier: SubscriptionTier;
+  storedTier: SubscriptionTier;
+  expiresAt: string | null;
+  autoRenew: boolean;
+  feeBps: string;
+  maxSlots: number | null;
+  isActivePaid: boolean;
+};
+
+function parseStoredTier(raw: string | null | undefined): SubscriptionTier {
+  return parseSubscriptionTier(raw) ?? "free";
+}
+
+export function getEffectiveSubscription(
+  profile: SubscriptionProfile | null | undefined,
+  now: Date = new Date(),
+): EffectiveSubscription {
+  const storedTier = parseStoredTier(profile?.subscriptionTier);
+  const expiresAtDate = profile?.subscriptionExpiresAt ?? null;
+  const expiresAt =
+    expiresAtDate && !Number.isNaN(expiresAtDate.getTime())
+      ? expiresAtDate.toISOString()
+      : null;
+  const autoRenew = profile?.subscriptionAutoRenew === true;
+
+  const paidActive =
+    storedTier !== "free" &&
+    expiresAtDate !== null &&
+    !Number.isNaN(expiresAtDate.getTime()) &&
+    expiresAtDate.getTime() > now.getTime();
+
+  const tier: SubscriptionTier = paidActive ? storedTier : "free";
+
+  return {
+    tier,
+    storedTier,
+    expiresAt: paidActive ? expiresAt : null,
+    autoRenew: paidActive ? autoRenew : false,
+    feeBps: feeBpsForTier(tier).toString(),
+    maxSlots: maxSlotsForTier(tier),
+    isActivePaid: paidActive,
+  };
+}
+
+export async function getUserSubscriptionState(
+  db: Db,
+  userId: string,
+  now: Date = new Date(),
+): Promise<EffectiveSubscription> {
+  const [profile] = await db
+    .select({
+      subscriptionTier: profiles.subscriptionTier,
+      subscriptionExpiresAt: profiles.subscriptionExpiresAt,
+      subscriptionAutoRenew: profiles.subscriptionAutoRenew,
+      subscriptionLastPaidUsd: profiles.subscriptionLastPaidUsd,
+    })
+    .from(profiles)
+    .where(eq(profiles.userId, userId))
+    .limit(1);
+  return getEffectiveSubscription(profile ?? null, now);
+}
+
+function refundAmountString(amount: number): string {
+  if (!Number.isFinite(amount) || amount <= 0) return "0";
+  return amount.toFixed(8).replace(/\.?0+$/, "") || "0";
+}
+
+function purchaseAmountString(tier: PaidSubscriptionTier): string {
+  return priceUsdForTier(tier);
+}
+
+export class InsufficientCreditForSubscriptionError extends Error {
+  readonly code = "insufficient_credit_for_subscription" as const;
+  constructor() {
+    super("insufficient_credit_for_subscription");
+  }
+}
+
+export class SubscriptionUpgradeNotAllowedError extends Error {
+  readonly code = "subscription_upgrade_not_allowed" as const;
+  constructor() {
+    super("subscription_upgrade_not_allowed");
+  }
+}
+
+export async function purchaseSubscription(
+  db: Db,
+  userId: string,
+  targetTier: PaidSubscriptionTier,
+  now: Date = new Date(),
+): Promise<EffectiveSubscription> {
+  const [profile] = await db
+    .select()
+    .from(profiles)
+    .where(eq(profiles.userId, userId))
+    .limit(1);
+
+  const effective = getEffectiveSubscription(profile ?? null, now);
+  if (tierRank(targetTier) <= tierRank(effective.tier)) {
+    throw new SubscriptionUpgradeNotAllowedError();
+  }
+
+  const priceStr = purchaseAmountString(targetTier);
+  const priceNum = Number(priceStr);
+
+  let refundNum = 0;
+  if (
+    effective.isActivePaid &&
+    profile?.subscriptionExpiresAt &&
+    profile.subscriptionLastPaidUsd
+  ) {
+    refundNum = proratedRefundUsd(
+      String(profile.subscriptionLastPaidUsd),
+      profile.subscriptionExpiresAt,
+      now,
+    );
+  }
+
+  const balance = Number(await getUsdCreditBalance(db, userId));
+  const netDebit = priceNum - refundNum;
+  if (!Number.isFinite(balance) || balance < netDebit) {
+    throw new InsufficientCreditForSubscriptionError();
+  }
+
+  const expiresAt = subscriptionExpiresAtFromNow(now);
+  const purchaseKey = `subscription:purchase:${userId}:${now.getTime()}:${targetTier}`;
+
+  await db.transaction(async (tx) => {
+    if (refundNum > 0 && effective.isActivePaid) {
+      const refundStr = refundAmountString(refundNum);
+      await tx.insert(accountLedgerEntries).values({
+        userId,
+        amount: refundStr,
+        currency: "USD_CREDIT",
+        type: "subscription_refund",
+        reference: {
+          fromTier: effective.tier,
+          toTier: targetTier,
+          reason: "upgrade_proration",
+        },
+        idempotencyKey: `${purchaseKey}:refund`,
+      });
+    }
+
+    await tx.insert(accountLedgerEntries).values({
+      userId,
+      amount: `-${priceStr}`,
+      currency: "USD_CREDIT",
+      type: "subscription_purchase",
+      reference: {
+        tier: targetTier,
+        periodDays: 31,
+        reason: "purchase",
+      },
+      idempotencyKey: `${purchaseKey}:debit`,
+    });
+
+    await tx
+      .insert(profiles)
+      .values({
+        userId,
+        subscriptionTier: targetTier,
+        subscriptionExpiresAt: expiresAt,
+        subscriptionAutoRenew: true,
+        subscriptionLastPaidUsd: priceStr,
+      })
+      .onConflictDoUpdate({
+        target: profiles.userId,
+        set: {
+          subscriptionTier: targetTier,
+          subscriptionExpiresAt: expiresAt,
+          subscriptionAutoRenew: true,
+          subscriptionLastPaidUsd: priceStr,
+        },
+      });
+  });
+
+  return getUserSubscriptionState(db, userId, now);
+}
+
+export async function setSubscriptionAutoRenew(
+  db: Db,
+  userId: string,
+  enabled: boolean,
+  now: Date = new Date(),
+): Promise<EffectiveSubscription> {
+  const effective = await getUserSubscriptionState(db, userId, now);
+  if (!effective.isActivePaid) {
+    await db
+      .insert(profiles)
+      .values({ userId, subscriptionAutoRenew: enabled })
+      .onConflictDoUpdate({
+        target: profiles.userId,
+        set: { subscriptionAutoRenew: enabled },
+      });
+    return getUserSubscriptionState(db, userId, now);
+  }
+
+  await db
+    .update(profiles)
+    .set({ subscriptionAutoRenew: enabled })
+    .where(eq(profiles.userId, userId));
+
+  return getUserSubscriptionState(db, userId, now);
+}
+
+async function downgradeToFree(db: Db, userId: string): Promise<void> {
+  await db
+    .update(profiles)
+    .set({
+      subscriptionTier: "free",
+      subscriptionExpiresAt: null,
+      subscriptionAutoRenew: false,
+      subscriptionLastPaidUsd: null,
+    })
+    .where(eq(profiles.userId, userId));
+}
+
+async function renewSubscription(
+  db: Db,
+  userId: string,
+  tier: PaidSubscriptionTier,
+  now: Date,
+): Promise<boolean> {
+  const priceStr = purchaseAmountString(tier);
+  const priceNum = Number(priceStr);
+  const balance = Number(await getUsdCreditBalance(db, userId));
+  if (!Number.isFinite(balance) || balance < priceNum) return false;
+
+  const expiresAt = subscriptionExpiresAtFromNow(now);
+  const renewKey = `subscription:renew:${userId}:${now.toISOString().slice(0, 10)}:${tier}`;
+
+  await db.transaction(async (tx) => {
+    await tx.insert(accountLedgerEntries).values({
+      userId,
+      amount: `-${priceStr}`,
+      currency: "USD_CREDIT",
+      type: "subscription_purchase",
+      reference: {
+        tier,
+        periodDays: 31,
+        reason: "auto_renew",
+      },
+      idempotencyKey: renewKey,
+    });
+
+    await tx
+      .update(profiles)
+      .set({
+        subscriptionTier: tier,
+        subscriptionExpiresAt: expiresAt,
+        subscriptionLastPaidUsd: priceStr,
+      })
+      .where(eq(profiles.userId, userId));
+  });
+
+  return true;
+}
+
+/** Process expired subscriptions: auto-renew or downgrade to Free. */
+export async function processSubscriptionRenewals(
+  db: Db,
+  env: Env,
+  now: Date = new Date(),
+): Promise<{ renewed: number; downgraded: number }> {
+  const expired = await db
+    .select({
+      userId: profiles.userId,
+      subscriptionTier: profiles.subscriptionTier,
+      subscriptionAutoRenew: profiles.subscriptionAutoRenew,
+    })
+    .from(profiles)
+    .where(
+      and(
+        lte(profiles.subscriptionExpiresAt, now),
+        inArray(profiles.subscriptionTier, ["club", "unlimited"]),
+      ),
+    );
+  let renewed = 0;
+  let downgraded = 0;
+
+  for (const row of expired) {
+    const tier = parseSubscriptionTier(row.subscriptionTier);
+    if (tier !== "club" && tier !== "unlimited") continue;
+
+    if (row.subscriptionAutoRenew) {
+      const ok = await renewSubscription(db, row.userId, tier, now);
+      if (ok) {
+        renewed += 1;
+        continue;
+      }
+    }
+
+    await downgradeToFree(db, row.userId);
+    const { enforceAutoRebalanceSlotLimits } = await import("./subscriptionSlots.js");
+    await enforceAutoRebalanceSlotLimits(db, env, row.userId);
+    downgraded += 1;
+  }
+
+  return { renewed, downgraded };
+}
+
+export function subscriptionApiPayload(
+  effective: EffectiveSubscription,
+): Record<string, unknown> {
+  return {
+    tier: effective.tier,
+    storedTier: effective.storedTier,
+    expiresAt: effective.expiresAt,
+    autoRenew: effective.autoRenew,
+    feeBps: effective.feeBps,
+    maxSlots: effective.maxSlots,
+    isActivePaid: effective.isActivePaid,
+    plans: subscriptionPlanCatalog(),
+  };
+}

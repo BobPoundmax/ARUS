@@ -3,6 +3,7 @@ import { Link, useLocation, useNavigate } from "react-router-dom";
 import { useTranslation } from "react-i18next";
 import { privateKeyToAccount } from "viem/accounts";
 import { useTelegram } from "../hooks/useTelegram";
+import { useSetSubscriptionAutoRenew, useSubscription } from "../hooks/useSubscriptionQueries";
 import {
   apiFetch,
   notifyNativeBalanceRefresh,
@@ -39,6 +40,9 @@ export function SettingsPage() {
   const [busy, setBusy] = useState(false);
   const [wcStatus, setWcStatus] = useState<string | null>(null);
   const [uiChainId, setUiChainId] = useState(8453);
+  const [subscriptionStatus, setSubscriptionStatus] = useState<string | null>(null);
+  const subQ = useSubscription(!meLoading);
+  const autoRenewM = useSetSubscriptionAutoRenew();
 
   useEffect(() => {
     if (location.hash === "#account-credits") {
@@ -278,6 +282,45 @@ export function SettingsPage() {
       <p className="muted">
         <Link to="/billing">{t("settings.billingOpenPage")}</Link>
       </p>
+
+      {(subQ.data?.isActivePaid || subQ.data?.storedTier !== "free") && subQ.data ? (
+        <div className="card stack">
+          <div className="muted">{t("settings.subscriptionTitle")}</div>
+          <p style={{ margin: 0 }}>
+            <strong>{t(`subscription.tier.${subQ.data.tier}`)}</strong>
+            {subQ.data.expiresAt ? (
+              <span className="muted">
+                {" "}
+                — {t("settings.subscriptionExpires", {
+                  date: new Date(subQ.data.expiresAt).toLocaleString(),
+                })}
+              </span>
+            ) : null}
+          </p>
+          <label style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
+            <input
+              type="checkbox"
+              checked={subQ.data.autoRenew}
+              disabled={autoRenewM.isPending || !subQ.data.isActivePaid}
+              onChange={(e) => {
+                void (async () => {
+                  setSubscriptionStatus(null);
+                  try {
+                    await autoRenewM.mutateAsync(e.target.checked);
+                    setSubscriptionStatus(t("settings.subscriptionAutoRenewSaved"));
+                  } catch (err) {
+                    setSubscriptionStatus(
+                      err instanceof Error ? err.message : t("errors.generic"),
+                    );
+                  }
+                })();
+              }}
+            />
+            <span>{t("settings.subscriptionAutoRenew")}</span>
+          </label>
+          {subscriptionStatus ? <p className="muted">{subscriptionStatus}</p> : null}
+        </div>
+      ) : null}
 
       <div className="card stack">
         <div className="muted">{t("settings.wallet")}</div>

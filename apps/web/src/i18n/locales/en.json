@@ -17,6 +17,41 @@
     "topUpButton": "Top up balance",
     "planFree": "FREE"
   },
+  "subscription": {
+    "title": "Subscription plans",
+    "summary": "Platform fee is charged on collected LP fees. Auto-rebalance slots limit how many positions can run automation at once.",
+    "loading": "Loading plans…",
+    "loadError": "Could not load subscription plans.",
+    "currentPlan": "Current",
+    "subscribe": "Subscribe",
+    "purchasing": "Subscribing…",
+    "purchaseSuccess": "Subscription updated.",
+    "insufficientCredit": "Not enough account credit. Top up your balance first.",
+    "upgradeNotAllowed": "You can only upgrade to a higher plan.",
+    "freeAlwaysAvailable": "Included when you register.",
+    "includedOnSignup": "Free on registration",
+    "feeOnLpFees": "{{percent}}% fee on LP fees",
+    "slotsCount": "{{count}} auto-rebalance slot(s)",
+    "slotsUnlimited": "Unlimited auto-rebalance slots",
+    "pricePerPeriod": "${{price}} / {{days}} days from account balance",
+    "activeUntil": "{{tier}} active until {{date}}",
+    "openBilling": "Open billing and subscription plans",
+    "infoTitle": "Plan details",
+    "infoFree": "Free — 10% fee on collected LP fees, 1 auto-rebalance slot.",
+    "infoClub": "Club — 2% fee, 5 slots — $1 per 31 days from account balance.",
+    "infoUnlimited": "Unlimited — 1% fee, unlimited slots — $10 per 31 days from account balance.",
+    "infoUpgradeRefund": "When upgrading, unused days of your current paid plan are refunded proportionally to your account balance.",
+    "tier": {
+      "free": "Free",
+      "club": "Club",
+      "unlimited": "Unlimited"
+    },
+    "tierBadge": {
+      "free": "FREE",
+      "club": "CLUB",
+      "unlimited": "UNLIMITED"
+    }
+  },
   "billing": {
     "pageTitle": "Account credits",
     "sectionTitle": "Account credits (USD)",
@@ -57,6 +92,8 @@
     "ledgerTypeCryptoDeposit": "Top-up",
     "ledgerTypePromoSignup": "Promo credit",
     "ledgerTypeAdminAdjust": "Balance adjustment",
+    "ledgerTypeSubscriptionPurchase": "Subscription",
+    "ledgerTypeSubscriptionRefund": "Subscription refund",
     "ledgerTypeOther": "Ledger entry",
     "ledgerViewTx": "View transaction"
   },
@@ -144,6 +181,7 @@
       "autoSettingsSaved": "Auto-rebalance settings saved.",
       "autoRebalancePkRequired": "Auto-rebalance requires an imported private-key wallet. Connect a PK wallet in Settings, then try again.",
       "autoRebalanceInsufficientCredit": "USD credit balance is empty or negative. Top up in Billing before enabling auto-rebalance.",
+      "autoRebalanceSlotLimit": "Auto-rebalance slot limit reached. Upgrade your plan on the Billing page.",
       "billingCreditPausedBanner": "Auto-rebalance is paused — your USD credit balance is too low. Top up in Billing.",
       "autoRebalanceDelegationRequired": "Enable auto-rebalance by signing delegation grants in your wallet (WalletConnect), or import a PK wallet in Settings.",
       "autoRebalanceDelegateNotDeployed": "Auto-rebalance delegation is not deployed on this network yet.",
@@ -301,7 +339,11 @@
     "telegram": "Telegram user",
     "sessionWait": "Waiting for Telegram sign-in…",
     "sessionWaitTimeout": "Telegram sign-in timed out. Close the mini app and open it again.",
-    "billingOpenPage": "Manage credits and top-up"
+    "billingOpenPage": "Manage credits and top-up",
+    "subscriptionTitle": "Subscription",
+    "subscriptionExpires": "expires {{date}}",
+    "subscriptionAutoRenew": "Auto-renew subscription",
+    "subscriptionAutoRenewSaved": "Auto-renew preference saved."
   },
   "errors": {
     "generic": "Something went wrong"

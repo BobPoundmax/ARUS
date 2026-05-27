@@ -15,10 +15,11 @@
 
 ## What each tick does
 
-0. **Native/USD rates** — Refresh `native_usd_rates` in Postgres for every chain that has an active auto-rebalance position (Uniswap v3 pool `slot0` via registry; see [`uniswapNativeUsdRate.ts`](../apps/api/src/billing/uniswapNativeUsdRate.ts)).
-1. **Enqueue** — For every `active` position with `automation.autoRebalance.enabled === true`, insert a `pending` `sync` job if one is not already pending (deduped).
-2. **Batch 1** — Run up to 20 pending jobs (any type): `sync` refreshes on-chain snapshot; if price is out of range beyond the buffer, enqueue a `pending` `rebalance` job.
-3. **Batch 2** — Run up to 20 **rebalance-only** pending jobs so a rebalance created in batch 1 can execute in the same tick (no extra cron wait).
+0. **Subscription renewals** — For profiles with `subscription_expires_at <= now` and tier `club` or `unlimited`: auto-renew (debit USD_CREDIT + extend 31 days) when `subscription_auto_renew` is on and balance suffices; otherwise downgrade to **Free** and disable excess auto-rebalance positions (keep highest-volume slots only). See [`subscription.ts`](../apps/api/src/billing/subscription.ts).
+1. **Native/USD rates** — Refresh `native_usd_rates` in Postgres for every chain that has an active auto-rebalance position (Uniswap v3 pool `slot0` via registry; see [`uniswapNativeUsdRate.ts`](../apps/api/src/billing/uniswapNativeUsdRate.ts)).
+2. **Enqueue** — For every `active` position with `automation.autoRebalance.enabled === true`, insert a `pending` `sync` job if one is not already pending (deduped).
+3. **Batch 1** — Run up to 20 pending jobs (any type): `sync` refreshes on-chain snapshot; if price is out of range beyond the buffer, enqueue a `pending` `rebalance` job.
+4. **Batch 2** — Run up to 20 **rebalance-only** pending jobs so a rebalance created in batch 1 can execute in the same tick (no extra cron wait).
 
 ## Auto-rebalance execution modes
 

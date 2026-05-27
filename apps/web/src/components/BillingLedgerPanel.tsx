@@ -23,6 +23,10 @@ function ledgerTypeKey(type: string): string {
       return "billing.ledgerTypePromoSignup";
     case "admin_adjust":
       return "billing.ledgerTypeAdminAdjust";
+    case "subscription_purchase":
+      return "billing.ledgerTypeSubscriptionPurchase";
+    case "subscription_refund":
+      return "billing.ledgerTypeSubscriptionRefund";
     default:
       return "billing.ledgerTypeOther";
   }

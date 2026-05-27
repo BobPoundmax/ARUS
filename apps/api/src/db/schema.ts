@@ -28,6 +28,10 @@ export const profiles = pgTable("profiles", {
   utilizationPercent: integer("utilization_percent").notNull().default(50),
   telegramChatId: bigint("telegram_chat_id", { mode: "number" }),
   billingCreditPaused: boolean("billing_credit_paused").notNull().default(false),
+  subscriptionTier: text("subscription_tier").notNull().default("free"),
+  subscriptionExpiresAt: timestamp("subscription_expires_at", { withTimezone: true }),
+  subscriptionAutoRenew: boolean("subscription_auto_renew").notNull().default(false),
+  subscriptionLastPaidUsd: numeric("subscription_last_paid_usd", { precision: 18, scale: 8 }),
 });
 
 /** mode: `wc` | `pk` */

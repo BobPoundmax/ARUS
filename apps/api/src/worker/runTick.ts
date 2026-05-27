@@ -32,6 +32,7 @@ import {
   isUserBillingCreditPaused,
   refreshBillingCreditPaused,
 } from "../billing/creditPause.js";
+import { processSubscriptionRenewals } from "../billing/subscription.js";
 import {
   notifyInsufficientCredit,
   notifyInsufficientCreditForGas,
@@ -725,6 +726,7 @@ export async function runWorkerTick(
   env: Env,
   options?: RunWorkerTickOptions,
 ): Promise<{ processed: number }> {
+  await processSubscriptionRenewals(db, env);
   const chainIdsForRates = await collectChainIdsForRateRefresh(db);
   if (chainIdsForRates.length > 0) {
     await refreshNativeUsdRates(db, env, chainIdsForRates);

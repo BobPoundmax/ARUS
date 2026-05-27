@@ -1,5 +1,4 @@
 import {
-  DEFAULT_PLATFORM_FEE_BPS,
   feesUncollectedUsdFromSync,
   initialFeeBillingSnapshot,
   parseFeeBillingSnapshot,
@@ -20,6 +19,7 @@ import type { Env } from "../lib/env.js";
 import { getTokenMetaForSync } from "../services/positionPerformanceService.js";
 import { getUsdCreditBalance } from "./balance.js";
 import { refreshBillingCreditPaused } from "./creditPause.js";
+import { getUserSubscriptionState } from "./subscription.js";
 
 export type ManualFeeOperation = "collect" | "close" | "rebalance";
 
@@ -30,16 +30,9 @@ export class InsufficientCreditForRebalanceError extends Error {
   }
 }
 
-function platformFeeBpsFromEnv(_env: Env): bigint {
-  const raw = process.env.PLATFORM_FEE_BPS;
-  if (raw === undefined || raw === "") return DEFAULT_PLATFORM_FEE_BPS;
-  try {
-    const n = BigInt(raw);
-    if (n < 0n || n > 10_000n) return DEFAULT_PLATFORM_FEE_BPS;
-    return n;
-  } catch {
-    return DEFAULT_PLATFORM_FEE_BPS;
-  }
+export async function getUserPlatformFeeBps(db: Db, userId: string): Promise<bigint> {
+  const sub = await getUserSubscriptionState(db, userId);
+  return BigInt(sub.feeBps);
 }
 
 export function usdRationalToLedgerAmount(r: UsdRational): string {
@@ -146,7 +139,7 @@ export async function applyExternalCollectFeeIfNeeded(
     syncedAt: string;
   },
 ): Promise<ApplyExternalCollectResult> {
-  const rateBps = platformFeeBpsFromEnv(env);
+  const rateBps = await getUserPlatformFeeBps(db, params.userId);
   const newUncollected = computeUncollectedUsd(params.chainId, params.syncSnapshot);
   const billing = feeBillingFromAutomation(params.automation);
   let automation = params.automation;
@@ -230,7 +223,7 @@ export async function applyManualActionFee(
     syncedAt?: string;
   },
 ): Promise<ApplyManualActionFeeResult> {
-  const rateBps = platformFeeBpsFromEnv(env);
+  const rateBps = await getUserPlatformFeeBps(db, params.userId);
   const syncRecord =
     params.automation.syncSnapshot && typeof params.automation.syncSnapshot === "object"
       ? (params.automation.syncSnapshot as Record<string, unknown>)

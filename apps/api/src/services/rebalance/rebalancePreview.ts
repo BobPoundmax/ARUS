@@ -9,7 +9,8 @@ import type { Env } from "../../lib/env.js";
 import type { Db } from "../../db/client.js";
 import { getUsdCreditBalance } from "../../billing/balance.js";
 import { computeUncollectedUsd } from "../../billing/platformFee.js";
-import { DEFAULT_PLATFORM_FEE_BPS, platformFeeUsd, usdRationalToNumber } from "@arus/domain";
+import { getUserPlatformFeeBps } from "../../billing/platformFee.js";
+import { platformFeeUsd, usdRationalToNumber } from "@arus/domain";
 import type { InferSelectModel } from "drizzle-orm";
 import type { positions, wallets } from "../../db/schema.js";
 
@@ -31,18 +32,6 @@ export type RebalancePreviewDto = {
   usdCreditBalance: string | null;
   estimatedFeeUsd: string | null;
 };
-
-function platformFeeBpsFromEnv(): bigint {
-  const raw = process.env.PLATFORM_FEE_BPS;
-  if (raw === undefined || raw === "") return DEFAULT_PLATFORM_FEE_BPS;
-  try {
-    const n = BigInt(raw);
-    if (n < 0n || n > 10_000n) return DEFAULT_PLATFORM_FEE_BPS;
-    return n;
-  } catch {
-    return DEFAULT_PLATFORM_FEE_BPS;
-  }
-}
 
 export async function buildRebalancePreview(
   db: Db,
@@ -70,9 +59,10 @@ export async function buildRebalancePreview(
 
   const usdCreditBalance = await getUsdCreditBalance(db, userId);
   const uncollected = computeUncollectedUsd(p.chainId, syncSnapshot);
+  const rateBps = await getUserPlatformFeeBps(db, userId);
   const fee =
     uncollected !== null
-      ? platformFeeUsd(uncollected, platformFeeBpsFromEnv())
+      ? platformFeeUsd(uncollected, rateBps)
       : null;
 
   let txCount = 1;

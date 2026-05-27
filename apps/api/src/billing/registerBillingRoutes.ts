@@ -6,6 +6,14 @@ import type { Db } from "../db/client.js";
 import { accountLedgerEntries, depositIntents } from "../db/schema.js";
 import type { Env } from "../lib/env.js";
 import { refreshBillingCreditPaused } from "./creditPause.js";
+import {
+  InsufficientCreditForSubscriptionError,
+  purchaseSubscription,
+  setSubscriptionAutoRenew,
+  subscriptionApiPayload,
+  SubscriptionUpgradeNotAllowedError,
+  getUserSubscriptionState,
+} from "./subscription.js";
 import { isBillingConfigured } from "./billingEnv.js";
 import { getBillingCurrencyOptions, invalidateBillingCurrencyOptionsCache } from "./currencyOptions.js";
 import { resolveEffectiveMinTopUpUsdForPayCurrency } from "./effectiveMinTopUpUsd.js";
@@ -39,6 +47,38 @@ export function registerBillingRoutes(
   },
 ): void {
   const { db, env, requireUser } = opts;
+
+  app.get("/billing/subscription", { preHandler: requireUser }, async (req) => {
+    const effective = await getUserSubscriptionState(db, req.userId!);
+    return subscriptionApiPayload(effective);
+  });
+
+  app.post("/billing/subscription/purchase", { preHandler: requireUser }, async (req, reply) => {
+    const parsed = z
+      .object({ tier: z.enum(["club", "unlimited"]) })
+      .safeParse(req.body);
+    if (!parsed.success) return reply.status(400).send({ error: "invalid_body" });
+    try {
+      const effective = await purchaseSubscription(db, req.userId!, parsed.data.tier);
+      await refreshBillingCreditPaused(db, req.userId!);
+      return subscriptionApiPayload(effective);
+    } catch (e) {
+      if (e instanceof InsufficientCreditForSubscriptionError) {
+        return reply.status(402).send({ error: e.code });
+      }
+      if (e instanceof SubscriptionUpgradeNotAllowedError) {
+        return reply.status(400).send({ error: e.code });
+      }
+      throw e;
+    }
+  });
+
+  app.patch("/billing/subscription", { preHandler: requireUser }, async (req, reply) => {
+    const parsed = z.object({ autoRenew: z.boolean() }).safeParse(req.body);
+    if (!parsed.success) return reply.status(400).send({ error: "invalid_body" });
+    const effective = await setSubscriptionAutoRenew(db, req.userId!, parsed.data.autoRenew);
+    return subscriptionApiPayload(effective);
+  });
 
   app.get("/billing/ledger", { preHandler: requireUser }, async (req, reply) => {
     const parsed = ledgerQuerySchema.safeParse(req.query);
