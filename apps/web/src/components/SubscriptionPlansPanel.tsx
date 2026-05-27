@@ -3,11 +3,12 @@ import { useTranslation } from "react-i18next";
 import {
   tierRank,
   usePurchaseSubscription,
+  useSetSubscriptionAutoRenew,
   useSubscription,
   type SubscriptionPlanCatalogEntry,
   type SubscriptionTier,
 } from "../hooks/useSubscriptionQueries";
-import { formatUsdCreditBalanceFixed8dp } from "../lib/billingFormat";
+import { formatUsdCreditHeader2dp } from "../lib/billingFormat";
 
 type SubscriptionPlansPanelProps = {
   meLoading?: boolean;
@@ -27,17 +28,33 @@ function PlanCard({
   plan,
   currentTier,
   busy,
+  isActivePaid,
+  autoRenew,
+  expiresAt,
+  autoRenewBusy,
   onPurchase,
+  onAutoRenewChange,
+  onCancel,
 }: {
   plan: SubscriptionPlanCatalogEntry;
   currentTier: SubscriptionTier;
   busy: boolean;
+  isActivePaid: boolean;
+  autoRenew: boolean;
+  expiresAt: string | null;
+  autoRenewBusy: boolean;
   onPurchase: (tier: "club" | "unlimited") => void;
+  onAutoRenewChange: (enabled: boolean) => void;
+  onCancel: () => void;
 }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const isCurrent = plan.tier === currentTier;
   const isPaid = plan.tier === "club" || plan.tier === "unlimited";
   const canUpgrade = isPaid && tierRank(plan.tier) > tierRank(currentTier);
+  const showPaidActions = isCurrent && isPaid && isActivePaid;
+  const expiresLabel = expiresAt
+    ? new Date(expiresAt).toLocaleString(i18n.language)
+    : null;
 
   return (
     <div className={`subscription-plan-card${isCurrent ? " subscription-plan-card-current" : ""}`}>
@@ -51,7 +68,7 @@ function PlanCard({
         {plan.priceUsd !== null ? (
           <li>
             {t("subscription.pricePerPeriod", {
-              price: formatUsdCreditBalanceFixed8dp(plan.priceUsd),
+              price: formatUsdCreditHeader2dp(plan.priceUsd),
               days: plan.periodDays,
             })}
           </li>
@@ -69,6 +86,31 @@ function PlanCard({
           {busy ? t("subscription.purchasing") : t("subscription.subscribe")}
         </button>
       ) : null}
+      {showPaidActions ? (
+        <div className="subscription-plan-card-actions">
+          <label className="subscription-plan-auto-renew">
+            <input
+              type="checkbox"
+              checked={autoRenew}
+              disabled={autoRenewBusy}
+              onChange={(e) => onAutoRenewChange(e.target.checked)}
+            />
+            <span>{t("subscription.autoRenew")}</span>
+          </label>
+          {autoRenew ? (
+            <button
+              type="button"
+              className="subscription-plan-cancel"
+              disabled={autoRenewBusy}
+              onClick={onCancel}
+            >
+              {t("subscription.cancelSubscription")}
+            </button>
+          ) : expiresLabel ? (
+            <p className="muted subscription-plan-note">{t("subscription.willNotRenew", { date: expiresLabel })}</p>
+          ) : null}
+        </div>
+      ) : null}
       {isCurrent && plan.tier === "free" ? (
         <p className="muted subscription-plan-note">{t("subscription.freeAlwaysAvailable")}</p>
       ) : null}
@@ -80,6 +122,7 @@ export function SubscriptionPlansPanel({ meLoading = false, onSubscriptionUpdate
   const { t, i18n } = useTranslation();
   const subQ = useSubscription(!meLoading);
   const purchaseM = usePurchaseSubscription();
+  const autoRenewM = useSetSubscriptionAutoRenew();
   const [status, setStatus] = useState<string | null>(null);
 
   async function handlePurchase(tier: "club" | "unlimited") {
@@ -97,6 +140,34 @@ export function SubscriptionPlansPanel({ meLoading = false, onSubscriptionUpdate
       } else {
         setStatus(msg);
       }
+    }
+  }
+
+  async function handleAutoRenewChange(enabled: boolean) {
+    setStatus(null);
+    try {
+      await autoRenewM.mutateAsync(enabled);
+      onSubscriptionUpdated?.();
+      setStatus(t("subscription.autoRenewSaved"));
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : t("errors.generic"));
+    }
+  }
+
+  async function handleCancel() {
+    const sub = subQ.data;
+    if (!sub?.expiresAt) return;
+
+    const date = new Date(sub.expiresAt).toLocaleString(i18n.language);
+    if (!window.confirm(t("subscription.cancelConfirm", { date }))) return;
+
+    setStatus(null);
+    try {
+      await autoRenewM.mutateAsync(false);
+      onSubscriptionUpdated?.();
+      setStatus(t("subscription.cancelSuccess"));
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : t("errors.generic"));
     }
   }
 
@@ -133,7 +204,17 @@ export function SubscriptionPlansPanel({ meLoading = false, onSubscriptionUpdate
                 plan={plan}
                 currentTier={sub.tier}
                 busy={purchaseM.isPending}
+                isActivePaid={sub.isActivePaid}
+                autoRenew={sub.autoRenew}
+                expiresAt={sub.expiresAt}
+                autoRenewBusy={autoRenewM.isPending}
                 onPurchase={handlePurchase}
+                onAutoRenewChange={(enabled) => {
+                  void handleAutoRenewChange(enabled);
+                }}
+                onCancel={() => {
+                  void handleCancel();
+                }}
               />
             ))}
           </div>

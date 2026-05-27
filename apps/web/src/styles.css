@@ -193,6 +193,24 @@ button:not(.primary) {
   font-size: 0.8rem;
 }
 
+.subscription-plan-card-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 0.5rem;
+  margin-top: 0.25rem;
+}
+
+.subscription-plan-auto-renew {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  font-size: 0.875rem;
+}
+
+.subscription-plan-cancel {
+  font-size: 0.875rem;
+}
+
 .subscription-info-block {
   border-top: 1px solid var(--arus-border, rgba(255, 255, 255, 0.08));
   padding-top: 0.75rem;
