@@ -69,9 +69,18 @@ Or wait for Render Cron.
 2. `DELETE /positions/{id}/delegation` should revoke DB row (and best-effort on-chain `revokeDelegation`).
 3. Optionally revoke NPM operator and ERC20 allowances in wallet.
 
+## 7. Gas billing (USD credit)
+
+After a successful WC delegate rebalance:
+
+1. `GET /billing/ledger` (or Billing page → **Recent activity**) shows `relayer_gas_rebalance` debit(s).
+2. Each entry references `txHash` and `chainId` (8453); amount is negative USD credit.
+3. `GET /me` → `billing.usdCreditBalance` decreased by gas cost at pool native/USD rate.
+
 ## Pass criteria
 
 - [ ] Delegation confirm succeeds on Base
 - [ ] `PATCH` auto-rebalance `enabled: true` succeeds with WC only (no PK)
 - [ ] Worker does not log `wc_delegation_required` when delegation active
 - [ ] Relayer-paid txs appear on delegate contract when rebalance runs
+- [ ] `relayer_gas_rebalance` ledger debit after rebalance; balance updated on `/me`
