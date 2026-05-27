@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { useTranslation } from "react-i18next";
 import { BillingTopUpPanel } from "../components/BillingTopUpPanel";
+import { BillingLedgerPanel } from "../components/BillingLedgerPanel";
 import {
   apiFetch,
   ME_SYNCED_EVENT,
@@ -8,6 +9,7 @@ import {
   SESSION_READY_EVENT,
 } from "../lib/api";
 import { formatUsdCreditBalanceFixed8dp } from "../lib/billingFormat";
+import { useBillingLedger } from "../hooks/useBillingQueries";
 import { writeCachedPkWallet } from "../lib/walletCache";
 
 type MeWallet = { mode: string; executorAddress: string } | null;
@@ -19,6 +21,8 @@ export function BillingPage() {
   const [meLoading, setMeLoading] = useState(true);
   const [usdCreditBalance, setUsdCreditBalance] = useState<string | null>(null);
   const [uiChainId, setUiChainId] = useState(8453);
+  const ledgerQ = useBillingLedger(20, !meLoading);
+  const refetchLedger = ledgerQ.refetch;
 
   const refreshMe = useCallback(async () => {
     setMeLoading(true);
@@ -55,6 +59,7 @@ export function BillingPage() {
   useEffect(() => {
     const handler = () => {
       void refreshMe();
+      void refetchLedger();
     };
     window.addEventListener(SESSION_READY_EVENT, handler);
     window.addEventListener(ME_SYNCED_EVENT, handler);
@@ -62,7 +67,7 @@ export function BillingPage() {
       window.removeEventListener(SESSION_READY_EVENT, handler);
       window.removeEventListener(ME_SYNCED_EVENT, handler);
     };
-  }, [refreshMe]);
+  }, [refreshMe, refetchLedger]);
 
   return (
     <div className="stack">
@@ -82,6 +87,12 @@ export function BillingPage() {
         </p>
         <BillingTopUpPanel uiChainId={uiChainId} meLoading={meLoading} onBalanceUpdated={refreshMe} />
       </div>
+
+      <BillingLedgerPanel
+        entries={ledgerQ.data ?? []}
+        loading={ledgerQ.isLoading}
+        error={ledgerQ.isError}
+      />
     </div>
   );
 }

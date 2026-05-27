@@ -8,6 +8,15 @@ const BILLING_GC_MS = 30 * 60 * 1000;
 export const billingQueryKeys = {
   currencyOptions: ["billing", "currency-options"] as const,
   minTopUp: (payCurrency: string) => ["billing", "min-top-up", payCurrency] as const,
+  ledger: (limit: number) => ["billing", "ledger", limit] as const,
+};
+
+export type BillingLedgerEntry = {
+  id: string;
+  amount: string;
+  type: string;
+  reference: Record<string, unknown>;
+  createdAt: string;
 };
 
 async function authorizedFetch(path: string, init?: RequestInit): Promise<Response> {
@@ -67,6 +76,25 @@ export function useBillingMinTopUpUsd(payCurrency: string, enabled = true) {
     staleTime: BILLING_STALE_MS,
     gcTime: BILLING_GC_MS,
     enabled: enabled && pay.length > 0,
+  });
+}
+
+export async function fetchBillingLedger(limit = 20): Promise<BillingLedgerEntry[]> {
+  const res = await authorizedFetch(`/billing/ledger?limit=${limit}`);
+  if (!res.ok) {
+    throw new Error(await readApiErrorBody(res));
+  }
+  const data = (await res.json()) as { entries?: BillingLedgerEntry[] };
+  return Array.isArray(data.entries) ? data.entries : [];
+}
+
+export function useBillingLedger(limit = 20, enabled = true) {
+  return useQuery({
+    queryKey: billingQueryKeys.ledger(limit),
+    queryFn: () => fetchBillingLedger(limit),
+    staleTime: 60_000,
+    gcTime: BILLING_GC_MS,
+    enabled,
   });
 }
 
