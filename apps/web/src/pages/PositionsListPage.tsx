@@ -1,4 +1,9 @@
 import { useAllRegistryTokens, useRegistryNetworks, resolveTokenFromMap } from "../hooks/useRegistry";
+import { useWcAutoRebalanceFeatures } from "../hooks/useWcAutoRebalanceFeatures";
+import {
+  networkNameForChainId,
+  networkNamesForChainIds,
+} from "../lib/wcAutoRebalanceNetworks";
 import { resolveSuggestedAutoRebalanceTicks } from "@arus/domain";
 import { PositionPriceRangeBar } from "../components/PositionPriceRangeBar";
 import { Link, useOutletContext } from "react-router-dom";
@@ -564,8 +569,8 @@ export function PositionsListPage() {
   const statusFilterRef = useRef<HTMLDivElement | null>(null);
   const [expandedClosedIds, setExpandedClosedIds] = useState<Record<string, boolean>>({});
   const [priceQuoteInvertedById, setPriceQuoteInvertedById] = useState<Record<string, boolean>>({});
-  const [walletMode, setWalletMode] = useState<"wc" | "pk" | null>(null);
-  const [wcAutoRebalanceChainIds, setWcAutoRebalanceChainIds] = useState<number[]>([]);
+  const { walletMode, wcAutoRebalanceChainIds, isWcAutoRebalanceAvailable } =
+    useWcAutoRebalanceFeatures();
   const autoSyncStateRef = useRef<{ chainId: number | null; at: number }>({
     chainId: null,
     at: 0,
@@ -607,25 +612,16 @@ export function PositionsListPage() {
     [t],
   );
 
-  useEffect(() => {
-    void (async () => {
-      try {
-        const res = await apiFetch("/me");
-        if (!res.ok) return;
-        const data = (await res.json()) as {
-          wallet?: { mode: string } | null;
-          features?: { wcAutoRebalanceChainIds?: number[] };
-        };
-        const mode = data.wallet?.mode;
-        if (mode === "wc" || mode === "pk") setWalletMode(mode);
-        else setWalletMode(null);
-        const ids = data.features?.wcAutoRebalanceChainIds;
-        setWcAutoRebalanceChainIds(Array.isArray(ids) ? ids : []);
-      } catch {
-        setWalletMode(null);
-      }
-    })();
-  }, []);
+  const wcChainBlockedForView =
+    walletMode === "wc" && !isWcAutoRebalanceAvailable(chainId);
+  const supportedNetworkNames = useMemo(
+    () => networkNamesForChainIds(wcAutoRebalanceChainIds, registryNetworks),
+    [wcAutoRebalanceChainIds, registryNetworks],
+  );
+  const currentNetworkName = useMemo(
+    () => networkNameForChainId(chainId, registryNetworks),
+    [chainId, registryNetworks],
+  );
 
   const reloadList = useCallback(async () => {
     setLoading(true);
@@ -942,7 +938,7 @@ export function PositionsListPage() {
       const nextEnabled = !auto.enabled;
 
       if (nextEnabled && walletMode === "wc") {
-        if (!wcAutoRebalanceChainIds.includes(position.chainId)) {
+        if (!isWcAutoRebalanceAvailable(position.chainId)) {
           setRowMessages((prev) => ({
             ...prev,
             [positionId]: t("positions.list.autoRebalanceWcDevelopment"),
@@ -1120,9 +1116,14 @@ export function PositionsListPage() {
         </div>
       </div>
       {listMessage ? <p className="muted">{listMessage}</p> : null}
-      {walletMode === "wc" && wcAutoRebalanceChainIds.length === 0 ? (
+      {wcChainBlockedForView ? (
         <p className="muted" style={{ marginBottom: "0.75rem" }}>
-          {t("positions.list.autoRebalanceWcDevelopmentBanner")}
+          {wcAutoRebalanceChainIds.length === 0
+            ? t("positions.list.autoRebalanceWcNoneBanner")
+            : t("positions.list.autoRebalanceWcNetworkBanner", {
+                network: currentNetworkName,
+                supported: supportedNetworkNames,
+              })}
         </p>
       ) : null}
       {loading ? (
@@ -1234,7 +1235,7 @@ export function PositionsListPage() {
             const autoEnabled = auto.enabled;
             const isBusy = Boolean(rowBusy[p.id]) || refreshing;
             const wcAutoBlocked =
-              walletMode === "wc" && !wcAutoRebalanceChainIds.includes(p.chainId);
+              walletMode === "wc" && !isWcAutoRebalanceAvailable(p.chainId);
             const message = rowMessages[p.id];
             const isSettingsOpen = settingsOpenId === p.id;
             const dotLabel =
@@ -1416,6 +1417,11 @@ export function PositionsListPage() {
                       {t("positions.list.autoRebalanceSettings")}
                     </button>
                   </div>
+                ) : null}
+                {!isClosedRow && wcAutoBlocked && !autoEnabled ? (
+                  <p className="muted" style={{ margin: "0.25rem 0 0", fontSize: "0.85rem" }}>
+                    {t("positions.list.autoRebalanceWcRowHint")}
+                  </p>
                 ) : null}
 
                 {isClosedRow && closedExpanded ? (
