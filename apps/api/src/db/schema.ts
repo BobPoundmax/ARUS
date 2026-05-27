@@ -32,6 +32,7 @@ export const profiles = pgTable("profiles", {
   subscriptionExpiresAt: timestamp("subscription_expires_at", { withTimezone: true }),
   subscriptionAutoRenew: boolean("subscription_auto_renew").notNull().default(false),
   subscriptionLastPaidUsd: numeric("subscription_last_paid_usd", { precision: 18, scale: 8 }),
+  subscriptionRenewalTier: text("subscription_renewal_tier"),
 });
 
 /** mode: `wc` | `pk` */

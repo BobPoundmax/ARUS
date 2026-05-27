@@ -21,6 +21,8 @@ export type SubscriptionState = {
   storedTier: SubscriptionTier;
   expiresAt: string | null;
   autoRenew: boolean;
+  renewalTier: SubscriptionTier | null;
+  scheduledChange: boolean;
   feeBps: string;
   feePercent: string;
   maxSlots: number | null;
@@ -85,6 +87,44 @@ export function useSetSubscriptionAutoRenew() {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ autoRenew }),
+      });
+      if (!res.ok) {
+        throw new Error(await readApiErrorBody(res));
+      }
+      return (await res.json()) as SubscriptionState;
+    },
+    onSuccess: (data) => {
+      queryClient.setQueryData(subscriptionQueryKeys.subscription, data);
+    },
+  });
+}
+
+export function useScheduleSubscriptionDowngrade() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (tier: "club" | "free") => {
+      const res = await authorizedFetch("/billing/subscription/schedule", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ tier }),
+      });
+      if (!res.ok) {
+        throw new Error(await readApiErrorBody(res));
+      }
+      return (await res.json()) as SubscriptionState;
+    },
+    onSuccess: (data) => {
+      queryClient.setQueryData(subscriptionQueryKeys.subscription, data);
+    },
+  });
+}
+
+export function useClearSubscriptionSchedule() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async () => {
+      const res = await authorizedFetch("/billing/subscription/schedule", {
+        method: "DELETE",
       });
       if (!res.ok) {
         throw new Error(await readApiErrorBody(res));

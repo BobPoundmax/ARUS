@@ -1,7 +1,9 @@
 import { describe, expect, it } from "vitest";
 import {
   comparePositionVolume,
+  isDowngrade,
   isSlotLimitExceeded,
+  priceUsdForRenewalTier,
   proratedRefundUsd,
   remainingSubscriptionDays,
   tierRank,
@@ -12,6 +14,19 @@ describe("subscriptionPlans", () => {
   it("tierRank orders free < club < unlimited", () => {
     expect(tierRank("free")).toBeLessThan(tierRank("club"));
     expect(tierRank("club")).toBeLessThan(tierRank("unlimited"));
+  });
+
+  it("isDowngrade detects lower target tiers", () => {
+    expect(isDowngrade("unlimited", "club")).toBe(true);
+    expect(isDowngrade("unlimited", "free")).toBe(true);
+    expect(isDowngrade("club", "free")).toBe(true);
+    expect(isDowngrade("club", "unlimited")).toBe(false);
+    expect(isDowngrade("free", "club")).toBe(false);
+  });
+
+  it("priceUsdForRenewalTier returns zero for free", () => {
+    expect(priceUsdForRenewalTier("free")).toBe("0");
+    expect(priceUsdForRenewalTier("club")).toBe("1");
   });
 
   it("isSlotLimitExceeded respects tier caps", () => {

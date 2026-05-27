@@ -297,6 +297,14 @@ export function SettingsPage() {
               </span>
             ) : null}
           </p>
+          {subQ.data.scheduledChange && subQ.data.renewalTier && subQ.data.expiresAt ? (
+            <p className="muted" style={{ margin: 0, fontSize: "0.875rem" }}>
+              {t("subscription.scheduledChangeBadge", {
+                tier: t(`subscription.tier.${subQ.data.renewalTier}`),
+                date: new Date(subQ.data.expiresAt).toLocaleString(),
+              })}
+            </p>
+          ) : null}
           <label style={{ display: "flex", alignItems: "center", gap: "0.5rem" }}>
             <input
               type="checkbox"

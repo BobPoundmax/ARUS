@@ -42,6 +42,16 @@ export function tierRank(tier: SubscriptionTier): number {
   }
 }
 
+export function isDowngrade(from: SubscriptionTier, to: SubscriptionTier): boolean {
+  return tierRank(to) < tierRank(from);
+}
+
+/** Price charged at renewal; free tier is zero. */
+export function priceUsdForRenewalTier(tier: SubscriptionTier): string {
+  if (tier === "free") return "0";
+  return priceUsdForTier(tier);
+}
+
 export function maxSlotsForTier(tier: SubscriptionTier): number | null {
   return TIER_CONFIG[tier].maxSlots;
 }

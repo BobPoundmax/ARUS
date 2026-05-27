@@ -8,9 +8,13 @@ import type { Env } from "../lib/env.js";
 import { refreshBillingCreditPaused } from "./creditPause.js";
 import {
   InsufficientCreditForSubscriptionError,
+  clearSubscriptionSchedule,
   purchaseSubscription,
+  scheduleSubscriptionDowngrade,
   setSubscriptionAutoRenew,
   subscriptionApiPayload,
+  SubscriptionNotActiveError,
+  SubscriptionScheduleNotAllowedError,
   SubscriptionUpgradeNotAllowedError,
   getUserSubscriptionState,
 } from "./subscription.js";
@@ -84,6 +88,37 @@ export function registerBillingRoutes(
     if (!parsed.success) return reply.status(400).send({ error: "invalid_body" });
     const effective = await setSubscriptionAutoRenew(db, req.userId!, parsed.data.autoRenew);
     return subscriptionResponse(req.userId!, effective);
+  });
+
+  app.post("/billing/subscription/schedule", { preHandler: requireUser }, async (req, reply) => {
+    const parsed = z
+      .object({ tier: z.enum(["club", "free"]) })
+      .safeParse(req.body);
+    if (!parsed.success) return reply.status(400).send({ error: "invalid_body" });
+    try {
+      const effective = await scheduleSubscriptionDowngrade(db, req.userId!, parsed.data.tier);
+      return subscriptionResponse(req.userId!, effective);
+    } catch (e) {
+      if (e instanceof SubscriptionNotActiveError) {
+        return reply.status(400).send({ error: e.code });
+      }
+      if (e instanceof SubscriptionScheduleNotAllowedError) {
+        return reply.status(400).send({ error: e.code });
+      }
+      throw e;
+    }
+  });
+
+  app.delete("/billing/subscription/schedule", { preHandler: requireUser }, async (req, reply) => {
+    try {
+      const effective = await clearSubscriptionSchedule(db, req.userId!);
+      return subscriptionResponse(req.userId!, effective);
+    } catch (e) {
+      if (e instanceof SubscriptionNotActiveError) {
+        return reply.status(400).send({ error: e.code });
+      }
+      throw e;
+    }
   });
 
   app.get("/billing/ledger", { preHandler: requireUser }, async (req, reply) => {

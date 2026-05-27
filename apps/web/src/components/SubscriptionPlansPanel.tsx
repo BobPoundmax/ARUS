@@ -2,7 +2,9 @@ import { useState } from "react";
 import { useTranslation } from "react-i18next";
 import {
   tierRank,
+  useClearSubscriptionSchedule,
   usePurchaseSubscription,
+  useScheduleSubscriptionDowngrade,
   useSetSubscriptionAutoRenew,
   useSubscription,
   type SubscriptionPlanCatalogEntry,
@@ -27,23 +29,33 @@ function slotsLabel(t: (key: string, opts?: Record<string, unknown>) => string, 
 function PlanCard({
   plan,
   currentTier,
+  storedTier,
+  renewalTier,
+  scheduledChange,
   busy,
   isActivePaid,
   autoRenew,
   expiresAt,
   autoRenewBusy,
   onPurchase,
+  onScheduleDowngrade,
+  onClearSchedule,
   onAutoRenewChange,
   onCancel,
 }: {
   plan: SubscriptionPlanCatalogEntry;
   currentTier: SubscriptionTier;
+  storedTier: SubscriptionTier;
+  renewalTier: SubscriptionTier | null;
+  scheduledChange: boolean;
   busy: boolean;
   isActivePaid: boolean;
   autoRenew: boolean;
   expiresAt: string | null;
   autoRenewBusy: boolean;
   onPurchase: (tier: "club" | "unlimited") => void;
+  onScheduleDowngrade: (tier: "club" | "free") => void;
+  onClearSchedule: () => void;
   onAutoRenewChange: (enabled: boolean) => void;
   onCancel: () => void;
 }) {
@@ -51,6 +63,9 @@ function PlanCard({
   const isCurrent = plan.tier === currentTier;
   const isPaid = plan.tier === "club" || plan.tier === "unlimited";
   const canUpgrade = isPaid && tierRank(plan.tier) > tierRank(currentTier);
+  const canScheduleDowngrade =
+    isActivePaid && tierRank(plan.tier) < tierRank(storedTier);
+  const isScheduledTarget = scheduledChange && renewalTier === plan.tier;
   const showPaidActions = isCurrent && isPaid && isActivePaid;
   const expiresLabel = expiresAt
     ? new Date(expiresAt).toLocaleString(i18n.language)
@@ -62,6 +77,14 @@ function PlanCard({
         <strong>{t(tierLabelKey(plan.tier))}</strong>
         {isCurrent ? <span className="subscription-plan-badge">{t("subscription.currentPlan")}</span> : null}
       </div>
+      {isCurrent && scheduledChange && renewalTier && expiresLabel ? (
+        <p className="muted subscription-plan-note">
+          {t("subscription.scheduledChangeBadge", {
+            tier: t(tierLabelKey(renewalTier)),
+            date: expiresLabel,
+          })}
+        </p>
+      ) : null}
       <ul className="subscription-plan-features">
         <li>{t("subscription.feeOnLpFees", { percent: plan.feePercent })}</li>
         <li>{slotsLabel(t, plan.maxSlots)}</li>
@@ -83,7 +106,26 @@ function PlanCard({
           disabled={busy}
           onClick={() => onPurchase(plan.tier as "club" | "unlimited")}
         >
-          {busy ? t("subscription.purchasing") : t("subscription.subscribe")}
+          {busy ? t("subscription.purchasing") : t("subscription.upgrade")}
+        </button>
+      ) : null}
+      {canScheduleDowngrade && isScheduledTarget ? (
+        <button
+          type="button"
+          className="subscription-plan-cancel"
+          disabled={busy}
+          onClick={onClearSchedule}
+        >
+          {t("subscription.cancelScheduledChange")}
+        </button>
+      ) : null}
+      {canScheduleDowngrade && !isScheduledTarget ? (
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => onScheduleDowngrade(plan.tier as "club" | "free")}
+        >
+          {t("subscription.switchOnRenewal")}
         </button>
       ) : null}
       {showPaidActions ? (
@@ -122,10 +164,34 @@ export function SubscriptionPlansPanel({ meLoading = false, onSubscriptionUpdate
   const { t, i18n } = useTranslation();
   const subQ = useSubscription(!meLoading);
   const purchaseM = usePurchaseSubscription();
+  const scheduleM = useScheduleSubscriptionDowngrade();
+  const clearScheduleM = useClearSubscriptionSchedule();
   const autoRenewM = useSetSubscriptionAutoRenew();
   const [status, setStatus] = useState<string | null>(null);
 
+  const busy =
+    purchaseM.isPending ||
+    scheduleM.isPending ||
+    clearScheduleM.isPending ||
+    autoRenewM.isPending;
+
   async function handlePurchase(tier: "club" | "unlimited") {
+    const sub = subQ.data;
+    if (sub?.isActivePaid && sub.expiresAt) {
+      const plan = sub.plans.find((p) => p.tier === tier);
+      const price = plan?.priceUsd ? formatUsdCreditHeader2dp(plan.priceUsd) : "";
+      if (
+        !window.confirm(
+          t("subscription.upgradeConfirm", {
+            tier: t(tierLabelKey(tier)),
+            price,
+          }),
+        )
+      ) {
+        return;
+      }
+    }
+
     setStatus(null);
     try {
       await purchaseM.mutateAsync(tier);
@@ -140,6 +206,58 @@ export function SubscriptionPlansPanel({ meLoading = false, onSubscriptionUpdate
       } else {
         setStatus(msg);
       }
+    }
+  }
+
+  async function handleScheduleDowngrade(tier: "club" | "free") {
+    const sub = subQ.data;
+    if (!sub?.expiresAt) return;
+
+    const date = new Date(sub.expiresAt).toLocaleString(i18n.language);
+    const plan = sub.plans.find((p) => p.tier === tier);
+    const price =
+      tier === "free" || !plan?.priceUsd
+        ? t("subscription.switchOnRenewalFreePrice")
+        : formatUsdCreditHeader2dp(plan.priceUsd);
+
+    if (
+      !window.confirm(
+        t("subscription.switchOnRenewalConfirm", {
+          currentTier: t(tierLabelKey(sub.tier)),
+          targetTier: t(tierLabelKey(tier)),
+          date,
+          price,
+        }),
+      )
+    ) {
+      return;
+    }
+
+    setStatus(null);
+    try {
+      await scheduleM.mutateAsync(tier);
+      onSubscriptionUpdated?.();
+      setStatus(t("subscription.scheduleSuccess"));
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : t("errors.generic");
+      if (msg === "subscription_schedule_not_allowed") {
+        setStatus(t("subscription.scheduleNotAllowed"));
+      } else if (msg === "subscription_not_active") {
+        setStatus(t("subscription.scheduleNotActive"));
+      } else {
+        setStatus(msg);
+      }
+    }
+  }
+
+  async function handleClearSchedule() {
+    setStatus(null);
+    try {
+      await clearScheduleM.mutateAsync();
+      onSubscriptionUpdated?.();
+      setStatus(t("subscription.clearScheduleSuccess"));
+    } catch (e) {
+      setStatus(e instanceof Error ? e.message : t("errors.generic"));
     }
   }
 
@@ -203,12 +321,21 @@ export function SubscriptionPlansPanel({ meLoading = false, onSubscriptionUpdate
                 key={plan.tier}
                 plan={plan}
                 currentTier={sub.tier}
-                busy={purchaseM.isPending}
+                storedTier={sub.storedTier}
+                renewalTier={sub.renewalTier}
+                scheduledChange={sub.scheduledChange}
+                busy={busy}
                 isActivePaid={sub.isActivePaid}
                 autoRenew={sub.autoRenew}
                 expiresAt={sub.expiresAt}
                 autoRenewBusy={autoRenewM.isPending}
                 onPurchase={handlePurchase}
+                onScheduleDowngrade={(tier) => {
+                  void handleScheduleDowngrade(tier);
+                }}
+                onClearSchedule={() => {
+                  void handleClearSchedule();
+                }}
                 onAutoRenewChange={(enabled) => {
                   void handleAutoRenewChange(enabled);
                 }}
@@ -226,6 +353,7 @@ export function SubscriptionPlansPanel({ meLoading = false, onSubscriptionUpdate
               <li>{t("subscription.infoClub")}</li>
               <li>{t("subscription.infoUnlimited")}</li>
               <li>{t("subscription.infoUpgradeRefund")}</li>
+              <li>{t("subscription.infoDowngradeOnRenewal")}</li>
             </ul>
           </div>
         </>

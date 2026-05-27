@@ -1,10 +1,16 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { isSlotLimitExceeded, proratedRefundUsd, tierRank } from "@arus/domain";
+import { isDowngrade, isSlotLimitExceeded, proratedRefundUsd, tierRank } from "@arus/domain";
 
 test("tierRank validates upgrade path", () => {
   assert.ok(tierRank("club") > tierRank("free"));
   assert.ok(tierRank("unlimited") > tierRank("club"));
+});
+
+test("isDowngrade validates schedule targets", () => {
+  assert.equal(isDowngrade("unlimited", "club"), true);
+  assert.equal(isDowngrade("club", "free"), true);
+  assert.equal(isDowngrade("club", "unlimited"), false);
 });
 
 test("isSlotLimitExceeded for free tier allows one slot", () => {
