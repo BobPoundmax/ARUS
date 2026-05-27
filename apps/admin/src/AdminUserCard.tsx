@@ -4,6 +4,23 @@ import type { AdminUserRow } from "./types";
 
 const ENC_PREVIEW_LEN = 24;
 
+function formatDate(iso: string): string {
+  const d = Date.parse(iso);
+  if (Number.isNaN(d)) return iso;
+  return new Date(d).toLocaleDateString();
+}
+
+function formatNativeEth(wei: string | null): string {
+  if (!wei) return "—";
+  try {
+    const eth = Number(BigInt(wei)) / 1e18;
+    if (!Number.isFinite(eth)) return "—";
+    return eth.toLocaleString(undefined, { maximumFractionDigits: 6 });
+  } catch {
+    return "—";
+  }
+}
+
 function shortAddress(addr: string): string {
   if (addr.length <= 14) return addr;
   return `${addr.slice(0, 6)}…${addr.slice(-4)}`;
@@ -84,8 +101,21 @@ export function AdminUserCard({
 
       <div className="admin-user-fields">
         <div className="admin-kv-row">
+          <span className="admin-kv-label">Registered</span>
+          <span className="admin-kv-value">{formatDate(user.createdAt)}</span>
+        </div>
+        <div className="admin-kv-row">
           <span className="admin-kv-label">Credits</span>
           <span className="admin-kv-value">{user.usdCreditBalance}</span>
+        </div>
+        <div className="admin-kv-row">
+          <span className="admin-kv-label">Native (ETH)</span>
+          <span className="admin-kv-value">
+            {formatNativeEth(user.walletNativeWei)}
+            {user.walletNativeChainId ? (
+              <span className="admin-user-card-subtitle"> · chain {user.walletNativeChainId}</span>
+            ) : null}
+          </span>
         </div>
         <div className="admin-kv-row">
           <span className="admin-kv-label">Auto positions</span>

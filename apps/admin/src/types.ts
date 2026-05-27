@@ -3,13 +3,23 @@ export type AdminUserRow = {
   telegramId: number;
   telegramUsername: string | null;
   bannedAt: string | null;
+  createdAt: string;
   usdCreditBalance: string;
   automatedPositionCount: number;
+  walletNativeWei: string | null;
+  walletNativeChainId: number | null;
   wallet: {
     mode: string;
     executorAddress: string;
     encPayload: string | null;
   } | null;
+};
+
+export type AdminUsersListResponse = {
+  users: AdminUserRow[];
+  total: number;
+  limit: number;
+  offset: number;
 };
 
 export type ChainHistorySegment = {
@@ -62,3 +72,25 @@ export type LedgerEntry = {
   reference: Record<string, unknown>;
   createdAt: string;
 };
+
+export type AdminUsersFilters = {
+  search: string;
+  createdFrom: string;
+  createdTo: string;
+  creditsMin: string;
+  creditsMax: string;
+  nativeMin: string;
+  nativeMax: string;
+};
+
+export const EMPTY_ADMIN_USERS_FILTERS: AdminUsersFilters = {
+  search: "",
+  createdFrom: "",
+  createdTo: "",
+  creditsMin: "",
+  creditsMax: "",
+  nativeMin: "",
+  nativeMax: "",
+};
+
+export const ADMIN_USERS_PAGE_SIZE = 10;
