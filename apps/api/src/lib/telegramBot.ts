@@ -13,11 +13,11 @@ export type SendTelegramMessageParams = {
 
 export type SendTelegramMessageResult = { ok: true } | { ok: false; error: string };
 
-export async function sendTelegramMessage(
-  env: Env,
+export async function sendTelegramMessageWithToken(
+  botToken: string,
   params: SendTelegramMessageParams,
 ): Promise<SendTelegramMessageResult> {
-  const url = `https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`;
+  const url = `https://api.telegram.org/bot${botToken}/sendMessage`;
   const body: Record<string, unknown> = {
     chat_id: params.chatId,
     text: params.text,
@@ -41,9 +41,20 @@ export async function sendTelegramMessage(
   }
 }
 
-export function webAppOpenKeyboard(tmaUrl: string, locale: BotLocale): TelegramInlineKeyboard {
+export async function sendTelegramMessage(
+  env: Env,
+  params: SendTelegramMessageParams,
+): Promise<SendTelegramMessageResult> {
+  return sendTelegramMessageWithToken(env.TELEGRAM_BOT_TOKEN, params);
+}
+
+export function webAppOpenKeyboard(
+  tmaUrl: string,
+  locale: BotLocale,
+  buttonLabel?: string,
+): TelegramInlineKeyboard {
   return {
-    inline_keyboard: [[{ text: openAppButtonLabel(locale), web_app: { url: tmaUrl } }]],
+    inline_keyboard: [[{ text: buttonLabel ?? openAppButtonLabel(locale), web_app: { url: tmaUrl } }]],
   };
 }
 

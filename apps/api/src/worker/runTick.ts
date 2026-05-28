@@ -650,6 +650,7 @@ async function processOnePendingBatch(
             chainId: pDone.chainId,
             nftTokenId: pDone.nftTokenId,
             txHash: lastTxHash,
+            automation: pDone.automation,
           });
         }
         const pauseAfter = await refreshBillingCreditPaused(db, job.userId);

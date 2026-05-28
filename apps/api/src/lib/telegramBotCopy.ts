@@ -1,3 +1,9 @@
+import {
+  chainDisplayName,
+  formatClosedSegmentBlock,
+  type ClosedSegmentDisplay,
+} from "./telegramRebalanceDisplay.js";
+
 export type BotLocale = "en" | "ru";
 
 export function normalizeBotLocale(locale: string | null | undefined): BotLocale {
@@ -46,16 +52,24 @@ export function welcomeMessage(locale: BotLocale): string {
 
 export function rebalanceSuccessMessage(
   locale: BotLocale,
-  params: { label: string; chainId: number; nftTokenId: string; txHash?: string },
+  params: {
+    label: string;
+    chainId: number;
+    nftTokenId: string;
+    txHash?: string;
+    closedSegment?: ClosedSegmentDisplay | null;
+  },
 ): string {
   const label = params.label;
-  const chain = String(params.chainId);
+  const chain = chainDisplayName(params.chainId);
   const nft = params.nftTokenId;
   const txLine = params.txHash ? `\nTx: ${params.txHash}` : "";
+  const closedBlock =
+    params.closedSegment != null ? formatClosedSegmentBlock(locale, params.closedSegment) : "";
   if (locale === "ru") {
-    return `Авторебаланс выполнен успешно.\nПозиция: ${label}\nСеть: ${chain}\nNFT: ${nft}${txLine}`;
+    return `Авторебаланс выполнен успешно.\nПозиция: ${label}\nСеть: ${chain}\nNFT: ${nft}${txLine}${closedBlock}`;
   }
-  return `Auto-rebalance completed successfully.\nPosition: ${label}\nChain: ${chain}\nNFT: ${nft}${txLine}`;
+  return `Auto-rebalance completed successfully.\nPosition: ${label}\nChain: ${chain}\nNFT: ${nft}${txLine}${closedBlock}`;
 }
 
 export function insufficientCreditMessage(locale: BotLocale): string {

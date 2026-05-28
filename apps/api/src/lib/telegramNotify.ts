@@ -9,6 +9,7 @@ import {
   rebalanceSuccessMessage,
   type BotLocale,
 } from "./telegramBotCopy.js";
+import { extractLastClosedSegment } from "./telegramRebalanceDisplay.js";
 import { resolveTmaPublicUrl, sendTelegramMessage, webAppOpenKeyboard } from "./telegramBot.js";
 
 export type TelegramNotifyContext = {
@@ -62,16 +63,19 @@ export async function notifyRebalanceSuccess(
     chainId: number;
     nftTokenId: string;
     txHash?: string;
+    automation?: unknown;
   },
 ): Promise<void> {
   const ctx = await getTelegramNotifyContext(db, params.userId);
   if (!ctx) return;
   const label = params.label?.trim() || `#${params.nftTokenId}`;
+  const closedSegment = extractLastClosedSegment(params.automation);
   const text = rebalanceSuccessMessage(ctx.locale, {
     label,
     chainId: params.chainId,
     nftTokenId: params.nftTokenId,
     txHash: params.txHash,
+    closedSegment,
   });
   await sendToUser(env, ctx, params.userId, text);
 }

@@ -49,6 +49,7 @@ import { ensureBillingCreditPausedColumn } from "./db/ensureBillingCreditPaused.
 import { ensureSubscriptionColumns } from "./db/ensureSubscriptionColumns.js";
 import { ensurePositionDelegationsTable } from "./db/ensurePositionDelegations.js";
 import { ensureNativeUsdRatesTable } from "./db/ensureNativeUsdRates.js";
+import { registerAdminTelegramWebhookRoutes } from "./routes/adminTelegramWebhook.js";
 import { registerTelegramWebhookRoutes } from "./routes/telegramWebhook.js";
 import { loadEnv } from "./lib/env.js";
 import { PROD_CORS_ORIGINS } from "./lib/prodOrigins.js";
@@ -262,6 +263,7 @@ const cookieOpts = {
 const requireAdmin = makeRequireAdmin();
 registerAdminRoutes(app, { db, env, requireUser, requireAdmin, cookieOpts });
 registerTelegramWebhookRoutes(app, { db, env });
+registerAdminTelegramWebhookRoutes(app, { db, env });
 
 app.get("/health", async () => ({ ok: true, service: "arus-api" }));
 

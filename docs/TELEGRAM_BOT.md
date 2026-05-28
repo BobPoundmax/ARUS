@@ -88,6 +88,44 @@ If both allowlists are empty, every operator gets **403** `admin_forbidden` and 
 
 Check in [@BotFather](https://t.me/BotFather) → your bot → **Menu Button** / Web App URL.
 
+### Admin bot chat (`/start` + Open admin panel button)
+
+When `ADMIN_TELEGRAM_BOT_TOKEN` is **different** from `TELEGRAM_BOT_TOKEN`, the API registers a separate webhook for the admin bot only.
+
+1. On the **API Web Service** env:
+   - `ADMIN_TELEGRAM_BOT_TOKEN` — admin bot token from BotFather
+   - `ADMIN_TELEGRAM_WEBHOOK_SECRET` — optional; if unset, `TELEGRAM_WEBHOOK_SECRET` is used
+   - `ADMIN_TMA_PUBLIC_URL` — optional; defaults to the `admin` origin in `CORS_ORIGIN` or `https://telegram-mini-admin.onrender.com`
+
+2. **Redeploy** the API. Logs should show `Admin Telegram webhook route active at POST /telegram/admin/webhook/...`.
+
+3. Register the webhook **with the admin bot token** (not `@arus_pool_bot`):
+
+```bash
+curl -sS -X POST "https://api.telegram.org/bot<ADMIN_TELEGRAM_BOT_TOKEN>/setWebhook" \
+  -H "Content-Type: application/json" \
+  -d "{\"url\":\"https://arus-api-7tzm.onrender.com/telegram/admin/webhook/<SECRET>\"}"
+```
+
+   PowerShell:
+
+```powershell
+$token = "<ADMIN_TELEGRAM_BOT_TOKEN>"
+$secret = "<ADMIN_TELEGRAM_WEBHOOK_SECRET or TELEGRAM_WEBHOOK_SECRET>"
+$body = @{ url = "https://arus-api-7tzm.onrender.com/telegram/admin/webhook/$secret" } | ConvertTo-Json
+Invoke-RestMethod -Method Post -Uri "https://api.telegram.org/bot$token/setWebhook" -ContentType "application/json" -Body $body
+```
+
+4. Verify:
+
+```bash
+curl -sS "https://api.telegram.org/bot<ADMIN_TELEGRAM_BOT_TOKEN>/getWebhookInfo"
+```
+
+Implementation: `apps/api/src/routes/adminTelegramWebhook.ts`, welcome copy in `apps/api/src/lib/adminTelegramBotCopy.ts`.
+
+If `ADMIN_TELEGRAM_BOT_TOKEN` equals `TELEGRAM_BOT_TOKEN`, the admin webhook is not registered — use the main bot `/start` flow instead.
+
 ### Restore admin access
 
 1. On Render → **arus-api** → **Environment**, add (or import from [`scripts/render-admin-env.snippet.env`](../scripts/render-admin-env.snippet.env)):
