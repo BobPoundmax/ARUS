@@ -8,11 +8,22 @@ const __dirname = path.dirname(fileURLToPath(import.meta.url));
 // Load env from Render Secret File locations + local dev paths. dotenv does NOT override
 // already-set process.env, so dashboard env vars (when present) still take precedence.
 const envCandidates = [
-  "/etc/secrets/.env", // Render Secret File stable absolute path (always mounted here)
   path.join(process.cwd(), ".env"), // service working directory (Render also mirrors secret file here)
   path.join(__dirname, "../../../.env"), // repo root relative to dist/server.js (local dev)
   path.join(__dirname, "../../../.env.local"),
 ];
+// Render Secret Files mount at /etc/secrets/<filename> with an arbitrary name (e.g. "arus-api.env").
+// Load every *.env there so the file works regardless of its exact name.
+try {
+  const secretsDir = "/etc/secrets";
+  if (fs.existsSync(secretsDir)) {
+    for (const f of fs.readdirSync(secretsDir)) {
+      if (f.endsWith(".env")) envCandidates.unshift(path.join(secretsDir, f));
+    }
+  }
+} catch {
+  // ignore: /etc/secrets not present (e.g. local dev)
+}
 for (const candidate of envCandidates) {
   dotenv.config({ path: candidate });
 }
