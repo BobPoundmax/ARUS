@@ -9,6 +9,7 @@ import { saveAdminTelegramChatId } from "../lib/adminTelegramNotify.js";
 import { isAdminOperator } from "../admin/isAdminOperator.js";
 import { normalizeBotLocale } from "../lib/telegramBotCopy.js";
 import { syncUserFromTelegramAuth } from "../db/syncUserFromTelegram.js";
+import { debugSessionLog } from "../lib/debugSessionLog.js";
 
 type TelegramUpdate = {
   message?: {
@@ -31,16 +32,26 @@ export function registerAdminTelegramWebhookRoutes(
 ): void {
   const { db, env } = deps;
   const adminToken = getAdminTelegramBotToken(env);
-  if (adminToken === env.TELEGRAM_BOT_TOKEN) {
+  const tokensEqual = adminToken === env.TELEGRAM_BOT_TOKEN;
+  const secret =
+    process.env.ADMIN_TELEGRAM_WEBHOOK_SECRET?.trim() ?? process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
+  const hasSecret = !!secret;
+
+  debugSessionLog(
+    "adminTelegramWebhook.ts:register",
+    "admin_webhook_registration",
+    { tokensEqual, hasSecret, routeWillRegister: !tokensEqual && hasSecret },
+    "A",
+  );
+
+  if (tokensEqual) {
     app.log.info(
       "Admin Telegram webhook skipped — ADMIN_TELEGRAM_BOT_TOKEN equals TELEGRAM_BOT_TOKEN (use main bot /start).",
     );
     return;
   }
 
-  const secret =
-    process.env.ADMIN_TELEGRAM_WEBHOOK_SECRET?.trim() ?? process.env.TELEGRAM_WEBHOOK_SECRET?.trim();
-  if (!secret) {
+  if (!hasSecret) {
     app.log.warn(
       "ADMIN_TELEGRAM_WEBHOOK_SECRET and TELEGRAM_WEBHOOK_SECRET are unset — admin bot /start is disabled. " +
         "Set a secret on the API Web Service, redeploy, then call setWebhook for the admin bot (see docs/TELEGRAM_BOT.md).",
@@ -60,6 +71,19 @@ export function registerAdminTelegramWebhookRoutes(
     const messageText = msg?.text;
     const startCmd = isStartCommand(messageText);
 
+    debugSessionLog(
+      "adminTelegramWebhook.ts:handler",
+      "webhook_update_received",
+      {
+        hasMessage: !!msg,
+        startCmd,
+        hasFromId: !!fromId,
+        hasChatId: chatId !== undefined,
+        messageTextPrefix: messageText?.slice(0, 16) ?? null,
+      },
+      "C",
+    );
+
     req.log.info(
       {
         hasMessage: !!msg,
@@ -72,10 +96,17 @@ export function registerAdminTelegramWebhookRoutes(
     );
 
     if (!fromId || chatId === undefined) {
+      debugSessionLog(
+        "adminTelegramWebhook.ts:handler",
+        "early_exit_missing_ids",
+        { hasFromId: !!fromId, hasChatId: chatId !== undefined },
+        "C",
+      );
       return reply.status(200).send({ ok: true });
     }
 
     if (!startCmd) {
+      debugSessionLog("adminTelegramWebhook.ts:handler", "early_exit_not_start", { startCmd }, "C");
       return reply.status(200).send({ ok: true });
     }
 
@@ -101,6 +132,12 @@ export function registerAdminTelegramWebhookRoutes(
 
     const botLocale = normalizeBotLocale(locale);
     const result = await sendAdminWelcomeToChat(env, { chatId, locale: botLocale });
+    debugSessionLog(
+      "adminTelegramWebhook.ts:handler",
+      "welcome_send_result",
+      { sendOk: result.ok, error: result.ok ? null : result.error },
+      "D",
+    );
     req.log.info(
       { sendOk: result.ok, error: result.ok ? null : result.error },
       "admin_telegram_webhook_welcome_sent",

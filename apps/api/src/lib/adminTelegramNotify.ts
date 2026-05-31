@@ -11,6 +11,7 @@ import type { Env } from "./env.js";
 import { getAdminTelegramBotToken } from "./env.js";
 import { normalizeBotLocale, type BotLocale } from "./telegramBotCopy.js";
 import { sendTelegramMessageWithToken } from "./telegramBot.js";
+import { debugSessionLog } from "./debugSessionLog.js";
 
 export type AdminNotifyTarget = {
   telegramId: number;
@@ -112,9 +113,22 @@ export async function notifyAdminsNewUser(
     createdAt: Date;
   },
 ): Promise<void> {
-  if (!isAdminBotNotifyEnabled(env)) return;
+  const enabled = isAdminBotNotifyEnabled(env);
+  debugSessionLog(
+    "adminTelegramNotify.ts:notifyAdminsNewUser",
+    "notify_new_user_entry",
+    { enabled },
+    "E",
+  );
+  if (!enabled) return;
 
   const targets = await getAdminNotifyTargets(db, env);
+  debugSessionLog(
+    "adminTelegramNotify.ts:notifyAdminsNewUser",
+    "notify_targets",
+    { targetCount: targets.length },
+    "E",
+  );
   if (targets.length === 0) return;
 
   const createdAt = params.createdAt.toISOString();
@@ -130,6 +144,12 @@ export async function notifyAdminsNewUser(
       text,
     });
     if (!result.ok) {
+      debugSessionLog(
+        "adminTelegramNotify.ts:notifyAdminsNewUser",
+        "notify_send_failed",
+        { error: result.error },
+        "E",
+      );
       console.warn("[admin-telegram] new_user notify failed", {
         telegramId: target.telegramId,
         error: result.error,

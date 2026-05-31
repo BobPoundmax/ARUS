@@ -8,6 +8,7 @@ import {
   webAppOpenKeyboard,
   type SendTelegramMessageResult,
 } from "./telegramBot.js";
+import { debugSessionLog } from "./debugSessionLog.js";
 
 export function resolveAdminTmaPublicUrl(env: Env): string | null {
   const explicit = process.env.ADMIN_TMA_PUBLIC_URL?.trim();
@@ -32,6 +33,13 @@ export async function sendAdminWelcomeToChat(
   const buttonLabel = adminOpenAppButtonLabel(params.locale);
   const replyMarkup = tmaUrl ? webAppOpenKeyboard(tmaUrl, params.locale, buttonLabel) : undefined;
 
+  debugSessionLog(
+    "adminTelegramBot.ts:sendAdminWelcomeToChat",
+    "send_welcome_attempt",
+    { hasTmaUrl: !!tmaUrl, hasReplyMarkup: !!replyMarkup },
+    "D",
+  );
+
   let result = await sendTelegramMessageWithToken(botToken, {
     chatId: params.chatId,
     text,
@@ -40,5 +48,11 @@ export async function sendAdminWelcomeToChat(
   if (!result.ok && replyMarkup) {
     result = await sendTelegramMessageWithToken(botToken, { chatId: params.chatId, text });
   }
+  debugSessionLog(
+    "adminTelegramBot.ts:sendAdminWelcomeToChat",
+    "send_welcome_result",
+    { ok: result.ok, error: result.ok ? null : result.error },
+    "D",
+  );
   return result;
 }
