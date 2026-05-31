@@ -1,11 +1,49 @@
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import fs from "node:fs";
 import dotenv from "dotenv";
 import Fastify from "fastify";
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
-dotenv.config({ path: path.join(__dirname, "../../../.env") });
-dotenv.config({ path: path.join(__dirname, "../../../.env.local") });
+// Load env from Render Secret File locations + local dev paths. dotenv does NOT override
+// already-set process.env, so dashboard env vars (when present) still take precedence.
+const envCandidates = [
+  "/etc/secrets/.env", // Render Secret File stable absolute path (always mounted here)
+  path.join(process.cwd(), ".env"), // service working directory (Render also mirrors secret file here)
+  path.join(__dirname, "../../../.env"), // repo root relative to dist/server.js (local dev)
+  path.join(__dirname, "../../../.env.local"),
+];
+for (const candidate of envCandidates) {
+  dotenv.config({ path: candidate });
+}
+
+// #region agent log (debug-189593) — env source diagnostics, key names + booleans only, NO secret values
+{
+  const requiredKeys = [
+    "TELEGRAM_BOT_TOKEN",
+    "DATABASE_URL",
+    "JWT_SECRET",
+    "PK_ENCRYPTION_KEY",
+    "INTERNAL_WORKER_SECRET",
+  ];
+  const envFileExists: Record<string, boolean> = {};
+  for (const candidate of envCandidates) envFileExists[candidate] = fs.existsSync(candidate);
+  const requiredPresent: Record<string, boolean> = {};
+  for (const k of requiredKeys) {
+    const v = process.env[k];
+    requiredPresent[k] = typeof v === "string" && v.length > 0;
+  }
+  console.error(
+    `[DEBUG-189593] ${JSON.stringify({
+      hypothesisId: "A",
+      location: "server.ts:env-load",
+      cwd: process.cwd(),
+      envFileExists,
+      requiredPresent,
+    })}`,
+  );
+}
+// #endregion
 
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
