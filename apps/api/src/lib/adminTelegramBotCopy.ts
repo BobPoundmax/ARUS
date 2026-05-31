@@ -26,3 +26,66 @@ export function adminWelcomeMessage(locale: BotLocale): string {
 export function adminOpenAppButtonLabel(locale: BotLocale): string {
   return locale === "ru" ? "Открыть админ-панель" : "Open admin panel";
 }
+
+export function adminNewUserNotifyMessage(
+  locale: BotLocale,
+  params: {
+    telegramId: number;
+    telegramUsername: string | null;
+    userId: string;
+    createdAt: string;
+  },
+): string {
+  const handle = params.telegramUsername ? `@${params.telegramUsername}` : "—";
+  if (locale === "ru") {
+    return [
+      "Новый пользователь ARUS",
+      "",
+      `Telegram: ${handle} (id ${params.telegramId})`,
+      `User ID: ${params.userId}`,
+      `Регистрация: ${params.createdAt}`,
+    ].join("\n");
+  }
+  return [
+    "New ARUS user",
+    "",
+    `Telegram: ${handle} (id ${params.telegramId})`,
+    `User ID: ${params.userId}`,
+    `Registered: ${params.createdAt}`,
+  ].join("\n");
+}
+
+export function adminDepositNotifyMessage(
+  locale: BotLocale,
+  params: {
+    telegramId: number;
+    telegramUsername: string | null;
+    userId: string;
+    amountUsd: string;
+  },
+): string {
+  const handle = params.telegramUsername ? `@${params.telegramUsername}` : "—";
+  const amount = formatNotifyUsd(params.amountUsd);
+  if (locale === "ru") {
+    return [
+      "Пополнение баланса",
+      "",
+      `Пользователь: ${handle} (id ${params.telegramId})`,
+      `User ID: ${params.userId}`,
+      `Зачислено: +${amount} USD credit`,
+    ].join("\n");
+  }
+  return [
+    "Balance top-up",
+    "",
+    `User: ${handle} (id ${params.telegramId})`,
+    `User ID: ${params.userId}`,
+    `Credited: +${amount} USD credit`,
+  ].join("\n");
+}
+
+function formatNotifyUsd(amount: string): string {
+  const n = Number(amount);
+  if (!Number.isFinite(n)) return amount;
+  return n.toFixed(2);
+}

@@ -5,6 +5,8 @@ import { profiles } from "../db/schema.js";
 import type { Env } from "../lib/env.js";
 import { getAdminTelegramBotToken } from "../lib/env.js";
 import { sendAdminWelcomeToChat } from "../lib/adminTelegramBot.js";
+import { saveAdminTelegramChatId } from "../lib/adminTelegramNotify.js";
+import { isAdminOperator } from "../admin/isAdminOperator.js";
 import { normalizeBotLocale } from "../lib/telegramBotCopy.js";
 import { syncUserFromTelegramAuth } from "../db/syncUserFromTelegram.js";
 
@@ -91,6 +93,10 @@ export function registerAdminTelegramWebhookRoutes(
         .where(eq(profiles.userId, sync.userId))
         .limit(1);
       locale = p?.locale ?? "en";
+    }
+
+    if (isAdminOperator(env, { id: fromId, username: msg.from?.username })) {
+      await saveAdminTelegramChatId(db, env, { id: fromId, username: msg.from?.username }, chatId);
     }
 
     const botLocale = normalizeBotLocale(locale);

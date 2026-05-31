@@ -126,6 +126,23 @@ Implementation: `apps/api/src/routes/adminTelegramWebhook.ts`, welcome copy in `
 
 If `ADMIN_TELEGRAM_BOT_TOKEN` equals `TELEGRAM_BOT_TOKEN`, the admin webhook is not registered — use the main bot `/start` flow instead.
 
+### Admin bot operator notifications
+
+When the admin bot uses a **dedicated token**, operators on the allowlist receive Telegram messages in the **admin bot chat** (not `@arus_pool_bot`):
+
+| Event | When |
+|-------|------|
+| New user | First registration (`POST /auth/telegram` or `/start` on the main bot with a new `users` row) |
+| Balance top-up | NOWPayments IPN `payment_status === finished` (first credit per payment) |
+
+Requirements:
+
+- Operator must send **`/start`** in the admin bot at least once (stores `profiles.admin_telegram_chat_id`).
+- Allowlist entries are deduplicated by **Telegram user ID**: if you are listed under both `ADMIN_ALLOWED_TELEGRAM_IDS` and `ADMIN_ALLOWED_TELEGRAM_USERNAMES`, you receive **one** message, not two.
+- Username-only allowlist entries are resolved via `users.telegram_username` when a matching row exists.
+
+Implementation: `apps/api/src/lib/adminTelegramNotify.ts`, recipients in `apps/api/src/admin/adminOperatorRecipients.ts`.
+
 ### Restore admin access
 
 1. On Render → **arus-api** → **Environment**, add (or import from [`scripts/render-admin-env.snippet.env`](../scripts/render-admin-env.snippet.env)):

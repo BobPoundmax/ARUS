@@ -1,7 +1,8 @@
 import type { FastifyInstance } from "fastify";
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
-import { profiles } from "../db/schema.js";
+import { profiles, users } from "../db/schema.js";
+import { notifyAdminsNewUser } from "../lib/adminTelegramNotify.js";
 import type { Env } from "../lib/env.js";
 import { normalizeBotLocale } from "../lib/telegramBotCopy.js";
 import { sendWelcomeToChat } from "../lib/telegramBot.js";
@@ -71,6 +72,29 @@ export function registerTelegramWebhookRoutes(
     });
 
     await saveTelegramChatIdForTelegramUser(db, fromId, chatId);
+
+    if (sync.ok && sync.isNew) {
+      const newUserId = sync.userId;
+      void db
+        .select({
+          telegramId: users.telegramId,
+          telegramUsername: users.telegramUsername,
+          createdAt: users.createdAt,
+        })
+        .from(users)
+        .where(eq(users.id, newUserId))
+        .limit(1)
+        .then(([u]) => {
+          if (!u) return;
+          return notifyAdminsNewUser(env, db, {
+            userId: newUserId,
+            telegramId: Number(u.telegramId),
+            telegramUsername: u.telegramUsername,
+            createdAt: u.createdAt,
+          });
+        })
+        .catch((e) => req.log.warn({ err: e, userId: newUserId }, "admin_notify_new_user_failed"));
+    }
 
     if (!startCmd) {
       return reply.status(200).send({ ok: true });

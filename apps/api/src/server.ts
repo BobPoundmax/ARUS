@@ -45,12 +45,14 @@ import { createDb } from "./db/client.js";
 import { syncUserFromTelegramAuth } from "./db/syncUserFromTelegram.js";
 import { ensureBannedAtColumn } from "./db/ensureBannedAt.js";
 import { ensureTelegramUsernameColumn } from "./db/ensureTelegramUsername.js";
+import { ensureAdminTelegramChatIdColumn } from "./db/ensureAdminTelegramChatId.js";
 import { ensureBillingCreditPausedColumn } from "./db/ensureBillingCreditPaused.js";
 import { ensureSubscriptionColumns } from "./db/ensureSubscriptionColumns.js";
 import { ensurePositionDelegationsTable } from "./db/ensurePositionDelegations.js";
 import { ensureNativeUsdRatesTable } from "./db/ensureNativeUsdRates.js";
 import { registerAdminTelegramWebhookRoutes } from "./routes/adminTelegramWebhook.js";
 import { registerTelegramWebhookRoutes } from "./routes/telegramWebhook.js";
+import { notifyAdminsNewUser } from "./lib/adminTelegramNotify.js";
 import { loadEnv } from "./lib/env.js";
 import { PROD_CORS_ORIGINS } from "./lib/prodOrigins.js";
 import { signSession } from "./lib/jwt.js";
@@ -121,6 +123,7 @@ if (process.env.RUN_MIGRATIONS === "1") {
 await ensureBannedAtColumn(env.DATABASE_URL);
 await ensureTelegramUsernameColumn(env.DATABASE_URL);
 await ensureBillingCreditPausedColumn(env.DATABASE_URL);
+await ensureAdminTelegramChatIdColumn(env.DATABASE_URL);
 await ensureSubscriptionColumns(env.DATABASE_URL);
 await ensurePositionDelegationsTable(env.DATABASE_URL);
 await ensureNativeUsdRatesTable(env.DATABASE_URL);
@@ -285,8 +288,30 @@ app.post("/auth/telegram", async (req, reply) => {
   if (!sync.ok) {
     return reply.status(403).send({ error: "access_restricted" });
   }
-  const { userId } = sync;
+  const { userId, isNew } = sync;
   await db.insert(profiles).values({ userId }).onConflictDoNothing();
+
+  if (isNew) {
+    void db
+      .select({
+        telegramId: users.telegramId,
+        telegramUsername: users.telegramUsername,
+        createdAt: users.createdAt,
+      })
+      .from(users)
+      .where(eq(users.id, userId))
+      .limit(1)
+      .then(([u]) => {
+        if (!u) return;
+        return notifyAdminsNewUser(env, db, {
+          userId,
+          telegramId: Number(u.telegramId),
+          telegramUsername: u.telegramUsername,
+          createdAt: u.createdAt,
+        });
+      })
+      .catch((e) => req.log.warn({ err: e, userId }, "admin_notify_new_user_failed"));
+  }
 
   const token = await signSession(env, userId);
   reply.setCookie("session", token, cookieOpts);

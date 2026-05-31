@@ -3,7 +3,8 @@ import { randomUUID } from "node:crypto";
 import { and, desc, eq, ne } from "drizzle-orm";
 import { z } from "zod";
 import type { Db } from "../db/client.js";
-import { accountLedgerEntries, depositIntents } from "../db/schema.js";
+import { accountLedgerEntries, depositIntents, users } from "../db/schema.js";
+import { notifyAdminsDeposit } from "../lib/adminTelegramNotify.js";
 import type { Env } from "../lib/env.js";
 import { refreshBillingCreditPaused } from "./creditPause.js";
 import {
@@ -343,6 +344,7 @@ export function registerBillingRoutes(
     const npStatus = npPaymentStatusFromBody(req.body) ?? "";
 
     let creditedUserId: string | null = null;
+    let creditedAmountUsd: string | null = null;
 
     await db.transaction(async (tx) => {
       const [intent] = await tx
@@ -357,9 +359,13 @@ export function registerBillingRoutes(
       }
 
       const now = new Date();
+      const alreadyCredited = intent.status === "credited";
 
       if (npStatus === "finished") {
-        creditedUserId = intent.userId;
+        if (!alreadyCredited) {
+          creditedUserId = intent.userId;
+          creditedAmountUsd = String(intent.expectedUsdCredit);
+        }
         const creditStr = String(intent.expectedUsdCredit);
         await tx
           .insert(accountLedgerEntries)
@@ -419,6 +425,28 @@ export function registerBillingRoutes(
 
     if (creditedUserId) {
       await refreshBillingCreditPaused(db, creditedUserId);
+      if (creditedAmountUsd) {
+        void db
+          .select({
+            telegramId: users.telegramId,
+            telegramUsername: users.telegramUsername,
+          })
+          .from(users)
+          .where(eq(users.id, creditedUserId))
+          .limit(1)
+          .then(([u]) => {
+            if (!u) return;
+            return notifyAdminsDeposit(env, db, {
+              userId: creditedUserId!,
+              telegramId: Number(u.telegramId),
+              telegramUsername: u.telegramUsername,
+              amountUsd: creditedAmountUsd!,
+            });
+          })
+          .catch((e) =>
+            app.log.warn({ err: e, userId: creditedUserId }, "admin_notify_deposit_failed"),
+          );
+      }
     }
 
     return { ok: true };
