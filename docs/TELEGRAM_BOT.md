@@ -99,7 +99,32 @@ When `ADMIN_TELEGRAM_BOT_TOKEN` is **different** from `TELEGRAM_BOT_TOKEN`, the 
 
 2. **Redeploy** the API. Logs should show `Admin Telegram webhook route active at POST /telegram/admin/webhook/...`.
 
-3. Register the webhook **with the admin bot token** (not `@arus_pool_bot`):
+3. Register the webhook **with the admin bot token** (not `@arus_pool_bot`).
+
+   Script (recommended):
+
+```powershell
+$env:ADMIN_TELEGRAM_BOT_TOKEN = "<token>"
+$env:TELEGRAM_WEBHOOK_SECRET = "<secret>"
+.\scripts\set-admin-telegram-webhook.ps1
+```
+
+   Full setup (Render env + deploy + webhook + verify):
+
+```powershell
+$env:RENDER_API_KEY = "rnd_..."
+$env:ADMIN_TELEGRAM_BOT_TOKEN = "<token>"
+$env:TELEGRAM_WEBHOOK_SECRET = "<secret>"
+.\scripts\setup-admin-telegram-start.ps1 -RegisterWebhook
+```
+
+   Or with `set-render-admin-env.ps1` after deploy:
+
+```powershell
+.\scripts\set-render-admin-env.ps1 -AdminBotToken "<token>" -WebhookSecret "<secret>" -RegisterWebhook
+```
+
+   Manual curl:
 
 ```bash
 curl -sS -X POST "https://api.telegram.org/bot<ADMIN_TELEGRAM_BOT_TOKEN>/setWebhook" \
@@ -117,6 +142,12 @@ Invoke-RestMethod -Method Post -Uri "https://api.telegram.org/bot$token/setWebho
 ```
 
 4. Verify:
+
+```powershell
+.\scripts\set-admin-telegram-webhook.ps1 -VerifyOnly
+# or full check (Render env + webhook):
+.\scripts\verify-admin-telegram-setup.ps1
+```
 
 ```bash
 curl -sS "https://api.telegram.org/bot<ADMIN_TELEGRAM_BOT_TOKEN>/getWebhookInfo"
