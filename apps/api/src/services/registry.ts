@@ -153,6 +153,39 @@ function requireCache(): NonNullable<typeof cache> {
   return cache;
 }
 
+/** @internal Minimal registry seed for unit tests (token meta / USD helpers). */
+export function seedRegistryCacheForTests(rows: {
+  chainId: number;
+  tokens: Array<{ symbol: string; address: string; decimals: number }>;
+}): void {
+  const tokenRows: RegistryTokenRow[] = rows.tokens.map((t, i) => ({
+    id: `test-token-${i}`,
+    chainId: rows.chainId,
+    symbol: t.symbol,
+    address: t.address,
+    decimals: t.decimals,
+    sortOrder: i,
+    tier: "core",
+    uiLabel: null,
+  }));
+  cache = {
+    loadedAt: Date.now(),
+    networks: [
+      {
+        chainId: rows.chainId,
+        name: "Test",
+        nativeSymbol: "ETH",
+        sortOrder: 0,
+        enabled: true,
+      },
+    ],
+    tokensByChain: new Map([[rows.chainId, tokenRows]]),
+    pairsByChain: new Map(),
+    poolsByPairId: new Map(),
+    tokenById: new Map(tokenRows.map((t) => [t.id, t])),
+  };
+}
+
 export function getNetworks(): RegistryNetwork[] {
   return [...requireCache().networks];
 }

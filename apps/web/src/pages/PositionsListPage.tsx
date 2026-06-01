@@ -95,6 +95,10 @@ type AutoRebalanceSettings = {
   ticksBelowPrice: number | null;
   ticksAbovePrice: number | null;
   preMintSwapMode: "heuristic" | "exact";
+  reinvest: {
+    enabled: boolean;
+    thresholdPct: number;
+  };
 };
 
 function asRecord(value: unknown): Record<string, unknown> | null {
@@ -186,7 +190,23 @@ function parseAutoRebalanceSettings(automation: unknown): AutoRebalanceSettings 
     auto?.preMintSwapMode === "exact" || auto?.preMintSwapMode === "heuristic"
       ? auto.preMintSwapMode
       : "heuristic";
-  return { enabled, bufferTicks, ticksBelowPrice, ticksAbovePrice, preMintSwapMode };
+  const reinvestRaw = asRecord(auto?.reinvest);
+  const rawThreshold = asNumber(reinvestRaw?.thresholdPct);
+  const thresholdPct =
+    rawThreshold !== null && Number.isFinite(rawThreshold)
+      ? Math.min(100, Math.max(1, Math.trunc(rawThreshold)))
+      : 1;
+  return {
+    enabled,
+    bufferTicks,
+    ticksBelowPrice,
+    ticksAbovePrice,
+    preMintSwapMode,
+    reinvest: {
+      enabled: typeof reinvestRaw?.enabled === "boolean" ? reinvestRaw.enabled : false,
+      thresholdPct,
+    },
+  };
 }
 
 function buildNextAutomation(
@@ -197,16 +217,26 @@ function buildNextAutomation(
     ticksBelowPrice: number;
     ticksAbovePrice: number;
     preMintSwapMode: "heuristic" | "exact";
+    reinvestEnabled: boolean;
+    reinvestThresholdPct: number;
   }>,
 ): Record<string, unknown> {
   const automationObj = asRecord(automation) ?? {};
   const prevAuto = asRecord(automationObj.autoRebalance) ?? {};
+  const prevReinvest = asRecord(prevAuto.reinvest) ?? {};
   const nextAuto: Record<string, unknown> = { ...prevAuto };
   if (patch.enabled !== undefined) nextAuto.enabled = patch.enabled;
   if (patch.bufferTicks !== undefined) nextAuto.bufferTicks = patch.bufferTicks;
   if (patch.ticksBelowPrice !== undefined) nextAuto.ticksBelowPrice = patch.ticksBelowPrice;
   if (patch.ticksAbovePrice !== undefined) nextAuto.ticksAbovePrice = patch.ticksAbovePrice;
   if (patch.preMintSwapMode !== undefined) nextAuto.preMintSwapMode = patch.preMintSwapMode;
+  if (patch.reinvestEnabled !== undefined || patch.reinvestThresholdPct !== undefined) {
+    nextAuto.reinvest = {
+      ...prevReinvest,
+      ...(patch.reinvestEnabled !== undefined ? { enabled: patch.reinvestEnabled } : {}),
+      ...(patch.reinvestThresholdPct !== undefined ? { thresholdPct: patch.reinvestThresholdPct } : {}),
+    };
+  }
   return {
     ...automationObj,
     autoRebalance: nextAuto,
@@ -558,6 +588,8 @@ export function PositionsListPage() {
         ticksBelowPrice: string;
         ticksAbovePrice: string;
         preMintSwapMode: "heuristic" | "exact";
+        reinvestEnabled: boolean;
+        reinvestThresholdPct: string;
       }
     >
   >({});
@@ -611,6 +643,15 @@ export function PositionsListPage() {
       }
       if (msg === "auto_rebalance_slot_limit") {
         return t("positions.list.autoRebalanceSlotLimit");
+      }
+      if (msg === "reinvest_requires_auto_rebalance") {
+        return t("positions.list.reinvestRequiresAutoRebalance");
+      }
+      if (msg === "reinvest_pk_only") {
+        return t("positions.list.reinvestPkOnly");
+      }
+      if (msg === "collect_blocked_reinvest_enabled") {
+        return t("positions.list.collectBlockedReinvest");
       }
       return msg || t("errors.generic");
     },
@@ -900,6 +941,8 @@ export function PositionsListPage() {
         ticksBelowPrice: number;
         ticksAbovePrice: number;
         preMintSwapMode: "heuristic" | "exact";
+        reinvestEnabled: boolean;
+        reinvestThresholdPct: number;
       }>,
     ): Promise<void> => {
       const nextAutomation = buildNextAutomation(position.automation, patch);
@@ -992,19 +1035,26 @@ export function PositionsListPage() {
       ticksBelowPrice: "",
       ticksAbovePrice: "",
       preMintSwapMode: "heuristic",
+      reinvestEnabled: false,
+      reinvestThresholdPct: "1",
     };
     const rawBuffer = draft.bufferTicks.trim();
     const rawTicksBelow = draft.ticksBelowPrice.trim();
     const rawTicksAbove = draft.ticksAbovePrice.trim();
+    const rawReinvestThreshold = draft.reinvestThresholdPct.trim();
     const parsedBuffer = Number(rawBuffer);
     const parsedTicksBelow = Number(rawTicksBelow);
     const parsedTicksAbove = Number(rawTicksAbove);
+    const parsedReinvestThreshold = Number(rawReinvestThreshold);
     const isNonNegativeInt = (value: number, raw: string) =>
       raw.length > 0 && Number.isInteger(value) && value >= 0;
+    const isThresholdInt = (value: number, raw: string) =>
+      raw.length > 0 && Number.isInteger(value) && value >= 1 && value <= 100;
     if (
       !isNonNegativeInt(parsedBuffer, rawBuffer) ||
       !isNonNegativeInt(parsedTicksBelow, rawTicksBelow) ||
-      !isNonNegativeInt(parsedTicksAbove, rawTicksAbove)
+      !isNonNegativeInt(parsedTicksAbove, rawTicksAbove) ||
+      !isThresholdInt(parsedReinvestThreshold, rawReinvestThreshold)
     ) {
       setRowMessages((prev) => ({ ...prev, [positionId]: t("positions.list.autoSettingsInvalid") }));
       return;
@@ -1020,6 +1070,8 @@ export function PositionsListPage() {
         ticksBelowPrice: parsedTicksBelow,
         ticksAbovePrice: parsedTicksAbove,
         preMintSwapMode: draft.preMintSwapMode,
+        reinvestEnabled: draft.reinvestEnabled,
+        reinvestThresholdPct: parsedReinvestThreshold,
       });
       setSettingsOpenId(null);
       setRowMessages((prev) => ({ ...prev, [positionId]: t("positions.list.autoSettingsSaved") }));
@@ -1051,6 +1103,8 @@ export function PositionsListPage() {
         ticksAbovePrice:
           auto.ticksAbovePrice !== null ? String(auto.ticksAbovePrice) : String(suggested.ticksAbovePrice),
         preMintSwapMode: auto.preMintSwapMode,
+        reinvestEnabled: auto.reinvest.enabled,
+        reinvestThresholdPct: String(auto.reinvest.thresholdPct),
       },
     }));
     setSettingsOpenId(position.id);
@@ -1267,7 +1321,10 @@ export function PositionsListPage() {
             const owed1 = snapshotOwed1(sync);
             const feeLike0 = snapshotFeeOrOwed0(sync);
             const feeLike1 = snapshotFeeOrOwed1(sync);
-            const canCollectFees = liq > 0n && (feeLike0 > 0n || feeLike1 > 0n);
+            const canCollectFees =
+              liq > 0n &&
+              (feeLike0 > 0n || feeLike1 > 0n) &&
+              !auto.reinvest.enabled;
             const canCollectOwed = liq === 0n && (owed0 > 0n || owed1 > 0n);
             const canBurn = liq === 0n && owed0 === 0n && owed1 === 0n;
             const closedExpanded = Boolean(expandedClosedIds[p.id]);
@@ -1442,7 +1499,9 @@ export function PositionsListPage() {
                       title={
                         canCollectFees
                           ? t("positions.list.collectFeesHint")
-                          : t("positions.list.collectFeesDisabledHint")
+                          : auto.reinvest.enabled
+                            ? t("positions.list.collectFeesBlockedReinvestHint")
+                            : t("positions.list.collectFeesDisabledHint")
                       }
                       onClick={() => void runPrepareSingleTx(p, "collect")}
                     >
@@ -1490,6 +1549,8 @@ export function PositionsListPage() {
                               ticksBelowPrice: event.target.value,
                               ticksAbovePrice: prev[p.id]?.ticksAbovePrice ?? "",
                               preMintSwapMode: prev[p.id]?.preMintSwapMode ?? "heuristic",
+                              reinvestEnabled: prev[p.id]?.reinvestEnabled ?? false,
+                              reinvestThresholdPct: prev[p.id]?.reinvestThresholdPct ?? "1",
                             },
                           }))
                         }
@@ -1509,6 +1570,8 @@ export function PositionsListPage() {
                               ticksBelowPrice: prev[p.id]?.ticksBelowPrice ?? "",
                               ticksAbovePrice: event.target.value,
                               preMintSwapMode: prev[p.id]?.preMintSwapMode ?? "heuristic",
+                              reinvestEnabled: prev[p.id]?.reinvestEnabled ?? false,
+                              reinvestThresholdPct: prev[p.id]?.reinvestThresholdPct ?? "1",
                             },
                           }))
                         }
@@ -1528,6 +1591,8 @@ export function PositionsListPage() {
                               ticksBelowPrice: prev[p.id]?.ticksBelowPrice ?? "",
                               ticksAbovePrice: prev[p.id]?.ticksAbovePrice ?? "",
                               preMintSwapMode: prev[p.id]?.preMintSwapMode ?? "heuristic",
+                              reinvestEnabled: prev[p.id]?.reinvestEnabled ?? false,
+                              reinvestThresholdPct: prev[p.id]?.reinvestThresholdPct ?? "1",
                             },
                           }))
                         }
@@ -1547,6 +1612,8 @@ export function PositionsListPage() {
                               ticksBelowPrice: prev[p.id]?.ticksBelowPrice ?? "",
                               ticksAbovePrice: prev[p.id]?.ticksAbovePrice ?? "",
                               preMintSwapMode: value,
+                              reinvestEnabled: prev[p.id]?.reinvestEnabled ?? false,
+                              reinvestThresholdPct: prev[p.id]?.reinvestThresholdPct ?? "1",
                             },
                           }));
                         }}
@@ -1554,6 +1621,47 @@ export function PositionsListPage() {
                         <option value="heuristic">{t("positions.list.preMintSwapModeHeuristic")}</option>
                         <option value="exact">{t("positions.list.preMintSwapModeExact")}</option>
                       </select>
+                    </label>
+                    <label className="position-settings-field position-status-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={settingsDraftById[p.id]?.reinvestEnabled ?? false}
+                        onChange={(event) =>
+                          setSettingsDraftById((prev) => ({
+                            ...prev,
+                            [p.id]: {
+                              bufferTicks: prev[p.id]?.bufferTicks ?? "",
+                              ticksBelowPrice: prev[p.id]?.ticksBelowPrice ?? "",
+                              ticksAbovePrice: prev[p.id]?.ticksAbovePrice ?? "",
+                              preMintSwapMode: prev[p.id]?.preMintSwapMode ?? "heuristic",
+                              reinvestEnabled: event.target.checked,
+                              reinvestThresholdPct: prev[p.id]?.reinvestThresholdPct ?? "1",
+                            },
+                          }))
+                        }
+                      />
+                      <span className="muted">{t("positions.list.reinvestEnabled")}</span>
+                    </label>
+                    <label className="position-settings-field">
+                      <span className="muted">{t("positions.list.reinvestThresholdPct")}</span>
+                      <input
+                        inputMode="numeric"
+                        value={settingsDraftById[p.id]?.reinvestThresholdPct ?? "1"}
+                        onChange={(event) =>
+                          setSettingsDraftById((prev) => ({
+                            ...prev,
+                            [p.id]: {
+                              bufferTicks: prev[p.id]?.bufferTicks ?? "",
+                              ticksBelowPrice: prev[p.id]?.ticksBelowPrice ?? "",
+                              ticksAbovePrice: prev[p.id]?.ticksAbovePrice ?? "",
+                              preMintSwapMode: prev[p.id]?.preMintSwapMode ?? "heuristic",
+                              reinvestEnabled: prev[p.id]?.reinvestEnabled ?? false,
+                              reinvestThresholdPct: event.target.value,
+                            },
+                          }))
+                        }
+                        placeholder="1"
+                      />
                     </label>
                     <button
                       type="button"

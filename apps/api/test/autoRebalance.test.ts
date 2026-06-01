@@ -22,6 +22,7 @@ test("parseAutoRebalanceSettings normalizes missing and invalid values", () => {
     ticksBelowPrice: 25,
     ticksAbovePrice: 0,
     preMintSwapMode: "heuristic",
+    reinvest: { enabled: false, thresholdPct: 1 },
   });
 });
 
@@ -45,6 +46,7 @@ test("shouldTriggerAutoRebalance respects buffer and out-of-range distance", () 
     ticksBelowPrice: 60,
     ticksAbovePrice: 60,
     preMintSwapMode: "heuristic" as const,
+    reinvest: { enabled: false, thresholdPct: 1 },
   };
   assert.equal(
     shouldTriggerAutoRebalance(auto, { tickLower: 100, tickUpper: 200, poolTick: 205, tickSpacing: 5 }),
@@ -63,6 +65,7 @@ test("computeAutoRebalanceTickRange aligns to tick spacing", () => {
     ticksBelowPrice: 63,
     ticksAbovePrice: 67,
     preMintSwapMode: "heuristic" as const,
+    reinvest: { enabled: false, thresholdPct: 1 },
   };
   const range = computeAutoRebalanceTickRange(
     { tickLower: 0, tickUpper: 0, poolTick: 105, tickSpacing: 10 },

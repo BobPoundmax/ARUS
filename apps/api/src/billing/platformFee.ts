@@ -21,7 +21,7 @@ import { getUsdCreditBalance } from "./balance.js";
 import { refreshBillingCreditPaused } from "./creditPause.js";
 import { getUserSubscriptionState } from "./subscription.js";
 
-export type ManualFeeOperation = "collect" | "close" | "rebalance";
+export type ManualFeeOperation = "collect" | "close" | "rebalance" | "reinvest";
 
 export class InsufficientCreditForRebalanceError extends Error {
   readonly code = "insufficient_credit_for_rebalance" as const;

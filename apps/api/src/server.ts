@@ -145,6 +145,11 @@ import {
 import { applyRebalanceMintTokenIdUpdate } from "./services/uniswap/postRebalanceMint.js";
 import { getInFlightRebalancePositionIds } from "./services/rebalance/rebalanceInFlight.js";
 import { markRebalanceInFlight } from "./services/rebalance/rebalanceInFlight.js";
+import {
+  hasPendingReinvestJob,
+  isReinvestInFlightAutomation,
+} from "./services/rebalance/reinvestInFlight.js";
+import { parseAutoRebalanceSettings } from "./services/uniswap/autoRebalance.js";
 import { registerRebalanceRoutes, enrichPositionsWithRebalanceInFlight } from "./routes/rebalanceRoutes.js";
 import { readPositionSnapshot } from "./services/uniswap/readPosition.js";
 import { syncPositionFromChain } from "./services/uniswap/syncPosition.js";
@@ -152,7 +157,7 @@ import { buildRebalanceTxCalls, type RebalanceEncodedCall } from "./services/uni
 import { validateMintExecuteCalls } from "./services/uniswap/validateMintExecuteCalls.js";
 import { planPreMintSwapForBalances } from "./services/uniswap/preMintSwapPlan.js";
 import { prepareExactInSwapForMint } from "./services/uniswap/swapPrepare.js";
-import { userCanAutoRebalance } from "./lib/autoRebalancePolicy.js";
+import { userCanAutoRebalance, userHasActivePkWallet } from "./lib/autoRebalancePolicy.js";
 import { assertWcAutoRebalanceAllowed } from "./lib/wcAutoRebalanceGuard.js";
 import { getWcAutoRebalanceChainIds } from "./lib/wcAutoRebalancePolicy.js";
 import {
@@ -1075,6 +1080,12 @@ app.patch("/positions/:id", { preHandler: requireUser }, async (req, reply) => {
       ticksBelowPrice: z.number().int().min(0).optional(),
       ticksAbovePrice: z.number().int().min(0).optional(),
       preMintSwapMode: z.enum(["heuristic", "exact"]).optional(),
+      reinvest: z
+        .object({
+          enabled: z.boolean().optional(),
+          thresholdPct: z.number().int().min(1).max(100).optional(),
+        })
+        .optional(),
     })
     .passthrough();
   const automationSchema = z
@@ -1154,6 +1165,25 @@ app.patch("/positions/:id", { preHandler: requireUser }, async (req, reply) => {
           return reply.status(402).send({ error: e.code });
         }
         throw e;
+      }
+    }
+    const mergedAuto =
+      upd.automation.autoRebalance && typeof upd.automation.autoRebalance === "object"
+        ? (upd.automation.autoRebalance as Record<string, unknown>)
+        : null;
+    const reinvestPatch =
+      mergedAuto?.reinvest && typeof mergedAuto.reinvest === "object"
+        ? (mergedAuto.reinvest as { enabled?: boolean })
+        : null;
+    if (reinvestPatch?.enabled === true) {
+      const autoEnabled =
+        mergedAuto?.enabled === true ||
+        (prevAr?.enabled === true && mergedAuto?.enabled !== false);
+      if (!autoEnabled) {
+        return reply.status(400).send({ error: "reinvest_requires_auto_rebalance" });
+      }
+      if (!(await userHasActivePkWallet(db, req.userId!))) {
+        return reply.status(400).send({ error: "reinvest_pk_only" });
       }
     }
   }
@@ -1257,6 +1287,14 @@ app.post("/positions/:id/prepare", { preHandler: requireUser }, async (req, repl
   const tokenId = BigInt(p.nftTokenId);
 
   if (body.data.operation === "collect") {
+    const auto = parseAutoRebalanceSettings(p.automation);
+    if (
+      auto.reinvest.enabled ||
+      isReinvestInFlightAutomation(p.automation) ||
+      (await hasPendingReinvestJob(db, p.id))
+    ) {
+      return reply.status(400).send({ error: "collect_blocked_reinvest_enabled" });
+    }
     if (w.mode === "pk") {
       return { mode: "pk" as const, operation: "collect" as const, chainId: p.chainId };
     }
@@ -1422,6 +1460,14 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
     const publicClient = getPublicClient(p.chainId, env);
 
     if (body.data.operation === "collect") {
+      const auto = parseAutoRebalanceSettings(p.automation);
+      if (
+        auto.reinvest.enabled ||
+        isReinvestInFlightAutomation(p.automation) ||
+        (await hasPendingReinvestJob(db, p.id))
+      ) {
+        return reply.status(400).send({ error: "collect_blocked_reinvest_enabled" });
+      }
       const call = encodeCollectCalldata(p.chainId, tokenId, recipient);
       const hash = await walletClient.sendTransaction({
         account: derived,

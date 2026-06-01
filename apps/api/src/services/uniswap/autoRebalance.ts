@@ -1,9 +1,12 @@
+import { parseReinvestSettings, type ReinvestSettings } from "@arus/domain";
+
 export type AutoRebalanceSettings = {
   enabled: boolean;
   bufferTicks: number;
   ticksBelowPrice: number;
   ticksAbovePrice: number;
   preMintSwapMode: "heuristic" | "exact";
+  reinvest: ReinvestSettings;
 };
 
 export type SyncSnapshotLike = {
@@ -66,6 +69,7 @@ export function parseAutoRebalanceSettings(automation: unknown): AutoRebalanceSe
     ticksBelowPrice: asNonNegativeInt(auto?.ticksBelowPrice) ?? 0,
     ticksAbovePrice: asNonNegativeInt(auto?.ticksAbovePrice) ?? 0,
     preMintSwapMode: mode,
+    reinvest: parseReinvestSettings(auto?.reinvest),
   };
 }
 

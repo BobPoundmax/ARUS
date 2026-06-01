@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, lte, type SQL } from "drizzle-orm";
+import { and, desc, eq, isNull, lte, or, type SQL } from "drizzle-orm";
 import { privateKeyToAccount } from "viem/accounts";
 import { jobs, positionDelegations, positions, wallets } from "../db/schema.js";
 import type { Db } from "../db/client.js";
@@ -14,6 +14,16 @@ import {
 } from "../services/uniswap/rebalanceCalls.js";
 import { parseMintedNpmTokenIdFromReceipt } from "../services/uniswap/mintReceipt.js";
 import { parseAutoRebalanceSettings, parseSyncSnapshot, shouldTriggerAutoRebalance } from "../services/uniswap/autoRebalance.js";
+import { shouldTriggerReinvest } from "@arus/domain";
+import { applyManualActionFee } from "../billing/platformFee.js";
+import { buildReinvestPipelineCalls } from "../services/uniswap/reinvestCalls.js";
+import { getTokenMetaForSync } from "../services/positionPerformanceService.js";
+import {
+  finalizeReinvestInFlightFlags,
+  hasPendingReinvestJob,
+  isReinvestInFlightAutomation,
+  markReinvestInFlight,
+} from "../services/rebalance/reinvestInFlight.js";
 import { getUsdCreditBalance } from "../billing/balance.js";
 import { creditBalanceIsZeroOrNegative } from "../billing/platformFee.js";
 import {
@@ -63,6 +73,7 @@ const JOB_BATCH_LIMIT = 20;
 export const workerTickDeps = {
   syncPositionFromChain,
   buildRebalancePipelineCalls,
+  buildReinvestPipelineCalls,
   readWalletTokenBalances,
   parseMintedNpmTokenIdFromReceipt,
   resolveTxFees,
@@ -130,7 +141,11 @@ async function processOnePendingBatch(
 ): Promise<number> {
   const now = new Date();
   const pendingWhere = opts?.rebalanceOnly
-    ? and(eq(jobs.type, "rebalance"), eq(jobs.status, "pending"), lte(jobs.runAfter, now))
+    ? and(
+        or(eq(jobs.type, "rebalance"), eq(jobs.type, "reinvest")),
+        eq(jobs.status, "pending"),
+        lte(jobs.runAfter, now),
+      )
     : and(eq(jobs.status, "pending"), lte(jobs.runAfter, now));
   const pending = await db.select().from(jobs).where(pendingWhere).limit(JOB_BATCH_LIMIT);
 
@@ -195,6 +210,54 @@ async function processOnePendingBatch(
                 status: "pending",
                 runAfter: new Date(),
               });
+            }
+          } else if (!creditPaused && auto.enabled && auto.reinvest.enabled) {
+            const automationRecord =
+              fresh.automation && typeof fresh.automation === "object"
+                ? (fresh.automation as Record<string, unknown>)
+                : null;
+            const syncRecord =
+              automationRecord?.syncSnapshot && typeof automationRecord.syncSnapshot === "object"
+                ? (automationRecord.syncSnapshot as Record<string, unknown>)
+                : null;
+            let meta: ReturnType<typeof getTokenMetaForSync> = null;
+            if (syncRecord) {
+              try {
+                meta = getTokenMetaForSync(fresh.chainId, syncRecord);
+              } catch {
+                meta = null;
+              }
+            }
+            if (
+              meta &&
+              syncRecord &&
+              shouldTriggerReinvest(
+                { autoRebalanceEnabled: auto.enabled, reinvest: auto.reinvest },
+                syncRecord,
+                meta,
+              )
+            ) {
+              const pendingRebalance = await db
+                .select({ id: jobs.id })
+                .from(jobs)
+                .where(
+                  and(
+                    eq(jobs.type, "rebalance"),
+                    eq(jobs.positionId, fresh.id),
+                    or(eq(jobs.status, "pending"), eq(jobs.status, "running")),
+                  ),
+                )
+                .limit(1);
+              const pendingReinvest = await hasPendingReinvestJob(db, fresh.id);
+              if (!pendingRebalance[0] && !pendingReinvest) {
+                await db.insert(jobs).values({
+                  type: "reinvest",
+                  positionId: fresh.id,
+                  userId: fresh.userId,
+                  status: "pending",
+                  runAfter: new Date(),
+                });
+              }
             }
           }
         }
@@ -658,6 +721,202 @@ async function processOnePendingBatch(
           await notifyInsufficientCredit(env, db, job.userId);
         }
         processed += 1;
+      } else if (job.type === "reinvest") {
+        if (!job.positionId || !job.userId) {
+          throw new Error("reinvest_job_missing_context");
+        }
+        const [p0] = await db
+          .select()
+          .from(positions)
+          .where(eq(positions.id, job.positionId))
+          .limit(1);
+        if (!p0) throw new Error("position_not_found");
+        await workerTickDeps.syncPositionFromChain(db, env, p0);
+        const [p] = await db
+          .select()
+          .from(positions)
+          .where(eq(positions.id, job.positionId))
+          .limit(1);
+        if (!p) throw new Error("position_not_found");
+
+        const usdCreditBalance = await getUsdCreditBalance(db, job.userId);
+        if (creditBalanceIsZeroOrNegative(usdCreditBalance)) {
+          const pauseRefresh = await refreshBillingCreditPaused(db, job.userId);
+          if (pauseRefresh.becamePaused) {
+            await notifyInsufficientCredit(env, db, job.userId);
+          }
+          await db
+            .update(jobs)
+            .set({
+              status: "failed",
+              attempts: job.maxAttempts,
+              lastError: "insufficient_credit_for_rebalance",
+              updatedAt: new Date(),
+            })
+            .where(eq(jobs.id, job.id));
+          processed += 1;
+          continue;
+        }
+
+        const [w] = await db
+          .select()
+          .from(wallets)
+          .where(and(eq(wallets.userId, job.userId), isNull(wallets.revokedAt)))
+          .orderBy(desc(wallets.createdAt))
+          .limit(1);
+        if (!w || w.mode !== "pk" || !w.encPayload) {
+          await db
+            .update(jobs)
+            .set({
+              status: "failed",
+              attempts: job.maxAttempts,
+              lastError: "pk_wallet_required",
+              updatedAt: new Date(),
+            })
+            .where(eq(jobs.id, job.id));
+          processed += 1;
+          continue;
+        }
+
+        const auto = parseAutoRebalanceSettings(p.automation);
+        const syncRecord =
+          p.automation && typeof p.automation === "object"
+            ? ((p.automation as Record<string, unknown>).syncSnapshot as Record<string, unknown> | undefined)
+            : undefined;
+        let meta: ReturnType<typeof getTokenMetaForSync> = null;
+        if (syncRecord && typeof syncRecord === "object") {
+          try {
+            meta = getTokenMetaForSync(p.chainId, syncRecord);
+          } catch {
+            meta = null;
+          }
+        }
+        if (
+          !auto.enabled ||
+          !auto.reinvest.enabled ||
+          !syncRecord ||
+          !meta ||
+          !shouldTriggerReinvest(
+            { autoRebalanceEnabled: auto.enabled, reinvest: auto.reinvest },
+            syncRecord,
+            meta,
+          )
+        ) {
+          await db
+            .update(jobs)
+            .set({
+              status: "completed",
+              updatedAt: new Date(),
+              lastError: null,
+              payload: null,
+            })
+            .where(eq(jobs.id, job.id));
+          processed += 1;
+          continue;
+        }
+
+        const automationBase =
+          p.automation && typeof p.automation === "object"
+            ? ({ ...(p.automation as Record<string, unknown>) } as Record<string, unknown>)
+            : {};
+        await db
+          .update(positions)
+          .set({ automation: markReinvestInFlight(automationBase) })
+          .where(eq(positions.id, p.id));
+
+        const pkHex = workerTickDeps.decryptPrivateKey(w.encPayload, env.PK_ENCRYPTION_KEY) as `0x${string}`;
+        const account = workerTickDeps.privateKeyToAccount(pkHex);
+        if (account.address.toLowerCase() !== w.executorAddress.toLowerCase()) {
+          throw new Error("wallet_mismatch");
+        }
+        const chain = getChain(p.chainId);
+        if (!chain) throw new Error("unsupported_chain");
+        const publicClient = workerTickDeps.getPublicClient(p.chainId, env);
+        const walletClient = workerTickDeps.getWalletClient(p.chainId, env, pkHex);
+        const recipient = w.executorAddress as `0x${string}`;
+        const tokenId = BigInt(p.nftTokenId);
+
+        await applyManualActionFee(db, env, {
+          userId: job.userId,
+          positionId: p.id,
+          chainId: p.chainId,
+          nftTokenId: p.nftTokenId,
+          automation: automationBase,
+          operation: "reinvest",
+          idempotencyKey: `reinvest:${job.id}`,
+        });
+
+        const built = await workerTickDeps.buildReinvestPipelineCalls(publicClient, {
+          chainId: p.chainId,
+          recipient,
+          nftTokenId: tokenId,
+          automation: automationBase,
+        });
+        if (!built || !("calls" in built)) {
+          const f = built as { error: string; detail?: string };
+          throw new Error(f.detail ? `${f.error}:${f.detail}` : f.error);
+        }
+
+        const batchHashes: string[] = [];
+        let nonce = Number(
+          await publicClient.getTransactionCount({
+            address: account.address,
+            blockTag: "latest",
+          }),
+        );
+        for (let i = 0; i < built.calls.length; i += 1) {
+          const call = built.calls[i]!;
+          let feeFields: { maxFeePerGas?: bigint; maxPriorityFeePerGas?: bigint } = {};
+          try {
+            feeFields = await workerTickDeps.resolveTxFees(publicClient, env, job.attempts);
+          } catch (gasErr) {
+            const gm = gasErr instanceof Error ? gasErr.message : String(gasErr);
+            if (gm.includes("gas_fee_above_cap")) throw gasErr;
+            feeFields = {};
+          }
+          const hash = await walletClient.sendTransaction({
+            account,
+            chain,
+            to: call.to,
+            data: call.data,
+            value: call.value,
+            nonce,
+            ...feeFields,
+          });
+          const receipt = await publicClient.waitForTransactionReceipt({
+            hash,
+            pollingInterval: 2_000,
+            timeout: 600_000,
+          });
+          if (receipt.status !== "success") {
+            throw new Error(`chain_tx_reverted:${hash}`);
+          }
+          nonce += 1;
+          batchHashes.push(hash);
+        }
+
+        const [pAfter] = await db
+          .select()
+          .from(positions)
+          .where(eq(positions.id, p.id))
+          .limit(1);
+        if (pAfter) {
+          await workerTickDeps.syncPositionFromChain(db, env, pAfter, { skipExternalFeeCheck: true });
+        }
+
+        await db
+          .update(jobs)
+          .set({
+            status: "completed",
+            updatedAt: new Date(),
+            lastError: null,
+            payload: null,
+          })
+          .where(eq(jobs.id, job.id));
+        if (job.positionId) {
+          await finalizeReinvestInFlightFlags(db, job.positionId);
+        }
+        processed += 1;
       } else {
         await db
           .update(jobs)
@@ -685,6 +944,9 @@ async function processOnePendingBatch(
         if (job.type === "rebalance" && job.positionId) {
           await finalizeRebalanceInFlightFlags(db, job.positionId);
         }
+        if (job.type === "reinvest" && job.positionId) {
+          await finalizeReinvestInFlightFlags(db, job.positionId);
+        }
       } else {
         const kind = classifyWorkerError(msg);
         const runAfter = computeRunAfterFromBackoff(env, job.attempts + 1, kind);
@@ -708,6 +970,9 @@ async function processOnePendingBatch(
           .where(eq(jobs.id, job.id));
         if (terminal && job.type === "rebalance" && job.positionId) {
           await finalizeRebalanceInFlightFlags(db, job.positionId);
+        }
+        if (terminal && job.type === "reinvest" && job.positionId) {
+          await finalizeReinvestInFlightFlags(db, job.positionId);
         }
       }
     }

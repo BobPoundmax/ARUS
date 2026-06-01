@@ -98,6 +98,18 @@ export {
   type GasReceiptLike,
 } from "./relayerGasCost.js";
 export {
+  DEFAULT_REINVEST_THRESHOLD_PCT,
+  computeDistanceOutsideRange as computeReinvestDistanceOutsideRange,
+  parseReinvestSettings,
+  reinvestFeeThresholdMet,
+  reinvestPositionTicksFromSync,
+  shouldTriggerReinvest,
+  uncollectedFeeAmountsFromSyncSnapshot,
+  type ReinvestSettings,
+  type ReinvestSyncSnapshotLike,
+  type ReinvestTriggerInput,
+} from "./reinvest.js";
+export {
   AUTO_REBALANCE_FALLBACK_BUFFER_TICKS,
   AUTO_REBALANCE_FALLBACK_TICKS_ABOVE,
   AUTO_REBALANCE_FALLBACK_TICKS_BELOW,

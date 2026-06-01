@@ -144,3 +144,30 @@ export function encodeCollectCalldata(
     value: 0n,
   };
 }
+
+export function encodeIncreaseLiquidityCalldata(
+  chainId: number,
+  tokenId: bigint,
+  amount0Desired: bigint,
+  amount1Desired: bigint,
+  amount0Min: bigint,
+  amount1Min: bigint,
+): { chainId: number; to: `0x${string}`; data: `0x${string}`; value: 0n } {
+  const { nonfungiblePositionManager } = getUniswapV3Addresses(chainId);
+  const deadline = BigInt(Math.floor(Date.now() / 1000) + 600);
+  const data = encodeFunctionData({
+    abi: npmAbi,
+    functionName: "increaseLiquidity",
+    args: [
+      {
+        tokenId,
+        amount0Desired,
+        amount1Desired,
+        amount0Min,
+        amount1Min,
+        deadline,
+      },
+    ],
+  });
+  return { chainId, to: nonfungiblePositionManager, data, value: 0n };
+}
