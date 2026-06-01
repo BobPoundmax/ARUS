@@ -118,7 +118,7 @@ import {
   isTokenSymbol,
   loadRegistry,
 } from "./services/registry.js";
-import { AUTO_REBALANCE_FALLBACK_BUFFER_TICKS, defaultBufferInsideTicks, maxBufferInsideTicks } from "@arus/domain";
+import { AUTO_REBALANCE_FALLBACK_BUFFER_TICKS } from "@arus/domain";
 import {
   computePositionPerformance,
   mergeAutomationOnPatch,
@@ -1078,7 +1078,6 @@ app.patch("/positions/:id", { preHandler: requireUser }, async (req, reply) => {
       enabled: z.boolean().optional(),
       bufferTicks: z.number().int().min(0).optional(),
       bufferInsideEnabled: z.boolean().optional(),
-      bufferInsideTicks: z.number().int().min(0).optional(),
       ticksBelowPrice: z.number().int().min(0).optional(),
       ticksAbovePrice: z.number().int().min(0).optional(),
       preMintSwapMode: z.enum(["heuristic", "exact"]).optional(),
@@ -1127,21 +1126,6 @@ app.patch("/positions/:id", { preHandler: requireUser }, async (req, reply) => {
       chainId: existing.chainId,
       nftTokenId: existing.nftTokenId,
     });
-    const mergedAuto = parseAutoRebalanceSettings(upd.automation);
-    if (mergedAuto.bufferInsideEnabled) {
-      const maxInside = maxBufferInsideTicks(mergedAuto.ticksBelowPrice, mergedAuto.ticksAbovePrice);
-      let insideTicks = mergedAuto.bufferInsideTicks;
-      if (insideTicks <= 0) {
-        insideTicks = defaultBufferInsideTicks(mergedAuto.ticksBelowPrice, mergedAuto.ticksAbovePrice);
-      }
-      if (insideTicks > maxInside) {
-        return reply.status(400).send({ error: "invalid_buffer_inside_ticks" });
-      }
-      const autoBlock = upd.automation.autoRebalance;
-      if (autoBlock && typeof autoBlock === "object") {
-        (autoBlock as Record<string, unknown>).bufferInsideTicks = insideTicks;
-      }
-    }
   }
   if (Object.keys(upd).length === 0) return { ok: true };
   if (upd.automation !== undefined) {

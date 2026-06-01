@@ -12,7 +12,6 @@ export type RebalancePreview = {
   newTickUpper: number | null;
   bufferTicks: number;
   bufferInsideEnabled: boolean;
-  bufferInsideTicks: number;
   ticksBelowPrice: number;
   ticksAbovePrice: number;
   preMintSwapMode: "heuristic" | "exact";
@@ -84,12 +83,6 @@ export function ManualRebalanceConfirmModal({
               <dt>{t("positions.rebalanceConfirm.bufferTicks")}</dt>
               <dd>{preview.bufferTicks}</dd>
             </div>
-            {preview.bufferInsideEnabled ? (
-              <div>
-                <dt>{t("positions.rebalanceConfirm.bufferInsideTicks")}</dt>
-                <dd>{preview.bufferInsideTicks}</dd>
-              </div>
-            ) : null}
             <div>
               <dt>{t("positions.rebalanceConfirm.ticksBelowAbove")}</dt>
               <dd>

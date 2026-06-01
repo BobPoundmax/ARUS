@@ -8,7 +8,6 @@ export type AutoRebalanceSettings = {
   enabled: boolean;
   bufferTicks: number;
   bufferInsideEnabled: boolean;
-  bufferInsideTicks: number;
   ticksBelowPrice: number;
   ticksAbovePrice: number;
   preMintSwapMode: "heuristic" | "exact";
@@ -74,7 +73,6 @@ export function parseAutoRebalanceSettings(automation: unknown): AutoRebalanceSe
     bufferTicks: asNonNegativeInt(auto?.bufferTicks) ?? 0,
     bufferInsideEnabled:
       typeof auto?.bufferInsideEnabled === "boolean" ? auto.bufferInsideEnabled : false,
-    bufferInsideTicks: asNonNegativeInt(auto?.bufferInsideTicks) ?? 0,
     ticksBelowPrice: asNonNegativeInt(auto?.ticksBelowPrice) ?? 0,
     ticksAbovePrice: asNonNegativeInt(auto?.ticksAbovePrice) ?? 0,
     preMintSwapMode: mode,
@@ -133,7 +131,7 @@ export function shouldTriggerAutoRebalance(auto: AutoRebalanceSettings, sync: Sy
   const distanceOutside = computeDistanceOutsideRange(sync);
   if (distanceOutside === null) return false;
   if (distanceOutside > 0 && distanceOutside >= auto.bufferTicks) return true;
-  return shouldTriggerInsideBuffer(auto.bufferInsideEnabled, auto.bufferInsideTicks, sync);
+  return shouldTriggerInsideBuffer(auto.bufferInsideEnabled, auto.bufferTicks, sync);
 }
 
 export function alignToTickSpacing(rawTick: number, tickSpacing: number): number {

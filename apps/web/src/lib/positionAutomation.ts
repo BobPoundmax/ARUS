@@ -7,7 +7,6 @@ export type AutoRebalanceSettings = {
   enabled: boolean;
   bufferTicks: number | null;
   bufferInsideEnabled: boolean;
-  bufferInsideTicks: number | null;
   ticksBelowPrice: number | null;
   ticksAbovePrice: number | null;
   preMintSwapMode: "heuristic" | "exact";
@@ -44,7 +43,6 @@ export function parseAutoRebalanceSettings(automation: unknown): AutoRebalanceSe
   const bufferTicks = parseIntField(auto?.bufferTicks);
   const bufferInsideEnabled =
     typeof auto?.bufferInsideEnabled === "boolean" ? auto.bufferInsideEnabled : false;
-  const bufferInsideTicks = parseIntField(auto?.bufferInsideTicks);
   const ticksBelowPrice = parseIntField(auto?.ticksBelowPrice);
   const ticksAbovePrice = parseIntField(auto?.ticksAbovePrice);
   const preMintSwapMode =
@@ -55,7 +53,6 @@ export function parseAutoRebalanceSettings(automation: unknown): AutoRebalanceSe
     enabled,
     bufferTicks,
     bufferInsideEnabled,
-    bufferInsideTicks,
     ticksBelowPrice,
     ticksAbovePrice,
     preMintSwapMode,
