@@ -1560,34 +1560,38 @@ export function PositionsListPage() {
 
                 {isSettingsOpen && !isClosedRow ? (
                   <div className="position-settings">
-                    <label className="position-settings-field">
-                      <span className="muted">{t("positions.list.ticksBelowPrice")}</span>
-                      <input
-                        inputMode="numeric"
-                        value={settingsDraftById[p.id]?.ticksBelowPrice ?? ""}
-                        onChange={(event) =>
-                          setSettingsDraftById((prev) => ({
-                            ...prev,
-                            [p.id]: mergeSettingsDraft(prev[p.id], { ticksBelowPrice: event.target.value }),
-                          }))
-                        }
-                        placeholder="0"
-                      />
-                    </label>
-                    <label className="position-settings-field">
-                      <span className="muted">{t("positions.list.ticksAbovePrice")}</span>
-                      <input
-                        inputMode="numeric"
-                        value={settingsDraftById[p.id]?.ticksAbovePrice ?? ""}
-                        onChange={(event) =>
-                          setSettingsDraftById((prev) => ({
-                            ...prev,
-                            [p.id]: mergeSettingsDraft(prev[p.id], { ticksAbovePrice: event.target.value }),
-                          }))
-                        }
-                        placeholder="0"
-                      />
-                    </label>
+                    <div className="position-settings-buffer">
+                      <label className="position-settings-reinvest-row">
+                        <span className="muted">{t("positions.list.ticksBelowPrice")}</span>
+                        <input
+                          className="position-settings-reinvest-threshold"
+                          inputMode="numeric"
+                          value={settingsDraftById[p.id]?.ticksBelowPrice ?? ""}
+                          onChange={(event) =>
+                            setSettingsDraftById((prev) => ({
+                              ...prev,
+                              [p.id]: mergeSettingsDraft(prev[p.id], { ticksBelowPrice: event.target.value }),
+                            }))
+                          }
+                          placeholder="0"
+                        />
+                      </label>
+                      <label className="position-settings-reinvest-row">
+                        <span className="muted">{t("positions.list.ticksAbovePrice")}</span>
+                        <input
+                          className="position-settings-reinvest-threshold"
+                          inputMode="numeric"
+                          value={settingsDraftById[p.id]?.ticksAbovePrice ?? ""}
+                          onChange={(event) =>
+                            setSettingsDraftById((prev) => ({
+                              ...prev,
+                              [p.id]: mergeSettingsDraft(prev[p.id], { ticksAbovePrice: event.target.value }),
+                            }))
+                          }
+                          placeholder="0"
+                        />
+                      </label>
+                    </div>
                     <div className="position-settings-buffer">
                       <label className="position-settings-reinvest-row">
                         <span className="muted">{t("positions.list.bufferTicks")}</span>
