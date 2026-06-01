@@ -118,6 +118,14 @@ export {
   type ArusMintAutoDefaults,
 } from "./autoRebalanceDefaults.js";
 export {
+  BUFFER_INSIDE_RANGE_FRACTION,
+  computeDistanceInsideToBoundary,
+  defaultBufferInsideTicks,
+  maxBufferInsideTicks,
+  shouldTriggerInsideBuffer,
+  type BufferInsideSyncSnapshotLike,
+} from "./bufferInside.js";
+export {
   comparePositionVolume,
   feeBpsForTier,
   isDowngrade,

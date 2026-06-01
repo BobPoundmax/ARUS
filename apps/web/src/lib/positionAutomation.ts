@@ -6,6 +6,8 @@ export type ReinvestSettings = {
 export type AutoRebalanceSettings = {
   enabled: boolean;
   bufferTicks: number | null;
+  bufferInsideEnabled: boolean;
+  bufferInsideTicks: number | null;
   ticksBelowPrice: number | null;
   ticksAbovePrice: number | null;
   preMintSwapMode: "heuristic" | "exact";
@@ -40,11 +42,23 @@ export function parseAutoRebalanceSettings(automation: unknown): AutoRebalanceSe
   const auto = asRecord(automationObj?.autoRebalance);
   const enabled = typeof auto?.enabled === "boolean" ? auto.enabled : false;
   const bufferTicks = parseIntField(auto?.bufferTicks);
+  const bufferInsideEnabled =
+    typeof auto?.bufferInsideEnabled === "boolean" ? auto.bufferInsideEnabled : false;
+  const bufferInsideTicks = parseIntField(auto?.bufferInsideTicks);
   const ticksBelowPrice = parseIntField(auto?.ticksBelowPrice);
   const ticksAbovePrice = parseIntField(auto?.ticksAbovePrice);
   const preMintSwapMode =
     auto?.preMintSwapMode === "exact" || auto?.preMintSwapMode === "heuristic"
       ? auto.preMintSwapMode
       : "heuristic";
-  return { enabled, bufferTicks, ticksBelowPrice, ticksAbovePrice, preMintSwapMode, reinvest: parseReinvestField(auto?.reinvest) };
+  return {
+    enabled,
+    bufferTicks,
+    bufferInsideEnabled,
+    bufferInsideTicks,
+    ticksBelowPrice,
+    ticksAbovePrice,
+    preMintSwapMode,
+    reinvest: parseReinvestField(auto?.reinvest),
+  };
 }

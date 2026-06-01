@@ -1,8 +1,14 @@
-import { parseReinvestSettings, type ReinvestSettings } from "@arus/domain";
+import {
+  parseReinvestSettings,
+  shouldTriggerInsideBuffer,
+  type ReinvestSettings,
+} from "@arus/domain";
 
 export type AutoRebalanceSettings = {
   enabled: boolean;
   bufferTicks: number;
+  bufferInsideEnabled: boolean;
+  bufferInsideTicks: number;
   ticksBelowPrice: number;
   ticksAbovePrice: number;
   preMintSwapMode: "heuristic" | "exact";
@@ -66,6 +72,9 @@ export function parseAutoRebalanceSettings(automation: unknown): AutoRebalanceSe
   return {
     enabled: typeof auto?.enabled === "boolean" ? auto.enabled : false,
     bufferTicks: asNonNegativeInt(auto?.bufferTicks) ?? 0,
+    bufferInsideEnabled:
+      typeof auto?.bufferInsideEnabled === "boolean" ? auto.bufferInsideEnabled : false,
+    bufferInsideTicks: asNonNegativeInt(auto?.bufferInsideTicks) ?? 0,
     ticksBelowPrice: asNonNegativeInt(auto?.ticksBelowPrice) ?? 0,
     ticksAbovePrice: asNonNegativeInt(auto?.ticksAbovePrice) ?? 0,
     preMintSwapMode: mode,
@@ -121,9 +130,10 @@ export function computeDistanceOutsideRange(sync: SyncSnapshotLike): number | nu
 
 export function shouldTriggerAutoRebalance(auto: AutoRebalanceSettings, sync: SyncSnapshotLike): boolean {
   if (!isAutoRebalanceConfigValid(auto)) return false;
-  const distance = computeDistanceOutsideRange(sync);
-  if (distance === null) return false;
-  return distance >= auto.bufferTicks && distance > 0;
+  const distanceOutside = computeDistanceOutsideRange(sync);
+  if (distanceOutside === null) return false;
+  if (distanceOutside > 0 && distanceOutside >= auto.bufferTicks) return true;
+  return shouldTriggerInsideBuffer(auto.bufferInsideEnabled, auto.bufferInsideTicks, sync);
 }
 
 export function alignToTickSpacing(rawTick: number, tickSpacing: number): number {

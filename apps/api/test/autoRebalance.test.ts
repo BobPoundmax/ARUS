@@ -19,6 +19,8 @@ test("parseAutoRebalanceSettings normalizes missing and invalid values", () => {
   assert.deepEqual(parsed, {
     enabled: true,
     bufferTicks: 7,
+    bufferInsideEnabled: false,
+    bufferInsideTicks: 0,
     ticksBelowPrice: 25,
     ticksAbovePrice: 0,
     preMintSwapMode: "heuristic",
@@ -43,6 +45,8 @@ test("shouldTriggerAutoRebalance respects buffer and out-of-range distance", () 
   const auto = {
     enabled: true,
     bufferTicks: 10,
+    bufferInsideEnabled: false,
+    bufferInsideTicks: 0,
     ticksBelowPrice: 60,
     ticksAbovePrice: 60,
     preMintSwapMode: "heuristic" as const,
@@ -62,6 +66,8 @@ test("computeAutoRebalanceTickRange aligns to tick spacing", () => {
   const auto = {
     enabled: true,
     bufferTicks: 0,
+    bufferInsideEnabled: false,
+    bufferInsideTicks: 0,
     ticksBelowPrice: 63,
     ticksAbovePrice: 67,
     preMintSwapMode: "heuristic" as const,
@@ -100,6 +106,44 @@ test("computeRebalanceMintDesiredAmounts falls back to legacy tokensOwed fees", 
     amount0Desired: 13n,
     amount1Desired: 24n,
   });
+});
+
+test("shouldTriggerAutoRebalance triggers inside buffer when close to boundary in range", () => {
+  const auto = {
+    enabled: true,
+    bufferTicks: 10,
+    bufferInsideEnabled: true,
+    bufferInsideTicks: 10,
+    ticksBelowPrice: 60,
+    ticksAbovePrice: 60,
+    preMintSwapMode: "heuristic" as const,
+    reinvest: { enabled: false, thresholdPct: 1 },
+  };
+  assert.equal(
+    shouldTriggerAutoRebalance(auto, { tickLower: 100, tickUpper: 200, poolTick: 105, tickSpacing: 5 }),
+    true,
+  );
+  assert.equal(
+    shouldTriggerAutoRebalance(auto, { tickLower: 100, tickUpper: 200, poolTick: 115, tickSpacing: 5 }),
+    false,
+  );
+});
+
+test("shouldTriggerAutoRebalance inside buffer disabled uses only outside buffer", () => {
+  const auto = {
+    enabled: true,
+    bufferTicks: 10,
+    bufferInsideEnabled: false,
+    bufferInsideTicks: 100,
+    ticksBelowPrice: 60,
+    ticksAbovePrice: 60,
+    preMintSwapMode: "heuristic" as const,
+    reinvest: { enabled: false, thresholdPct: 1 },
+  };
+  assert.equal(
+    shouldTriggerAutoRebalance(auto, { tickLower: 100, tickUpper: 200, poolTick: 105, tickSpacing: 5 }),
+    false,
+  );
 });
 
 test("computeRebalanceMintDesiredAmounts returns zeros for missing values", () => {

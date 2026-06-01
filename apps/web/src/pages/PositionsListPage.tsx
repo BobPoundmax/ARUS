@@ -4,7 +4,7 @@ import {
   networkNameForChainId,
   networkNamesForChainIds,
 } from "../lib/wcAutoRebalanceNetworks";
-import { resolveSuggestedAutoRebalanceTicks } from "@arus/domain";
+import { resolveSuggestedAutoRebalanceTicks, computeDistanceInsideToBoundary, defaultBufferInsideTicks, maxBufferInsideTicks } from "@arus/domain";
 import { PositionPriceRangeBar } from "../components/PositionPriceRangeBar";
 import { Link, useNavigate, useOutletContext } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -92,6 +92,8 @@ type SyncSnapshot = {
 type AutoRebalanceSettings = {
   enabled: boolean;
   bufferTicks: number | null;
+  bufferInsideEnabled: boolean;
+  bufferInsideTicks: number | null;
   ticksBelowPrice: number | null;
   ticksAbovePrice: number | null;
   preMintSwapMode: "heuristic" | "exact";
@@ -172,11 +174,16 @@ function parseAutoRebalanceSettings(automation: unknown): AutoRebalanceSettings 
   const auto = asRecord(automationObj?.autoRebalance);
   const enabled = typeof auto?.enabled === "boolean" ? auto.enabled : false;
   const rawBuffer = asNumber(auto?.bufferTicks);
+  const rawBufferInside = asNumber(auto?.bufferInsideTicks);
   const rawTicksBelow = asNumber(auto?.ticksBelowPrice);
   const rawTicksAbove = asNumber(auto?.ticksAbovePrice);
   const bufferTicks =
     rawBuffer !== null && Number.isFinite(rawBuffer)
       ? Math.max(0, Math.trunc(rawBuffer))
+      : null;
+  const bufferInsideTicks =
+    rawBufferInside !== null && Number.isFinite(rawBufferInside)
+      ? Math.max(0, Math.trunc(rawBufferInside))
       : null;
   const ticksBelowPrice =
     rawTicksBelow !== null && Number.isFinite(rawTicksBelow)
@@ -199,6 +206,9 @@ function parseAutoRebalanceSettings(automation: unknown): AutoRebalanceSettings 
   return {
     enabled,
     bufferTicks,
+    bufferInsideEnabled:
+      typeof auto?.bufferInsideEnabled === "boolean" ? auto.bufferInsideEnabled : false,
+    bufferInsideTicks,
     ticksBelowPrice,
     ticksAbovePrice,
     preMintSwapMode,
@@ -209,11 +219,67 @@ function parseAutoRebalanceSettings(automation: unknown): AutoRebalanceSettings 
   };
 }
 
+function clampBufferInsideTicksString(
+  enabled: boolean,
+  rawInside: string,
+  rawBelow: string,
+  rawAbove: string,
+): string {
+  if (!enabled) return rawInside;
+  const below = Number(rawBelow.trim());
+  const above = Number(rawAbove.trim());
+  if (!Number.isInteger(below) || below < 0 || !Number.isInteger(above) || above < 0) return rawInside;
+  const max = maxBufferInsideTicks(below, above);
+  const raw = rawInside.trim();
+  if (raw.length === 0) return String(defaultBufferInsideTicks(below, above));
+  const parsed = Number(raw);
+  if (!Number.isInteger(parsed) || parsed < 0) return String(defaultBufferInsideTicks(below, above));
+  return String(Math.min(parsed, max));
+}
+
+type SettingsDraft = {
+  bufferTicks: string;
+  bufferInsideEnabled: boolean;
+  bufferInsideTicks: string;
+  ticksBelowPrice: string;
+  ticksAbovePrice: string;
+  preMintSwapMode: "heuristic" | "exact";
+  reinvestEnabled: boolean;
+  reinvestThresholdPct: string;
+};
+
+const EMPTY_SETTINGS_DRAFT: SettingsDraft = {
+  bufferTicks: "",
+  bufferInsideEnabled: false,
+  bufferInsideTicks: "",
+  ticksBelowPrice: "",
+  ticksAbovePrice: "",
+  preMintSwapMode: "heuristic",
+  reinvestEnabled: false,
+  reinvestThresholdPct: "1",
+};
+
+function mergeSettingsDraft(prev: SettingsDraft | undefined, patch: Partial<SettingsDraft>): SettingsDraft {
+  const base = prev ?? EMPTY_SETTINGS_DRAFT;
+  const next = { ...base, ...patch };
+  if (next.bufferInsideEnabled) {
+    next.bufferInsideTicks = clampBufferInsideTicksString(
+      true,
+      next.bufferInsideTicks,
+      next.ticksBelowPrice,
+      next.ticksAbovePrice,
+    );
+  }
+  return next;
+}
+
 function buildNextAutomation(
   automation: unknown,
   patch: Partial<{
     enabled: boolean;
     bufferTicks: number;
+    bufferInsideEnabled: boolean;
+    bufferInsideTicks: number;
     ticksBelowPrice: number;
     ticksAbovePrice: number;
     preMintSwapMode: "heuristic" | "exact";
@@ -227,6 +293,8 @@ function buildNextAutomation(
   const nextAuto: Record<string, unknown> = { ...prevAuto };
   if (patch.enabled !== undefined) nextAuto.enabled = patch.enabled;
   if (patch.bufferTicks !== undefined) nextAuto.bufferTicks = patch.bufferTicks;
+  if (patch.bufferInsideEnabled !== undefined) nextAuto.bufferInsideEnabled = patch.bufferInsideEnabled;
+  if (patch.bufferInsideTicks !== undefined) nextAuto.bufferInsideTicks = patch.bufferInsideTicks;
   if (patch.ticksBelowPrice !== undefined) nextAuto.ticksBelowPrice = patch.ticksBelowPrice;
   if (patch.ticksAbovePrice !== undefined) nextAuto.ticksAbovePrice = patch.ticksAbovePrice;
   if (patch.preMintSwapMode !== undefined) nextAuto.preMintSwapMode = patch.preMintSwapMode;
@@ -290,11 +358,23 @@ function deriveDotStatus(
   if (sync.poolTick === null || sync.tickLower === null || sync.tickUpper === null) return "red";
   const inRange =
     sync.poolTick >= sync.tickLower && sync.poolTick <= sync.tickUpper;
-  if (inRange) return "green";
+  const suggested = resolveSuggestedAutoRebalanceTicks(automationRaw);
+  if (inRange) {
+    if (auto.enabled && auto.bufferInsideEnabled) {
+      const ticksBelow = auto.ticksBelowPrice ?? suggested.ticksBelowPrice;
+      const ticksAbove = auto.ticksAbovePrice ?? suggested.ticksAbovePrice;
+      const insideBuffer =
+        auto.bufferInsideTicks ?? defaultBufferInsideTicks(ticksBelow, ticksAbove);
+      if (insideBuffer > 0) {
+        const distanceInside = computeDistanceInsideToBoundary(sync);
+        if (distanceInside !== null && distanceInside <= insideBuffer) return "orange";
+      }
+    }
+    return "green";
+  }
 
   if (!auto.enabled) return "red";
 
-  const suggested = resolveSuggestedAutoRebalanceTicks(automationRaw);
   const buffer = auto.bufferTicks ?? suggested.bufferTicks;
   const distanceToRange =
     sync.poolTick < sync.tickLower
@@ -580,19 +660,7 @@ export function PositionsListPage() {
   const [rowBusy, setRowBusy] = useState<Record<string, boolean>>({});
   const [rowMessages, setRowMessages] = useState<Record<string, string | null>>({});
   const [settingsOpenId, setSettingsOpenId] = useState<string | null>(null);
-  const [settingsDraftById, setSettingsDraftById] = useState<
-    Record<
-      string,
-      {
-        bufferTicks: string;
-        ticksBelowPrice: string;
-        ticksAbovePrice: string;
-        preMintSwapMode: "heuristic" | "exact";
-        reinvestEnabled: boolean;
-        reinvestThresholdPct: string;
-      }
-    >
-  >({});
+  const [settingsDraftById, setSettingsDraftById] = useState<Record<string, SettingsDraft>>({});
   const [statusFilter, setStatusFilter] = useState<StatusFilterState>({
     inRange: true,
     outOfRange: true,
@@ -938,6 +1006,8 @@ export function PositionsListPage() {
       patch: Partial<{
         enabled: boolean;
         bufferTicks: number;
+        bufferInsideEnabled: boolean;
+        bufferInsideTicks: number;
         ticksBelowPrice: number;
         ticksAbovePrice: number;
         preMintSwapMode: "heuristic" | "exact";
@@ -1030,15 +1100,9 @@ export function PositionsListPage() {
 
   async function saveAutoRebalanceSettings(position: ApiPosition) {
     const positionId = position.id;
-    const draft = settingsDraftById[positionId] ?? {
-      bufferTicks: "",
-      ticksBelowPrice: "",
-      ticksAbovePrice: "",
-      preMintSwapMode: "heuristic",
-      reinvestEnabled: false,
-      reinvestThresholdPct: "1",
-    };
+    const draft = settingsDraftById[positionId] ?? EMPTY_SETTINGS_DRAFT;
     const rawBuffer = draft.bufferTicks.trim();
+    const rawBufferInside = draft.bufferInsideTicks.trim();
     const rawTicksBelow = draft.ticksBelowPrice.trim();
     const rawTicksAbove = draft.ticksAbovePrice.trim();
     const rawReinvestThreshold = draft.reinvestThresholdPct.trim();
@@ -1046,15 +1110,27 @@ export function PositionsListPage() {
     const parsedTicksBelow = Number(rawTicksBelow);
     const parsedTicksAbove = Number(rawTicksAbove);
     const parsedReinvestThreshold = Number(rawReinvestThreshold);
+    const maxInside = maxBufferInsideTicks(parsedTicksBelow, parsedTicksAbove);
+    const parsedBufferInside = draft.bufferInsideEnabled
+      ? rawBufferInside.length > 0
+        ? Number(rawBufferInside)
+        : defaultBufferInsideTicks(parsedTicksBelow, parsedTicksAbove)
+      : 0;
     const isNonNegativeInt = (value: number, raw: string) =>
       raw.length > 0 && Number.isInteger(value) && value >= 0;
     const isThresholdInt = (value: number, raw: string) =>
       raw.length > 0 && Number.isInteger(value) && value >= 1 && value <= 100;
+    const isInsideBufferValid =
+      !draft.bufferInsideEnabled ||
+      (Number.isInteger(parsedBufferInside) &&
+        parsedBufferInside >= 0 &&
+        parsedBufferInside <= maxInside);
     if (
       !isNonNegativeInt(parsedBuffer, rawBuffer) ||
       !isNonNegativeInt(parsedTicksBelow, rawTicksBelow) ||
       !isNonNegativeInt(parsedTicksAbove, rawTicksAbove) ||
-      !isThresholdInt(parsedReinvestThreshold, rawReinvestThreshold)
+      !isThresholdInt(parsedReinvestThreshold, rawReinvestThreshold) ||
+      !isInsideBufferValid
     ) {
       setRowMessages((prev) => ({ ...prev, [positionId]: t("positions.list.autoSettingsInvalid") }));
       return;
@@ -1067,6 +1143,8 @@ export function PositionsListPage() {
       await persistAutoRebalance(position, {
         enabled: auto.enabled,
         bufferTicks: parsedBuffer,
+        bufferInsideEnabled: draft.bufferInsideEnabled,
+        bufferInsideTicks: parsedBufferInside,
         ticksBelowPrice: parsedTicksBelow,
         ticksAbovePrice: parsedTicksAbove,
         preMintSwapMode: draft.preMintSwapMode,
@@ -1093,11 +1171,18 @@ export function PositionsListPage() {
     }
     const auto = parseAutoRebalanceSettings(position.automation);
     const suggested = resolveSuggestedAutoRebalanceTicks(position.automation);
+    const ticksBelow = auto.ticksBelowPrice ?? suggested.ticksBelowPrice;
+    const ticksAbove = auto.ticksAbovePrice ?? suggested.ticksAbovePrice;
     setSettingsDraftById((prev) => ({
       ...prev,
       [position.id]: {
         bufferTicks:
           auto.bufferTicks !== null ? String(auto.bufferTicks) : String(suggested.bufferTicks),
+        bufferInsideEnabled: auto.bufferInsideEnabled,
+        bufferInsideTicks:
+          auto.bufferInsideTicks !== null
+            ? String(auto.bufferInsideTicks)
+            : String(defaultBufferInsideTicks(ticksBelow, ticksAbove)),
         ticksBelowPrice:
           auto.ticksBelowPrice !== null ? String(auto.ticksBelowPrice) : String(suggested.ticksBelowPrice),
         ticksAbovePrice:
@@ -1544,14 +1629,7 @@ export function PositionsListPage() {
                         onChange={(event) =>
                           setSettingsDraftById((prev) => ({
                             ...prev,
-                            [p.id]: {
-                              bufferTicks: prev[p.id]?.bufferTicks ?? "",
-                              ticksBelowPrice: event.target.value,
-                              ticksAbovePrice: prev[p.id]?.ticksAbovePrice ?? "",
-                              preMintSwapMode: prev[p.id]?.preMintSwapMode ?? "heuristic",
-                              reinvestEnabled: prev[p.id]?.reinvestEnabled ?? false,
-                              reinvestThresholdPct: prev[p.id]?.reinvestThresholdPct ?? "1",
-                            },
+                            [p.id]: mergeSettingsDraft(prev[p.id], { ticksBelowPrice: event.target.value }),
                           }))
                         }
                         placeholder="0"
@@ -1565,14 +1643,7 @@ export function PositionsListPage() {
                         onChange={(event) =>
                           setSettingsDraftById((prev) => ({
                             ...prev,
-                            [p.id]: {
-                              bufferTicks: prev[p.id]?.bufferTicks ?? "",
-                              ticksBelowPrice: prev[p.id]?.ticksBelowPrice ?? "",
-                              ticksAbovePrice: event.target.value,
-                              preMintSwapMode: prev[p.id]?.preMintSwapMode ?? "heuristic",
-                              reinvestEnabled: prev[p.id]?.reinvestEnabled ?? false,
-                              reinvestThresholdPct: prev[p.id]?.reinvestThresholdPct ?? "1",
-                            },
+                            [p.id]: mergeSettingsDraft(prev[p.id], { ticksAbovePrice: event.target.value }),
                           }))
                         }
                         placeholder="0"
@@ -1586,14 +1657,53 @@ export function PositionsListPage() {
                         onChange={(event) =>
                           setSettingsDraftById((prev) => ({
                             ...prev,
-                            [p.id]: {
-                              bufferTicks: event.target.value,
-                              ticksBelowPrice: prev[p.id]?.ticksBelowPrice ?? "",
-                              ticksAbovePrice: prev[p.id]?.ticksAbovePrice ?? "",
-                              preMintSwapMode: prev[p.id]?.preMintSwapMode ?? "heuristic",
-                              reinvestEnabled: prev[p.id]?.reinvestEnabled ?? false,
-                              reinvestThresholdPct: prev[p.id]?.reinvestThresholdPct ?? "1",
-                            },
+                            [p.id]: mergeSettingsDraft(prev[p.id], { bufferTicks: event.target.value }),
+                          }))
+                        }
+                        placeholder="0"
+                      />
+                    </label>
+                    <label className="position-settings-field position-status-checkbox">
+                      <input
+                        type="checkbox"
+                        checked={settingsDraftById[p.id]?.bufferInsideEnabled ?? false}
+                        onChange={(event) => {
+                          const enabled = event.target.checked;
+                          const draft = settingsDraftById[p.id];
+                          const below = draft?.ticksBelowPrice ?? "";
+                          const above = draft?.ticksAbovePrice ?? "";
+                          setSettingsDraftById((prev) => ({
+                            ...prev,
+                            [p.id]: mergeSettingsDraft(prev[p.id], {
+                              bufferInsideEnabled: enabled,
+                              bufferInsideTicks: enabled
+                                ? clampBufferInsideTicksString(
+                                    true,
+                                    prev[p.id]?.bufferInsideTicks ?? "",
+                                    below,
+                                    above,
+                                  )
+                                : prev[p.id]?.bufferInsideTicks ?? "",
+                            }),
+                          }));
+                        }}
+                      />
+                      <span className="muted">{t("positions.list.bufferInsideEnabled")}</span>
+                    </label>
+                    <label className="position-settings-field">
+                      <span className="muted">{t("positions.list.bufferInsideTicks")}</span>
+                      <input
+                        inputMode="numeric"
+                        disabled={!(settingsDraftById[p.id]?.bufferInsideEnabled ?? false)}
+                        max={maxBufferInsideTicks(
+                          Number(settingsDraftById[p.id]?.ticksBelowPrice ?? 0),
+                          Number(settingsDraftById[p.id]?.ticksAbovePrice ?? 0),
+                        )}
+                        value={settingsDraftById[p.id]?.bufferInsideTicks ?? ""}
+                        onChange={(event) =>
+                          setSettingsDraftById((prev) => ({
+                            ...prev,
+                            [p.id]: mergeSettingsDraft(prev[p.id], { bufferInsideTicks: event.target.value }),
                           }))
                         }
                         placeholder="0"
@@ -1607,14 +1717,7 @@ export function PositionsListPage() {
                           const value = event.target.value === "exact" ? "exact" : "heuristic";
                           setSettingsDraftById((prev) => ({
                             ...prev,
-                            [p.id]: {
-                              bufferTicks: prev[p.id]?.bufferTicks ?? "",
-                              ticksBelowPrice: prev[p.id]?.ticksBelowPrice ?? "",
-                              ticksAbovePrice: prev[p.id]?.ticksAbovePrice ?? "",
-                              preMintSwapMode: value,
-                              reinvestEnabled: prev[p.id]?.reinvestEnabled ?? false,
-                              reinvestThresholdPct: prev[p.id]?.reinvestThresholdPct ?? "1",
-                            },
+                            [p.id]: mergeSettingsDraft(prev[p.id], { preMintSwapMode: value }),
                           }));
                         }}
                       >
@@ -1629,14 +1732,7 @@ export function PositionsListPage() {
                         onChange={(event) =>
                           setSettingsDraftById((prev) => ({
                             ...prev,
-                            [p.id]: {
-                              bufferTicks: prev[p.id]?.bufferTicks ?? "",
-                              ticksBelowPrice: prev[p.id]?.ticksBelowPrice ?? "",
-                              ticksAbovePrice: prev[p.id]?.ticksAbovePrice ?? "",
-                              preMintSwapMode: prev[p.id]?.preMintSwapMode ?? "heuristic",
-                              reinvestEnabled: event.target.checked,
-                              reinvestThresholdPct: prev[p.id]?.reinvestThresholdPct ?? "1",
-                            },
+                            [p.id]: mergeSettingsDraft(prev[p.id], { reinvestEnabled: event.target.checked }),
                           }))
                         }
                       />
@@ -1650,14 +1746,7 @@ export function PositionsListPage() {
                         onChange={(event) =>
                           setSettingsDraftById((prev) => ({
                             ...prev,
-                            [p.id]: {
-                              bufferTicks: prev[p.id]?.bufferTicks ?? "",
-                              ticksBelowPrice: prev[p.id]?.ticksBelowPrice ?? "",
-                              ticksAbovePrice: prev[p.id]?.ticksAbovePrice ?? "",
-                              preMintSwapMode: prev[p.id]?.preMintSwapMode ?? "heuristic",
-                              reinvestEnabled: prev[p.id]?.reinvestEnabled ?? false,
-                              reinvestThresholdPct: event.target.value,
-                            },
+                            [p.id]: mergeSettingsDraft(prev[p.id], { reinvestThresholdPct: event.target.value }),
                           }))
                         }
                         placeholder="1"

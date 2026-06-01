@@ -25,6 +25,8 @@ export type RebalancePreviewDto = {
   newTickLower: number | null;
   newTickUpper: number | null;
   bufferTicks: number;
+  bufferInsideEnabled: boolean;
+  bufferInsideTicks: number;
   ticksBelowPrice: number;
   ticksAbovePrice: number;
   preMintSwapMode: "heuristic" | "exact";
@@ -91,6 +93,8 @@ export async function buildRebalancePreview(
     newTickLower: newRange?.tickLower ?? null,
     newTickUpper: newRange?.tickUpper ?? null,
     bufferTicks: auto.bufferTicks,
+    bufferInsideEnabled: auto.bufferInsideEnabled,
+    bufferInsideTicks: auto.bufferInsideTicks,
     ticksBelowPrice: auto.ticksBelowPrice,
     ticksAbovePrice: auto.ticksAbovePrice,
     preMintSwapMode: auto.preMintSwapMode,
