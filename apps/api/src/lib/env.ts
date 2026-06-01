@@ -17,6 +17,8 @@ const schema = z.object({
   NODE_ENV: z.string().default("development"),
   PORT: z.coerce.number().default(3000),
   TELEGRAM_BOT_TOKEN: z.string().min(1),
+  /** Max age (seconds) of Telegram initData `auth_date` before login is rejected (replay protection). `0` disables. */
+  TELEGRAM_INITDATA_MAX_AGE_SEC: z.coerce.number().int().nonnegative().default(86_400),
   DATABASE_URL: z.string().min(1),
   JWT_SECRET: z.string().min(16),
   CORS_ORIGIN: z.string().default("http://localhost:5173"),

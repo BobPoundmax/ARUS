@@ -149,6 +149,7 @@ import { registerRebalanceRoutes, enrichPositionsWithRebalanceInFlight } from ".
 import { readPositionSnapshot } from "./services/uniswap/readPosition.js";
 import { syncPositionFromChain } from "./services/uniswap/syncPosition.js";
 import { buildRebalanceTxCalls, type RebalanceEncodedCall } from "./services/uniswap/rebalanceCalls.js";
+import { validateMintExecuteCalls } from "./services/uniswap/validateMintExecuteCalls.js";
 import { planPreMintSwapForBalances } from "./services/uniswap/preMintSwapPlan.js";
 import { prepareExactInSwapForMint } from "./services/uniswap/swapPrepare.js";
 import { userCanAutoRebalance } from "./lib/autoRebalancePolicy.js";
@@ -312,7 +313,7 @@ const cookieOpts = {
   maxAge: 60 * 60 * 24 * 7,
 };
 
-const requireAdmin = makeRequireAdmin();
+const requireAdmin = makeRequireAdmin(env, db);
 registerAdminRoutes(app, { db, env, requireUser, requireAdmin, cookieOpts });
 registerTelegramWebhookRoutes(app, { db, env });
 registerAdminTelegramWebhookRoutes(app, { db, env });
@@ -322,7 +323,11 @@ app.get("/health", async () => ({ ok: true, service: "arus-api" }));
 app.post("/auth/telegram", async (req, reply) => {
   const body = z.object({ initData: z.string().min(1) }).safeParse(req.body);
   if (!body.success) return reply.status(400).send({ error: "invalid_body" });
-  if (!validateTelegramInitData(body.data.initData, env.TELEGRAM_BOT_TOKEN)) {
+  if (
+    !validateTelegramInitData(body.data.initData, env.TELEGRAM_BOT_TOKEN, {
+      maxAgeSeconds: env.TELEGRAM_INITDATA_MAX_AGE_SEC,
+    })
+  ) {
     return reply.status(401).send({ error: "invalid_init_data" });
   }
   const tg = parseInitDataUser(body.data.initData);
@@ -2143,6 +2148,23 @@ app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, rep
   if (!firstCall) return reply.status(400).send({ error: "empty_calls" });
 
   if (!isAddress(w.executorAddress)) return reply.status(400).send({ error: "wallet_mismatch" });
+
+  // All calls must share one supported chain (mint/prepare always emits a single chain).
+  if (!isSupportedChainId(firstCall.chainId)) {
+    return reply.status(400).send({ error: "unsupported_chain" });
+  }
+  if (body.data.calls.some((c) => c.chainId !== firstCall.chainId)) {
+    return reply.status(400).send({ error: "mixed_chain_calls" });
+  }
+
+  // The PK wallet signs whatever calls arrive here; restrict them to the exact
+  // mint/prepare shapes with spender/recipient pinned to the user's own address.
+  const callsAllowed = validateMintExecuteCalls(body.data.calls, {
+    executorAddress: w.executorAddress,
+  });
+  if (!callsAllowed.ok) {
+    return reply.status(400).send({ error: "call_not_allowed", detail: callsAllowed.error });
+  }
 
   let pkHex: `0x${string}`;
   try {

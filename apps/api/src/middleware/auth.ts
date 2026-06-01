@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import type { FastifyReply, FastifyRequest } from "fastify";
+import { isAdminOperator } from "../admin/isAdminOperator.js";
 import type { Db } from "../db/client.js";
 import { users } from "../db/schema.js";
 import { isUserBanned } from "../lib/banPolicy.js";
@@ -41,10 +42,22 @@ export function makeAuthMiddleware(env: Env, db: Db) {
   };
 }
 
-/** Use after `requireUser`. Allows only JWT with `adm` claim (admin Telegram auth). */
-export function makeRequireAdmin() {
+/**
+ * Use after `requireUser`. Requires the JWT `adm` claim AND re-verifies the operator
+ * allowlist on every request, so a 7-day admin token stops working as soon as the
+ * operator is removed from ADMIN_ALLOWED_TELEGRAM_IDS / ADMIN_ALLOWED_TELEGRAM_USERNAMES.
+ */
+export function makeRequireAdmin(env: Env, db: Db) {
   return async function requireAdmin(req: FastifyRequest, reply: FastifyReply) {
-    if (!req.userIsAdmin) {
+    if (!req.userIsAdmin || !req.userId) {
+      return reply.status(403).send({ error: "admin_forbidden" });
+    }
+    const [u] = await db
+      .select({ telegramId: users.telegramId, telegramUsername: users.telegramUsername })
+      .from(users)
+      .where(eq(users.id, req.userId))
+      .limit(1);
+    if (!u || !isAdminOperator(env, { id: Number(u.telegramId), username: u.telegramUsername ?? undefined })) {
       return reply.status(403).send({ error: "admin_forbidden" });
     }
   };

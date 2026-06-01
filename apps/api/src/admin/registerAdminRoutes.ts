@@ -110,7 +110,15 @@ export function registerAdminRoutes(
 
     const token = getAdminTelegramBotToken(env);
 
-    if (!validateTelegramInitData(body.data.initData, token)) {
+    if (
+
+      !validateTelegramInitData(body.data.initData, token, {
+
+        maxAgeSeconds: env.TELEGRAM_INITDATA_MAX_AGE_SEC,
+
+      })
+
+    ) {
 
       return reply.status(401).send({ error: "invalid_init_data" });
 
