@@ -1065,6 +1065,69 @@ export function PositionsListPage() {
     }
   }
 
+  async function runStopRecovery(position: ApiPosition) {
+    const positionId = position.id;
+    if (!window.confirm(t("positions.list.stopRecoveryConfirm"))) return;
+    setRowBusy((prev) => ({ ...prev, [positionId]: true }));
+    setRowMessages((prev) => ({ ...prev, [positionId]: null }));
+    try {
+      const res = await apiFetch(`/positions/${positionId}/stop-recovery`, { method: "POST" });
+      if (!res.ok) throw new Error(await readApiErrorBody(res));
+      setRowMessages((prev) => ({ ...prev, [positionId]: t("positions.list.stopRecoveryDone") }));
+      await fetchPositions();
+      notifyMeSynced();
+    } catch (error) {
+      setRowMessages((prev) => ({
+        ...prev,
+        [positionId]: error instanceof Error ? error.message : String(error),
+      }));
+    } finally {
+      setRowBusy((prev) => ({ ...prev, [positionId]: false }));
+    }
+  }
+
+  async function runArchivePosition(position: ApiPosition) {
+    const positionId = position.id;
+    if (!window.confirm(t("positions.list.deletePositionConfirm"))) return;
+    setRowBusy((prev) => ({ ...prev, [positionId]: true }));
+    setRowMessages((prev) => ({ ...prev, [positionId]: null }));
+    try {
+      const res = await apiFetch(`/positions/${positionId}/archive`, { method: "POST" });
+      if (!res.ok) throw new Error(await readApiErrorBody(res));
+      setPositions((prev) => prev.filter((item) => item.id !== positionId));
+      notifyMeSynced();
+    } catch (error) {
+      setRowMessages((prev) => ({
+        ...prev,
+        [positionId]: error instanceof Error ? error.message : String(error),
+      }));
+    } finally {
+      setRowBusy((prev) => ({ ...prev, [positionId]: false }));
+    }
+  }
+
+  async function runRetryRecovery(position: ApiPosition) {
+    const positionId = position.id;
+    if (!window.confirm(t("positions.list.retryRecoveryConfirm"))) return;
+    setRowBusy((prev) => ({ ...prev, [positionId]: true }));
+    setRowMessages((prev) => ({ ...prev, [positionId]: null }));
+    try {
+      const res = await apiFetch(`/positions/${positionId}/retry-recovery`, { method: "POST" });
+      if (!res.ok) throw new Error(await readApiErrorBody(res));
+      setRowMessages((prev) => ({ ...prev, [positionId]: t("positions.list.retryRecoveryDone") }));
+      await fetchPositions();
+      notifyMeSynced();
+    } catch (error) {
+      const msg = error instanceof Error ? error.message : "";
+      if (msg === "auto_rebalance_slot_limit") {
+        navigate("/billing");
+      }
+      setRowMessages((prev) => ({ ...prev, [positionId]: msg || String(error) }));
+    } finally {
+      setRowBusy((prev) => ({ ...prev, [positionId]: false }));
+    }
+  }
+
   async function saveAutoRebalanceSettings(position: ApiPosition) {
     const positionId = position.id;
     const draft = settingsDraftById[positionId] ?? EMPTY_SETTINGS_DRAFT;
@@ -1504,25 +1567,25 @@ export function PositionsListPage() {
                   </div>
                 </div>
 
-                {!isClosedRow ? (
-                  <div className="position-automation-bar">
-                    <button
-                      type="button"
-                      className={autoEnabled ? "rebalance-toggle-enabled" : "rebalance-toggle-disabled"}
-                      disabled={isBusy || (wcAutoBlocked && !autoEnabled)}
-                      title={
-                        wcAutoBlocked && !autoEnabled
-                          ? t("positions.list.autoRebalanceWcDevelopment")
-                          : autoEnabled
-                            ? t("positions.list.disableAutoRebalanceHint")
-                            : t("positions.list.enableAutoRebalanceHint")
-                      }
-                      onClick={() => void toggleAutoRebalance(p)}
-                    >
-                      {autoEnabled
-                        ? t("positions.list.disableAutoRebalance")
-                        : t("positions.list.enableAutoRebalance")}
-                    </button>
+                <div className="position-automation-bar">
+                  <button
+                    type="button"
+                    className={autoEnabled ? "rebalance-toggle-enabled" : "rebalance-toggle-disabled"}
+                    disabled={isBusy || (wcAutoBlocked && !autoEnabled)}
+                    title={
+                      wcAutoBlocked && !autoEnabled
+                        ? t("positions.list.autoRebalanceWcDevelopment")
+                        : autoEnabled
+                          ? t("positions.list.disableAutoRebalanceHint")
+                          : t("positions.list.enableAutoRebalanceHint")
+                    }
+                    onClick={() => void toggleAutoRebalance(p)}
+                  >
+                    {autoEnabled
+                      ? t("positions.list.disableAutoRebalance")
+                      : t("positions.list.enableAutoRebalance")}
+                  </button>
+                  {!isClosedRow ? (
                     <button
                       type="button"
                       className="position-automation-settings"
@@ -1532,12 +1595,41 @@ export function PositionsListPage() {
                     >
                       {t("positions.list.autoRebalanceSettings")}
                     </button>
-                  </div>
-                ) : null}
+                  ) : null}
+                </div>
                 {!isClosedRow && wcAutoBlocked && !autoEnabled ? (
                   <p className="muted" style={{ margin: "0.25rem 0 0", fontSize: "0.85rem" }}>
                     {t("positions.list.autoRebalanceWcRowHint")}
                   </p>
+                ) : null}
+
+                {p.recovering || isClosedRow ? (
+                  <div className="position-lifecycle-actions">
+                    {p.recovering ? (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void runStopRecovery(p)}
+                      >
+                        {t("positions.list.stopRecovery")}
+                      </button>
+                    ) : isClosedRow ? (
+                      <button
+                        type="button"
+                        disabled={isBusy}
+                        onClick={() => void runRetryRecovery(p)}
+                      >
+                        {t("positions.list.retryRecovery")}
+                      </button>
+                    ) : null}
+                    <button
+                      type="button"
+                      disabled={isBusy}
+                      onClick={() => void runArchivePosition(p)}
+                    >
+                      {t("positions.list.deletePosition")}
+                    </button>
+                  </div>
                 ) : null}
 
                 {isClosedRow && closedExpanded ? (

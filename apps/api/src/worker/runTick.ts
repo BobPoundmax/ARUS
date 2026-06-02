@@ -54,9 +54,13 @@ import { applyRebalanceMintTokenIdUpdate } from "../services/uniswap/postRebalan
 import { stampSegmentCloseFromAutomation } from "../services/positionPerformanceService.js";
 import { finalizeRebalanceInFlightFlags, markRebalanceInFlight } from "../services/rebalance/rebalanceInFlight.js";
 import {
+  clearRecoveryPending,
   enqueueRebalanceRecoveryIfNeeded,
+  isPositionLifecycleTerminated,
+  markRecoveryPending,
   positionHasAutoRebalanceEnabled,
   shouldCancelStaleAutoRebalanceJob,
+  shouldEnqueueClosedPositionForSync,
 } from "../services/rebalance/rebalanceRecovery.js";
 import { classifyWorkerError, computeRunAfterFromBackoff, isFatalWorkerMessage } from "./jobRetry.js";
 import {
@@ -123,7 +127,12 @@ export async function enqueueAutoRebalanceSyncJobs(db: Db): Promise<number> {
   let inserted = 0;
   for (const p of rows) {
     if (pausedUsers.has(p.userId)) continue;
+    if (isPositionLifecycleTerminated(p.status, p.automation)) continue;
     if (!positionHasAutoRebalanceEnabled(p.automation)) continue;
+    const statusLower = p.status.trim().toLowerCase();
+    if (statusLower === "closed" && !shouldEnqueueClosedPositionForSync(p.automation, p.status)) {
+      continue;
+    }
     if (await hasPendingSyncForPosition(db, p.id)) continue;
     await db.insert(jobs).values({
       type: "sync",
@@ -720,6 +729,11 @@ async function processOnePendingBatch(
           const sagaProceedsPatch = proceedsForSaga
             ? exitProceedsToSagaStrings(proceedsForSaga)
             : {};
+          const recoveryPendingAutomation = markRecoveryPending(positionAutomation ?? {});
+          await db
+            .update(positions)
+            .set({ automation: recoveryPendingAutomation })
+            .where(eq(positions.id, p.id));
           await db
             .update(jobs)
             .set({
@@ -755,6 +769,16 @@ async function processOnePendingBatch(
           .where(eq(jobs.id, job.id));
         if (pDone && job.positionId) {
           await finalizeRebalanceInFlightFlags(db, job.positionId);
+          const automationRecord =
+            pDone.automation && typeof pDone.automation === "object"
+              ? (pDone.automation as Record<string, unknown>)
+              : null;
+          if (automationRecord?.recoveryPending === true) {
+            await db
+              .update(positions)
+              .set({ automation: clearRecoveryPending(automationRecord) })
+              .where(eq(positions.id, job.positionId));
+          }
         }
         if (pDone) {
           await notifyRebalanceSuccess(env, db, {

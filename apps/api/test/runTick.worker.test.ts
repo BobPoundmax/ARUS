@@ -95,7 +95,7 @@ test("enqueueAutoRebalanceSyncJobs inserts enabled active and closed positions a
       chainId: 8453,
       nftTokenId: "3",
       status: "closed",
-      automation: { autoRebalance: baseAuto },
+      automation: { autoRebalance: baseAuto, recoveryPending: true },
     },
   ];
   const db = createTickMemoryDb({ positions, jobs: [] });
@@ -108,6 +108,51 @@ test("enqueueAutoRebalanceSyncJobs inserts enabled active and closed positions a
   const n2 = await enqueueAutoRebalanceSyncJobs(db);
   assert.equal(n2, 0);
   assert.equal(db._state.jobs.length, 2);
+});
+
+test("enqueueAutoRebalanceSyncJobs skips closed without recoveryPending", async () => {
+  const positions: MemPos[] = [
+    {
+      id: PID1,
+      userId: UID1,
+      chainId: 8453,
+      nftTokenId: "1",
+      status: "closed",
+      automation: { autoRebalance: baseAuto },
+    },
+  ];
+  const db = createTickMemoryDb({ positions, jobs: [] });
+  const n = await enqueueAutoRebalanceSyncJobs(db);
+  assert.equal(n, 0);
+  assert.equal(db._state.jobs.length, 0);
+});
+
+test("enqueueAutoRebalanceSyncJobs skips archived and abandoned rows", async () => {
+  const positions: MemPos[] = [
+    {
+      id: PID1,
+      userId: UID1,
+      chainId: 8453,
+      nftTokenId: "1",
+      status: "archived",
+      automation: { autoRebalance: baseAuto, recoveryPending: true },
+    },
+    {
+      id: PID2,
+      userId: UID1,
+      chainId: 8453,
+      nftTokenId: "2",
+      status: "closed",
+      automation: {
+        autoRebalance: baseAuto,
+        recoveryPending: true,
+        recoveryAbandonedAt: "2025-01-01",
+      },
+    },
+  ];
+  const db = createTickMemoryDb({ positions, jobs: [] });
+  const n = await enqueueAutoRebalanceSyncJobs(db);
+  assert.equal(n, 0);
 });
 
 test("enqueueAutoRebalanceSyncJobs skips billing_credit_paused users", async () => {
@@ -377,6 +422,8 @@ test("runWorkerTick: exit stage completes leaves pending with saga tail", async 
     assert.ok(Array.isArray(saga?.txHashes) && (saga?.txHashes as string[]).length >= 1);
     assert.equal(saga?.exitProceeds0, "1100");
     assert.equal(saga?.exitProceeds1, "2050");
+    const posAfter = db._state.positions.find((p) => p.id === PID1);
+    assert.equal((posAfter!.automation as Record<string, unknown>).recoveryPending, true);
   } finally {
     Object.assign(workerTickDeps, prev);
   }

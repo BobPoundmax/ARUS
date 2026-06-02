@@ -4,6 +4,7 @@ import { z } from "zod";
 import type { Db } from "../db/client.js";
 import { jobs, positions, wallets } from "../db/schema.js";
 import type { Env } from "../lib/env.js";
+import { AutoRebalanceSlotLimitError } from "../billing/subscriptionSlots.js";
 import {
   InsufficientCreditForRebalanceError,
   enforceRebalanceSolvency,
@@ -21,10 +22,16 @@ import {
   buildAdminGroupsFromFlatSegments,
 } from "../services/rebalance/chainHistoryService.js";
 import {
+  archivePosition,
+  retryPositionRecovery,
+  stopPositionRecovery,
+} from "../services/rebalance/positionLifecycleService.js";
+import {
   getInFlightRebalancePositionIds,
   hasPendingRebalanceJob,
   markRebalanceInFlight,
 } from "../services/rebalance/rebalanceInFlight.js";
+import { isPositionRecovering } from "../services/rebalance/rebalanceRecovery.js";
 import { mergeRebalanceSagaPayload, parseRebalanceSaga } from "../worker/rebalanceSaga.js";
 
 async function loadOwnedPosition(
@@ -277,10 +284,30 @@ export function registerRebalanceRoutes(
       .where(eq(positions.userId, req.userId!))
       .orderBy(desc(positions.createdAt));
 
-    const segments = flattenChainHistoryForUser(list);
+    const visibleRows = list.filter((p) => p.status.trim().toLowerCase() !== "archived");
+    const segments = flattenChainHistoryForUser(visibleRows);
+    const groups = buildAdminGroupsFromFlatSegments(segments, visibleRows);
+    const inFlightIds = await getInFlightRebalancePositionIds(db, { userId: req.userId! });
+    const rowById = new Map(visibleRows.map((p) => [p.id, p]));
+
     return {
       segments,
-      positions: buildAdminGroupsFromFlatSegments(segments, list),
+      positions: groups.map((group) => {
+        const p = rowById.get(group.positionId);
+        const rebalanceInFlight = inFlightIds.has(group.positionId);
+        return {
+          ...group,
+          positionStatus: p?.status ?? null,
+          recovering: p
+            ? isPositionRecovering({
+                automation: p.automation,
+                status: p.status,
+                rebalanceInFlight,
+                hasPendingRebalanceJob: rebalanceInFlight,
+              })
+            : false,
+        };
+      }),
     };
   });
 
@@ -322,6 +349,65 @@ export function registerRebalanceRoutes(
       chainId: query.success ? query.data.chainId : undefined,
     });
     return { positionIds: [...ids] };
+  });
+
+  app.post("/positions/:id/stop-recovery", { preHandler: requireUser }, async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    try {
+      await stopPositionRecovery(db, id, req.userId!);
+      return { ok: true };
+    } catch (e) {
+      if (e instanceof Error && e.message === "not_found") {
+        return reply.status(404).send({ error: "not_found" });
+      }
+      throw e;
+    }
+  });
+
+  app.post("/positions/:id/archive", { preHandler: requireUser }, async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    try {
+      await archivePosition(db, id, req.userId!);
+      return { ok: true };
+    } catch (e) {
+      if (e instanceof Error && e.message === "not_found") {
+        return reply.status(404).send({ error: "not_found" });
+      }
+      throw e;
+    }
+  });
+
+  app.post("/positions/:id/retry-recovery", { preHandler: requireUser }, async (req, reply) => {
+    const id = (req.params as { id: string }).id;
+    try {
+      await enforceRebalanceSolvency(db, req.userId!);
+    } catch (e) {
+      if (e instanceof InsufficientCreditForRebalanceError) {
+        return reply.status(402).send({ error: e.code });
+      }
+      if (e instanceof AutoRebalanceSlotLimitError) {
+        return reply.status(402).send({ error: e.code });
+      }
+      throw e;
+    }
+    try {
+      const enqueued = await retryPositionRecovery(db, id, req.userId!);
+      return { ok: true, enqueued };
+    } catch (e) {
+      if (e instanceof Error) {
+        if (e.message === "not_found") return reply.status(404).send({ error: "not_found" });
+        if (e.message === "position_archived") {
+          return reply.status(400).send({ error: "position_archived" });
+        }
+        if (e.message === "recovery_not_eligible") {
+          return reply.status(400).send({ error: "recovery_not_eligible" });
+        }
+        if (e.message === "auto_rebalance_slot_limit") {
+          return reply.status(402).send({ error: "auto_rebalance_slot_limit" });
+        }
+      }
+      throw e;
+    }
   });
 }
 

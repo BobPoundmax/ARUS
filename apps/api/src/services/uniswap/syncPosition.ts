@@ -16,6 +16,7 @@ import {
   hasPendingRebalanceJob,
   isRebalanceInFlightAutomation,
 } from "../rebalance/rebalanceInFlight.js";
+import { isRecoveryEligible, isPositionLifecycleTerminated } from "../rebalance/rebalanceRecovery.js";
 
 export type SyncPositionOptions = {
   /** Skip external-collect fee detection (after in-app collect/rebalance/close settlement). */
@@ -35,21 +36,21 @@ export async function syncPositionFromChain(
     snap = await readPositionSnapshot(client, row.chainId, tokenId);
   } catch (error) {
     if (isBurnedPositionReadError(error)) {
-      const auto = parseAutoRebalanceSettings(row.automation);
+      const prev =
+        row.automation && typeof row.automation === "object"
+          ? (row.automation as Record<string, unknown>)
+          : {};
+      const prevSync =
+        prev.syncSnapshot && typeof prev.syncSnapshot === "object"
+          ? (prev.syncSnapshot as Record<string, unknown>)
+          : null;
       const inFlightFlag =
         isRebalanceInFlightAutomation(row.automation) ||
         (await hasPendingRebalanceJob(db, row.id));
       const recoverableAuto =
-        auto.enabled && isAutoRebalanceConfigValid(auto);
+        !isPositionLifecycleTerminated(row.status, row.automation) &&
+        isRecoveryEligible(prev, row.status, prevSync);
       if (inFlightFlag || recoverableAuto) {
-        const prev =
-          row.automation && typeof row.automation === "object"
-            ? (row.automation as Record<string, unknown>)
-            : {};
-        const prevSync =
-          prev.syncSnapshot && typeof prev.syncSnapshot === "object"
-            ? (prev.syncSnapshot as Record<string, unknown>)
-            : null;
         const poolAddress = row.poolAddress as `0x${string}` | null;
         if (prevSync && poolAddress) {
           try {

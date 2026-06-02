@@ -39,7 +39,7 @@ test("filterDiscoverCloseCandidates skips auto-rebalance orphan with unowned NFT
       id: "orphan",
       nftTokenId: "99",
       status: "active",
-      automation: { autoRebalance: baseAuto, syncSnapshot: poolSync },
+      automation: { autoRebalance: baseAuto, syncSnapshot: poolSync, recoveryPending: true },
     },
     {
       id: "gone",
@@ -53,7 +53,7 @@ test("filterDiscoverCloseCandidates skips auto-rebalance orphan with unowned NFT
   assert.deepEqual(toClose, ["gone"]);
 });
 
-test("pickOrphanRebalanceRowForMint prefers in-flight closed orphan", () => {
+test("pickOrphanRebalanceRowForMint prefers in-flight closed orphan with recoveryPending", () => {
   const poolKey = poolKeyFromSync(poolSync)!;
   const match = pickOrphanRebalanceRowForPool(
     poolKey,
@@ -63,7 +63,7 @@ test("pickOrphanRebalanceRowForMint prefers in-flight closed orphan", () => {
         id: "closed-orphan",
         nftTokenId: "1",
         status: "closed",
-        automation: { autoRebalance: baseAuto, syncSnapshot: poolSync },
+        automation: { autoRebalance: baseAuto, syncSnapshot: poolSync, recoveryPending: true },
         createdAt: new Date("2025-01-01"),
       },
       {
@@ -79,7 +79,43 @@ test("pickOrphanRebalanceRowForMint prefers in-flight closed orphan", () => {
   assert.deepEqual(match, { positionId: "closed-orphan", oldNftTokenId: "1" });
 });
 
-test("isDiscoverProtectedOrphan true for closed auto-rebalance row", () => {
+test("pickOrphanRebalanceRowForPool skips abandoned rows", () => {
+  const poolKey = poolKeyFromSync(poolSync)!;
+  const match = pickOrphanRebalanceRowForPool(
+    poolKey,
+    "42",
+    [
+      {
+        id: "abandoned",
+        nftTokenId: "1",
+        status: "closed",
+        automation: {
+          autoRebalance: baseAuto,
+          syncSnapshot: poolSync,
+          recoveryAbandonedAt: "2025-01-01",
+        },
+      },
+    ],
+    new Set(),
+  );
+  assert.equal(match, null);
+});
+
+test("isDiscoverProtectedOrphan true for closed row with recoveryPending", () => {
+  assert.equal(
+    isDiscoverProtectedOrphan(
+      {
+        status: "closed",
+        nftTokenId: "1",
+        automation: { autoRebalance: baseAuto, syncSnapshot: poolSync, recoveryPending: true },
+      },
+      new Set(),
+    ),
+    true,
+  );
+});
+
+test("isDiscoverProtectedOrphan false for old closed auto row without recoveryPending", () => {
   assert.equal(
     isDiscoverProtectedOrphan(
       {
@@ -89,16 +125,35 @@ test("isDiscoverProtectedOrphan true for closed auto-rebalance row", () => {
       },
       new Set(),
     ),
-    true,
+    false,
   );
 });
 
 test("shouldIncludeClosedPositionInList when auto-rebalance enabled", () => {
-  assert.equal(shouldIncludeClosedPositionInList({ autoRebalance: baseAuto }), true);
-  assert.equal(shouldIncludeClosedPositionInList({ autoRebalance: { ...baseAuto, enabled: false } }), false);
+  assert.equal(shouldIncludeClosedPositionInList({ autoRebalance: baseAuto }, "closed"), true);
+  assert.equal(
+    shouldIncludeClosedPositionInList({ autoRebalance: { ...baseAuto, enabled: false } }, "closed"),
+    false,
+  );
+  assert.equal(
+    shouldIncludeClosedPositionInList({ autoRebalance: baseAuto, recoveryAbandonedAt: "x" }, "closed"),
+    false,
+  );
 });
 
-test("isPositionRecovering for closed auto-rebalance orphan", () => {
+test("isPositionRecovering for closed auto-rebalance orphan with recoveryPending", () => {
+  assert.equal(
+    isPositionRecovering({
+      automation: { autoRebalance: baseAuto, syncSnapshot: poolSync, recoveryPending: true },
+      status: "closed",
+      rebalanceInFlight: false,
+      hasPendingRebalanceJob: false,
+    }),
+    true,
+  );
+});
+
+test("isPositionRecovering false for old closed auto row", () => {
   assert.equal(
     isPositionRecovering({
       automation: { autoRebalance: baseAuto, syncSnapshot: poolSync },
@@ -106,6 +161,6 @@ test("isPositionRecovering for closed auto-rebalance orphan", () => {
       rebalanceInFlight: false,
       hasPendingRebalanceJob: false,
     }),
-    true,
+    false,
   );
 });

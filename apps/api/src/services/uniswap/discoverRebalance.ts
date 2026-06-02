@@ -10,6 +10,7 @@ import {
 } from "../rebalance/rebalanceInFlight.js";
 import {
   isDiscoverProtectedOrphan,
+  isPositionLifecycleTerminated,
   positionHasAutoRebalanceEnabled,
 } from "../rebalance/rebalanceRecovery.js";
 
@@ -62,6 +63,7 @@ export function pickOrphanRebalanceRowForPool(
 
   for (const row of existingRows) {
     if (row.nftTokenId === newNftTokenId) continue;
+    if (isPositionLifecycleTerminated(row.status, row.automation)) continue;
     if (!positionHasAutoRebalanceEnabled(row.automation)) continue;
     const sync = syncSnapshotFromAutomation(row.automation);
     const rowPoolKey = poolKeyFromSync(sync);

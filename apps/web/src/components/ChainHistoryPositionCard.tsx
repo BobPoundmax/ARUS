@@ -57,10 +57,16 @@ export function ChainHistoryPositionCard({
   position,
   busyKey,
   onDeleteSegment,
+  onStopRecovery,
+  onDeletePosition,
+  onRetryRecovery,
 }: {
   position: PositionChainHistoryGroup;
   busyKey: string | null;
   onDeleteSegment: (positionId: string, segmentIndex: number) => void;
+  onStopRecovery?: (positionId: string) => void;
+  onDeletePosition?: (positionId: string) => void;
+  onRetryRecovery?: (positionId: string) => void;
 }) {
   const { t } = useTranslation();
   const poolLabel =
@@ -69,6 +75,9 @@ export function ChainHistoryPositionCard({
       : "—";
   const feeLabel = formatPoolFee(position.poolFee);
   const perf = position.performance;
+  const isClosedStatus =
+    position.positionStatus?.trim().toLowerCase() === "closed" ||
+    (!position.hasActiveSegment && !position.recovering);
 
   return (
     <details className="chain-history-card">
@@ -78,7 +87,11 @@ export function ChainHistoryPositionCard({
             {position.positionLabel || position.positionId.slice(0, 8)}
           </Link>
           <div className="chain-history-card-badges">
-            {position.hasActiveSegment ? (
+            {position.recovering ? (
+              <span className="chain-history-tag chain-history-tag--active">
+                {t("positions.list.recoveringBadge")}
+              </span>
+            ) : position.hasActiveSegment ? (
               <span className="chain-history-tag chain-history-tag--active">
                 {t("chainHistory.activeBadge")}
               </span>
@@ -99,6 +112,36 @@ export function ChainHistoryPositionCard({
             {t("chainHistory.poolFee")} {feeLabel}
           </span>
         </div>
+        {onStopRecovery || onDeletePosition || onRetryRecovery ? (
+          <div className="chain-history-lifecycle-actions row" onClick={(e) => e.preventDefault()}>
+            {position.recovering && onStopRecovery ? (
+              <button
+                type="button"
+                disabled={Boolean(busyKey)}
+                onClick={() => onStopRecovery(position.positionId)}
+              >
+                {t("chainHistory.stopRecovery")}
+              </button>
+            ) : isClosedStatus && onRetryRecovery ? (
+              <button
+                type="button"
+                disabled={Boolean(busyKey)}
+                onClick={() => onRetryRecovery(position.positionId)}
+              >
+                {t("chainHistory.retryRecovery")}
+              </button>
+            ) : null}
+            {onDeletePosition ? (
+              <button
+                type="button"
+                disabled={Boolean(busyKey)}
+                onClick={() => onDeletePosition(position.positionId)}
+              >
+                {t("chainHistory.deletePosition")}
+              </button>
+            ) : null}
+          </div>
+        ) : null}
       </summary>
 
       <div className="chain-history-card-body">

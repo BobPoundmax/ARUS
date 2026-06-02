@@ -1,9 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  isRecoveryEligible,
   needsRebalanceRecovery,
   shouldCancelStaleAutoRebalanceJob,
   enqueueRebalanceRecoveryIfNeeded,
+  shouldEnqueueClosedPositionForSync,
 } from "../src/services/rebalance/rebalanceRecovery.ts";
 import { isRebalanceInFlightAutomation } from "../src/services/rebalance/rebalanceInFlight.ts";
 import type { AutoRebalanceSettings } from "../src/services/uniswap/autoRebalance.ts";
@@ -18,10 +20,47 @@ const validAuto: AutoRebalanceSettings = {
   reinvest: { enabled: false, bufferTicks: 0 },
 };
 
-test("needsRebalanceRecovery true for closed position with auto-rebalance", () => {
+const baseAutomation = {
+  autoRebalance: {
+    enabled: true,
+    bufferTicks: 10,
+    bufferInsideEnabled: true,
+    ticksBelowPrice: 60,
+    ticksAbovePrice: 60,
+    preMintSwapMode: "heuristic",
+  },
+  syncSnapshot: {
+    liquidity: "0",
+    tickLower: 100,
+    tickUpper: 200,
+    poolTick: 150,
+    tickSpacing: 5,
+    token0: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+    token1: "0x4200000000000000000000000000000000000006",
+    fee: 500,
+    sqrtPriceX96:
+      "14614467034852101032872730522039888223787239703017855885183993609478489105909673545",
+  },
+};
+
+test("needsRebalanceRecovery false for closed position without recoveryPending", () => {
   assert.equal(
     needsRebalanceRecovery({
       auto: validAuto,
+      automation: baseAutomation as Record<string, unknown>,
+      syncSnapshot: { liquidity: "0" },
+      positionStatus: "closed",
+      hasPendingRebalanceJob: false,
+    }),
+    false,
+  );
+});
+
+test("needsRebalanceRecovery true for closed position with recoveryPending", () => {
+  assert.equal(
+    needsRebalanceRecovery({
+      auto: validAuto,
+      automation: { ...baseAutomation, recoveryPending: true } as Record<string, unknown>,
       syncSnapshot: { liquidity: "0" },
       positionStatus: "closed",
       hasPendingRebalanceJob: false,
@@ -34,6 +73,7 @@ test("needsRebalanceRecovery true for active zero liquidity", () => {
   assert.equal(
     needsRebalanceRecovery({
       auto: validAuto,
+      automation: baseAutomation as Record<string, unknown>,
       syncSnapshot: { liquidity: "0" },
       positionStatus: "active",
       hasPendingRebalanceJob: false,
@@ -46,6 +86,7 @@ test("needsRebalanceRecovery false when liquidity positive", () => {
   assert.equal(
     needsRebalanceRecovery({
       auto: validAuto,
+      automation: baseAutomation as Record<string, unknown>,
       syncSnapshot: { liquidity: "1000" },
       positionStatus: "active",
       hasPendingRebalanceJob: false,
@@ -58,11 +99,36 @@ test("needsRebalanceRecovery false when rebalance job pending", () => {
   assert.equal(
     needsRebalanceRecovery({
       auto: validAuto,
+      automation: { ...baseAutomation, recoveryPending: true } as Record<string, unknown>,
       syncSnapshot: { liquidity: "0" },
       positionStatus: "closed",
       hasPendingRebalanceJob: true,
     }),
     false,
+  );
+});
+
+test("needsRebalanceRecovery false when recovery abandoned", () => {
+  assert.equal(
+    isRecoveryEligible(
+      { ...baseAutomation, recoveryPending: true, recoveryAbandonedAt: "2025-01-01" } as Record<
+        string,
+        unknown
+      >,
+      "closed",
+    ),
+    false,
+  );
+});
+
+test("shouldEnqueueClosedPositionForSync false without recoveryPending", () => {
+  assert.equal(shouldEnqueueClosedPositionForSync(baseAutomation, "closed"), false);
+});
+
+test("shouldEnqueueClosedPositionForSync true with recoveryPending", () => {
+  assert.equal(
+    shouldEnqueueClosedPositionForSync({ ...baseAutomation, recoveryPending: true }, "closed"),
+    true,
   );
 });
 
@@ -119,7 +185,7 @@ test("shouldCancelStaleAutoRebalanceJob true for fresh exit when trigger gone", 
   );
 });
 
-test("enqueueRebalanceRecoveryIfNeeded reactivates closed position and enqueues tail job", async () => {
+test("enqueueRebalanceRecoveryIfNeeded reactivates closed position with recoveryPending and enqueues tail job", async () => {
   const positionId = "11111111-1111-1111-1111-111111111111";
   const userId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
   const state = {
@@ -129,26 +195,8 @@ test("enqueueRebalanceRecoveryIfNeeded reactivates closed position and enqueues 
         userId,
         status: "closed",
         automation: {
-          autoRebalance: {
-            enabled: true,
-            bufferTicks: 10,
-            bufferInsideEnabled: true,
-            ticksBelowPrice: 60,
-            ticksAbovePrice: 60,
-            preMintSwapMode: "heuristic",
-          },
-          syncSnapshot: {
-            liquidity: "0",
-            tickLower: 100,
-            tickUpper: 200,
-            poolTick: 150,
-            tickSpacing: 5,
-            token0: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
-            token1: "0x4200000000000000000000000000000000000006",
-            fee: 500,
-            sqrtPriceX96:
-              "14614467034852101032872730522039888223787239703017855885183993609478489105909673545",
-          },
+          ...baseAutomation,
+          recoveryPending: true,
         },
       },
     ],
@@ -203,10 +251,58 @@ test("enqueueRebalanceRecoveryIfNeeded reactivates closed position and enqueues 
   assert.equal(ok, true);
   assert.equal(state.positions[0]!.status, "active");
   assert.equal(isRebalanceInFlightAutomation(state.positions[0]!.automation), true);
+  assert.equal(state.positions[0]!.automation.recoveryPending, true);
   assert.equal(state.jobs.length, 1);
   assert.equal(state.jobs[0]!.type, "rebalance");
   const payload = state.jobs[0]!.payload as Record<string, unknown>;
   const saga = payload.rebalanceSaga as Record<string, unknown>;
   assert.equal(saga.stage, "tail");
   assert.equal(payload.source, "recovery");
+});
+
+test("enqueueRebalanceRecoveryIfNeeded skips closed row without recoveryPending", async () => {
+  const positionId = "11111111-1111-1111-1111-111111111111";
+  const userId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+  const state = {
+    positions: [
+      {
+        id: positionId,
+        userId,
+        status: "closed",
+        automation: baseAutomation,
+      },
+    ],
+    jobs: [] as Array<Record<string, unknown>>,
+  };
+
+  const db = {
+    select() {
+      return {
+        from() {
+          return {
+            where() {
+              return {
+                limit: async () => [],
+              };
+            },
+          };
+        },
+      };
+    },
+    update() {
+      throw new Error("should not update");
+    },
+    insert() {
+      throw new Error("should not insert");
+    },
+  } as unknown as import("../src/db/client.js").Db;
+
+  const ok = await enqueueRebalanceRecoveryIfNeeded(db, {
+    positionId,
+    userId,
+    status: "closed",
+    automation: state.positions[0]!.automation as Record<string, unknown>,
+  });
+
+  assert.equal(ok, false);
 });

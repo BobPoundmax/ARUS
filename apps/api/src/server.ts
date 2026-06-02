@@ -772,11 +772,12 @@ app.get("/positions", { preHandler: requireUser }, async (req, reply) => {
     .where(whereExpr)
     .orderBy(desc(positions.createdAt));
 
-  const list = allRows.filter(
-    (p) =>
-      p.status.trim().toLowerCase() !== "closed" ||
-      shouldIncludeClosedPositionInList(p.automation),
-  );
+  const list = allRows.filter((p) => {
+    const st = p.status.trim().toLowerCase();
+    if (st === "archived") return false;
+    if (st !== "closed") return true;
+    return shouldIncludeClosedPositionInList(p.automation, p.status);
+  });
 
   // Enrich each position with the latest sync job so the UI can surface
   // sync failures (e.g. RPC errors) without exposing the raw jobs table.

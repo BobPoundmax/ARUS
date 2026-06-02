@@ -67,6 +67,59 @@ export function ChainHistoryPage() {
     }
   }
 
+  async function stopRecovery(positionId: string) {
+    if (busyKey) return;
+    if (!window.confirm(t("chainHistory.stopRecoveryConfirm"))) return;
+    setBusyKey(positionId);
+    try {
+      const res = await apiFetch(`/positions/${encodeURIComponent(positionId)}/stop-recovery`, {
+        method: "POST",
+      });
+      if (!res.ok) {
+        setError(await readApiErrorBody(res));
+        return;
+      }
+      void load();
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function deletePosition(positionId: string) {
+    if (busyKey) return;
+    if (!window.confirm(t("chainHistory.deletePositionConfirm"))) return;
+    setBusyKey(positionId);
+    try {
+      const res = await apiFetch(`/positions/${encodeURIComponent(positionId)}/archive`, {
+        method: "POST",
+      });
+      if (!res.ok) {
+        setError(await readApiErrorBody(res));
+        return;
+      }
+      setPositions((prev) => prev.filter((p) => p.positionId !== positionId));
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  async function retryRecovery(positionId: string) {
+    if (busyKey) return;
+    setBusyKey(positionId);
+    try {
+      const res = await apiFetch(`/positions/${encodeURIComponent(positionId)}/retry-recovery`, {
+        method: "POST",
+      });
+      if (!res.ok) {
+        setError(await readApiErrorBody(res));
+        return;
+      }
+      void load();
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
   return (
     <div className="stack">
       <h1>{t("chainHistory.title")}</h1>
@@ -110,6 +163,9 @@ export function ChainHistoryPage() {
               onDeleteSegment={(positionId, segmentIndex) =>
                 void deleteSegment(positionId, segmentIndex)
               }
+              onStopRecovery={(positionId) => void stopRecovery(positionId)}
+              onDeletePosition={(positionId) => void deletePosition(positionId)}
+              onRetryRecovery={(positionId) => void retryRecovery(positionId)}
             />
           ))}
         </div>

@@ -10,23 +10,92 @@ import {
 } from "../uniswap/autoRebalance.js";
 import { liquidityBigIntFromSyncSnapshot } from "../uniswap/rebalanceCalls.js";
 import { stampSegmentCloseFromAutomation } from "../positionPerformanceService.js";
-import { hasPendingRebalanceJob, markRebalanceInFlight } from "./rebalanceInFlight.js";
+import {
+  clearRebalanceInFlight,
+  hasPendingRebalanceJob,
+  isRebalanceInFlightAutomation,
+  markRebalanceInFlight,
+} from "./rebalanceInFlight.js";
 import { mergeRebalanceSagaPayload } from "../../worker/rebalanceSaga.js";
 import type { RebalanceSagaV1 } from "../../worker/rebalanceSaga.js";
 
+export function syncSnapshotFromAutomation(automation: unknown): Record<string, unknown> | null {
+  if (!automation || typeof automation !== "object") return null;
+  const sync = (automation as Record<string, unknown>).syncSnapshot;
+  return sync && typeof sync === "object" ? (sync as Record<string, unknown>) : null;
+}
+
+export function isRecoveryAbandonedOrArchived(automation: unknown): boolean {
+  if (!automation || typeof automation !== "object") return false;
+  const record = automation as Record<string, unknown>;
+  return Boolean(record.recoveryAbandonedAt || record.recoveryArchivedAt);
+}
+
+/** Position row excluded from automation, discover protection, and sync enqueue. */
+export function isPositionLifecycleTerminated(
+  status: string,
+  automation: unknown,
+): boolean {
+  const st = status.trim().toLowerCase();
+  if (st === "archived") return true;
+  return isRecoveryAbandonedOrArchived(automation);
+}
+
+export function markRecoveryPending(automation: Record<string, unknown>): Record<string, unknown> {
+  return { ...automation, recoveryPending: true };
+}
+
+export function clearRecoveryPending(automation: Record<string, unknown>): Record<string, unknown> {
+  const next = { ...automation };
+  delete next.recoveryPending;
+  return next;
+}
+
+/**
+ * Whether automatic recovery / worker tail mint should run for this row.
+ * Closed rows recover only when explicitly flagged (mid-rebalance or user retry).
+ */
+export function isRecoveryEligible(
+  automation: Record<string, unknown>,
+  status: string,
+  syncSnapshot?: Record<string, unknown> | null,
+): boolean {
+  if (isRecoveryAbandonedOrArchived(automation)) return false;
+  const auto = parseAutoRebalanceSettings(automation);
+  if (!isAutoRebalanceConfigValid(auto)) return false;
+
+  if (isRebalanceInFlightAutomation(automation)) return true;
+  if (automation.recoveryPending === true) return true;
+
+  const st = status.trim().toLowerCase();
+  if (st === "closed" || st === "archived") return false;
+
+  const sync = syncSnapshot ?? syncSnapshotFromAutomation(automation);
+  return liquidityBigIntFromSyncSnapshot(sync) === 0n;
+}
+
+/** Whether a closed row should receive periodic auto-rebalance sync jobs. */
+export function shouldEnqueueClosedPositionForSync(
+  automation: unknown,
+  status: string,
+): boolean {
+  if (!automation || typeof automation !== "object") return false;
+  const record = automation as Record<string, unknown>;
+  if (isRecoveryAbandonedOrArchived(record)) return false;
+  if (!parseAutoRebalanceSettings(record).enabled) return false;
+  if (isRebalanceInFlightAutomation(record)) return true;
+  return record.recoveryPending === true;
+}
+
 export function needsRebalanceRecovery(params: {
   auto: AutoRebalanceSettings;
+  automation: Record<string, unknown>;
   syncSnapshot: Record<string, unknown> | null;
   positionStatus: string;
   hasPendingRebalanceJob: boolean;
 }): boolean {
-  if (!isAutoRebalanceConfigValid(params.auto)) return false;
   if (params.hasPendingRebalanceJob) return false;
-
-  const status = params.positionStatus.trim().toLowerCase();
-  if (status === "closed") return true;
-
-  return liquidityBigIntFromSyncSnapshot(params.syncSnapshot) === 0n;
+  return isRecoveryEligible(params.automation, params.positionStatus, params.syncSnapshot);
 }
 
 /**
@@ -56,14 +125,12 @@ export async function enqueueRebalanceRecoveryIfNeeded(
 ): Promise<boolean> {
   const automationRecord = params.automation ?? {};
   const auto = parseAutoRebalanceSettings(automationRecord);
-  const syncRecord =
-    automationRecord.syncSnapshot && typeof automationRecord.syncSnapshot === "object"
-      ? (automationRecord.syncSnapshot as Record<string, unknown>)
-      : null;
+  const syncRecord = syncSnapshotFromAutomation(automationRecord);
 
   if (
     !needsRebalanceRecovery({
       auto,
+      automation: automationRecord,
       syncSnapshot: syncRecord,
       positionStatus: params.status,
       hasPendingRebalanceJob: await hasPendingRebalanceJob(db, params.positionId),
@@ -74,6 +141,7 @@ export async function enqueueRebalanceRecoveryIfNeeded(
 
   let nextAutomation = stampSegmentCloseFromAutomation(automationRecord) ?? automationRecord;
   nextAutomation = markRebalanceInFlight(nextAutomation, "rebalance");
+  nextAutomation = markRecoveryPending(nextAutomation);
 
   const statusLower = params.status.trim().toLowerCase();
   if (statusLower === "closed") {
@@ -117,22 +185,22 @@ export function positionHasAutoRebalanceEnabled(automation: unknown): boolean {
   return parseAutoRebalanceSettings(automation).enabled;
 }
 
-function syncSnapshotFromAutomation(automation: unknown): Record<string, unknown> | null {
-  if (!automation || typeof automation !== "object") return null;
-  const sync = (automation as Record<string, unknown>).syncSnapshot;
-  return sync && typeof sync === "object" ? (sync as Record<string, unknown>) : null;
-}
-
 /** Discover must not close rows that are expected to be recreated by auto-rebalance recovery. */
 export function isDiscoverProtectedOrphan(
   row: { status: string; automation: unknown; nftTokenId: string },
   ownedTokenIds: ReadonlySet<string>,
 ): boolean {
-  const auto = parseAutoRebalanceSettings(row.automation);
-  const syncRecord = syncSnapshotFromAutomation(row.automation);
+  if (isPositionLifecycleTerminated(row.status, row.automation)) return false;
+  const automationRecord =
+    row.automation && typeof row.automation === "object"
+      ? (row.automation as Record<string, unknown>)
+      : {};
+  const auto = parseAutoRebalanceSettings(automationRecord);
+  const syncRecord = syncSnapshotFromAutomation(automationRecord);
   if (
     needsRebalanceRecovery({
       auto,
+      automation: automationRecord,
       syncSnapshot: syncRecord,
       positionStatus: row.status,
       hasPendingRebalanceJob: false,
@@ -158,16 +226,35 @@ export function isPositionRecovering(params: {
   rebalanceInFlight: boolean;
   hasPendingRebalanceJob: boolean;
 }): boolean {
+  if (isPositionLifecycleTerminated(params.status, params.automation)) return false;
   if (params.rebalanceInFlight || params.hasPendingRebalanceJob) return true;
-  const auto = parseAutoRebalanceSettings(params.automation);
+  const automationRecord =
+    params.automation && typeof params.automation === "object"
+      ? (params.automation as Record<string, unknown>)
+      : {};
+  const auto = parseAutoRebalanceSettings(automationRecord);
   return needsRebalanceRecovery({
     auto,
-    syncSnapshot: syncSnapshotFromAutomation(params.automation),
+    automation: automationRecord,
+    syncSnapshot: syncSnapshotFromAutomation(automationRecord),
     positionStatus: params.status,
     hasPendingRebalanceJob: false,
   });
 }
 
-export function shouldIncludeClosedPositionInList(automation: unknown): boolean {
+export function shouldIncludeClosedPositionInList(
+  automation: unknown,
+  status: string,
+): boolean {
+  const st = status.trim().toLowerCase();
+  if (st === "archived") return false;
+  if (isRecoveryAbandonedOrArchived(automation)) {
+    return false;
+  }
+  if (!automation || typeof automation !== "object") return false;
+  const record = automation as Record<string, unknown>;
+  if (isRecoveryEligible(record, status)) return true;
   return positionHasAutoRebalanceEnabled(automation);
 }
+
+export { clearRebalanceInFlight };
