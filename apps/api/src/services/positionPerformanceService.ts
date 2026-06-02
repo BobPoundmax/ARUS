@@ -346,6 +346,29 @@ export function stampActiveSegmentExitInterimMetrics(
   };
 }
 
+/** Close the active segment and open a new one when mint linked but sync rollover did not run. */
+export function ensureSegmentRolloverAfterRecoveryMint(params: {
+  automation: Record<string, unknown>;
+  chainId: number;
+  oldNftTokenId: string;
+  newNftTokenId: string;
+  nowIso?: string;
+}): Record<string, unknown> {
+  if (params.oldNftTokenId === params.newNftTokenId) return params.automation;
+  const chain = parseChain(params.automation.positionChain);
+  if (!chain) return params.automation;
+  const active = chain.segments.find((s) => s.endedAt === null);
+  if (!active || active.nftTokenId !== params.oldNftTokenId) return params.automation;
+  return closeAndOpenSegment({
+    automation: params.automation,
+    chainId: params.chainId,
+    oldNftTokenId: params.oldNftTokenId,
+    newNftTokenId: params.newNftTokenId,
+    closeReason: "rebalance",
+    nowIso: params.nowIso ?? new Date().toISOString(),
+  });
+}
+
 export function closeAndOpenSegment(params: {
   automation: Record<string, unknown>;
   chainId: number;

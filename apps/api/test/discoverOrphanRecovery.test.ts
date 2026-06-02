@@ -79,6 +79,51 @@ test("pickOrphanRebalanceRowForMint prefers in-flight closed orphan with recover
   assert.deepEqual(match, { positionId: "closed-orphan", oldNftTokenId: "1" });
 });
 
+test("pickOrphanRebalanceRowForPool prefers position-chain parent over newer auto row", () => {
+  const poolKey = poolKeyFromSync(poolSync)!;
+  const match = pickOrphanRebalanceRowForPool(
+    poolKey,
+    "5237414",
+    [
+      {
+        id: "parent",
+        nftTokenId: "5201053",
+        status: "active",
+        automation: {
+          autoRebalance: baseAuto,
+          syncSnapshot: { ...poolSync, liquidity: "0" },
+          recoveryPending: true,
+          positionChain: {
+            chainStartedAt: "2025-01-01T00:00:00.000Z",
+            chainStartUsd: { num: "1", den: "1" },
+            chainFeesCollectedUsd: { num: "0", den: "1" },
+            segments: [
+              {
+                nftTokenId: "5201053",
+                startedAt: "2025-01-01T00:00:00.000Z",
+                endedAt: null,
+                startUsd: { num: "1", den: "1" },
+                endUsd: null,
+                closeSyncSnapshot: { ...poolSync, amount0: "1", amount1: "2" },
+              },
+            ],
+          },
+        },
+        createdAt: new Date("2025-01-01"),
+      },
+      {
+        id: "newer",
+        nftTokenId: "5180587",
+        status: "active",
+        automation: { autoRebalance: baseAuto, syncSnapshot: poolSync },
+        createdAt: new Date("2025-06-01"),
+      },
+    ],
+    new Set(),
+  );
+  assert.deepEqual(match, { positionId: "parent", oldNftTokenId: "5201053" });
+});
+
 test("pickOrphanRebalanceRowForPool skips abandoned rows", () => {
   const poolKey = poolKeyFromSync(poolSync)!;
   const match = pickOrphanRebalanceRowForPool(

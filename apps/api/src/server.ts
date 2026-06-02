@@ -121,6 +121,7 @@ import {
 import { AUTO_REBALANCE_FALLBACK_BUFFER_TICKS } from "@arus/domain";
 import {
   computePositionPerformance,
+  ensureSegmentRolloverAfterRecoveryMint,
   mergeAutomationOnPatch,
   stampSegmentCloseFromAutomation,
 } from "./services/positionPerformanceService.js";
@@ -960,6 +961,29 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
       if (pReassigned) {
         try {
           await syncPositionFromChain(db, env, pReassigned, { skipExternalFeeCheck: true });
+          const [pSynced] = await db
+            .select()
+            .from(positions)
+            .where(eq(positions.id, orphanMatch.positionId))
+            .limit(1);
+          if (pSynced && pSynced.nftTokenId === nftTokenId) {
+            const autoRecord =
+              pSynced.automation && typeof pSynced.automation === "object"
+                ? (pSynced.automation as Record<string, unknown>)
+                : {};
+            const rolled = ensureSegmentRolloverAfterRecoveryMint({
+              automation: autoRecord,
+              chainId: pSynced.chainId,
+              oldNftTokenId: orphanMatch.oldNftTokenId,
+              newNftTokenId: nftTokenId,
+            });
+            if (rolled !== autoRecord) {
+              await db
+                .update(positions)
+                .set({ automation: rolled })
+                .where(eq(positions.id, orphanMatch.positionId));
+            }
+          }
         } catch {
           /* sync best-effort after NFT link */
         }

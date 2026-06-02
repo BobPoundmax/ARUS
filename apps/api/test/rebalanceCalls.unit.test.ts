@@ -1,11 +1,18 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { getAmountsForLiquidity, getSqrtRatioAtTick } from "@arus/domain";
 import {
   buildExitStageCalls,
+  isRecoveryWalletBalanceLagging,
   liquidityBigIntFromSyncSnapshot,
   needsCollectOnly,
   resolveRebalanceTailTotals,
+  resolveRecoveryWalletMintBudget,
 } from "../src/services/uniswap/rebalanceCalls.ts";
+
+const tickLower = -12_000;
+const tickUpper = 12_000;
+const sqrtP = getSqrtRatioAtTick(0);
 
 test("liquidityBigIntFromSyncSnapshot reads bigint liquidity", () => {
   assert.equal(liquidityBigIntFromSyncSnapshot({ liquidity: "42" }), 42n);
@@ -58,6 +65,52 @@ test("resolveRebalanceTailTotals without wallet returns proceeds unchanged", () 
     total0: 10n,
     total1: 20n,
   });
+});
+
+test("resolveRecoveryWalletMintBudget uses full wallet when within close liquidity cap", () => {
+  const targetL = 5n * 10n ** 17n;
+  const { amount0: p0, amount1: p1 } = getAmountsForLiquidity(sqrtP, tickLower, tickUpper, targetL);
+  const proceeds = { amount0: p0, amount1: p1 };
+  const wallet = { balance0: (p0 * 55n) / 100n, balance1: (p1 * 95n) / 100n };
+  const budget = resolveRecoveryWalletMintBudget(proceeds, wallet, sqrtP, tickLower, tickUpper);
+  assert.equal(budget.total0, wallet.balance0);
+  assert.equal(budget.total1, wallet.balance1);
+});
+
+test("per-token proceeds cap truncates USDC after partial ETH swap", () => {
+  const proceeds = { amount0: 100n, amount1: 10n };
+  const wallet = { balance0: 50n, balance1: 60n };
+  assert.deepEqual(resolveRebalanceTailTotals(proceeds, wallet), { total0: 50n, total1: 10n });
+});
+
+test("resolveRecoveryWalletMintBudget scales down wallet that exceeds close liquidity", () => {
+  const proceeds = { amount0: 100_000_000n, amount1: 100_000_000n };
+  const wallet = { balance0: 500_000_000n, balance1: 500_000_000n };
+  const budget = resolveRecoveryWalletMintBudget(proceeds, wallet, sqrtP, tickLower, tickUpper);
+  assert.ok(budget.total0 < wallet.balance0);
+  assert.ok(budget.total1 < wallet.balance1);
+  assert.ok(budget.total0 > 0n);
+  assert.ok(budget.total1 > 0n);
+});
+
+test("isRecoveryWalletBalanceLagging false when wallet liquidity is near close estimate", () => {
+  const targetL = 5n * 10n ** 17n;
+  const { amount0: p0, amount1: p1 } = getAmountsForLiquidity(sqrtP, tickLower, tickUpper, targetL);
+  const proceeds = { amount0: p0, amount1: p1 };
+  const wallet = { balance0: (p0 * 98n) / 100n, balance1: (p1 * 98n) / 100n };
+  assert.equal(
+    isRecoveryWalletBalanceLagging(proceeds, wallet, sqrtP, tickLower, tickUpper),
+    false,
+  );
+});
+
+test("isRecoveryWalletBalanceLagging true when wallet is far below close estimate", () => {
+  const proceeds = { amount0: 1_000_000_000_000_000_000n, amount1: 100_000_000n };
+  const wallet = { balance0: 10_000_000_000_000_000n, balance1: 1_000_000n };
+  assert.equal(
+    isRecoveryWalletBalanceLagging(proceeds, wallet, sqrtP, tickLower, tickUpper),
+    true,
+  );
 });
 
 test("buildExitStageCalls skipToTail when liquidity zero and nothing owed", async () => {

@@ -11,6 +11,7 @@ import {
   needsCollectOnly,
   readWalletTokenBalances,
   type RebalancePipelineStage,
+  type TailTotalsSource,
 } from "../services/uniswap/rebalanceCalls.js";
 import { parseMintedNpmTokenIdFromReceipt } from "../services/uniswap/mintReceipt.js";
 import { parseAutoRebalanceSettings, parseSyncSnapshot, shouldTriggerAutoRebalance } from "../services/uniswap/autoRebalance.js";
@@ -51,7 +52,7 @@ import {
 import { planDelegateExecution } from "../services/delegation/planDelegateExecution.js";
 import { syncPositionFromChain } from "../services/uniswap/syncPosition.js";
 import { applyRebalanceMintTokenIdUpdate } from "../services/uniswap/postRebalanceMint.js";
-import { stampSegmentCloseFromAutomation, stampActiveSegmentExitInterimMetrics } from "../services/positionPerformanceService.js";
+import { stampSegmentCloseFromAutomation, stampActiveSegmentExitInterimMetrics, ensureSegmentRolloverAfterRecoveryMint } from "../services/positionPerformanceService.js";
 import { finalizeRebalanceInFlightFlags, markRebalanceInFlight } from "../services/rebalance/rebalanceInFlight.js";
 import {
   buildRecoveryDiagnostics,
@@ -536,6 +537,35 @@ async function processOnePendingBatch(
           walletBalance1 = wb.balance1;
         }
 
+        const isRecoveryJob = jobPayload.source === "recovery";
+        const tailTotalsSource: TailTotalsSource | undefined =
+          isRecoveryJob && stage === "tail" && walletBalance0 !== undefined && walletBalance1 !== undefined
+            ? "wallet"
+            : undefined;
+        if (tailTotalsSource === "wallet" && exitProceeds) {
+          // #region agent log
+          fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+            method: "POST",
+            headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "864b57" },
+            body: JSON.stringify({
+              sessionId: "864b57",
+              location: "runTick.ts:recoveryTailWalletBudget",
+              message: "recovery_wallet_mint_budget",
+              data: {
+                jobId: job.id,
+                positionId: p.id,
+                exitProceeds0: exitProceeds.amount0.toString(),
+                exitProceeds1: exitProceeds.amount1.toString(),
+                walletBalance0: walletBalance0!.toString(),
+                walletBalance1: walletBalance1!.toString(),
+              },
+              hypothesisId: "H6-double-swap",
+              timestamp: Date.now(),
+            }),
+          }).catch(() => {});
+          // #endregion
+        }
+
         let built = await workerTickDeps.buildRebalancePipelineCalls(publicClient, {
           chainId: p.chainId,
           recipient,
@@ -546,6 +576,7 @@ async function processOnePendingBatch(
           walletBalance1,
           exitProceeds0: exitProceeds?.amount0,
           exitProceeds1: exitProceeds?.amount1,
+          tailTotalsSource,
         });
 
         /** True when exit planner had nothing on-chain and we immediately switched to tail in this same pass. */
@@ -567,6 +598,7 @@ async function processOnePendingBatch(
             walletBalance1: wb.balance1,
             exitProceeds0: recoveredProceeds?.amount0,
             exitProceeds1: recoveredProceeds?.amount1,
+            tailTotalsSource: isRecoveryJob ? "wallet" : undefined,
           });
         }
 
@@ -738,12 +770,50 @@ async function processOnePendingBatch(
               .limit(1);
             if (pAfterMint) {
               await workerTickDeps.syncPositionFromChain(db, env, pAfterMint);
+              const [pSynced] = await db
+                .select()
+                .from(positions)
+                .where(eq(positions.id, p.id))
+                .limit(1);
+              if (pSynced && pSynced.nftTokenId !== oldNftTokenIdAtStart) {
+                const autoRecord =
+                  pSynced.automation && typeof pSynced.automation === "object"
+                    ? (pSynced.automation as Record<string, unknown>)
+                    : {};
+                const rolled = ensureSegmentRolloverAfterRecoveryMint({
+                  automation: autoRecord,
+                  chainId: p.chainId,
+                  oldNftTokenId: oldNftTokenIdAtStart,
+                  newNftTokenId: pSynced.nftTokenId,
+                });
+                if (rolled !== autoRecord) {
+                  await db
+                    .update(positions)
+                    .set({ automation: rolled })
+                    .where(eq(positions.id, p.id));
+                }
+              }
             }
           }
         }
 
         if (built.endsWithMint && !mintTokenIdLinked) {
           throw new Error("rebalance_mint_token_id_unparsed");
+        }
+
+        if (built.endsWithMint) {
+          const [pMintVerify] = await db
+            .select()
+            .from(positions)
+            .where(eq(positions.id, p.id))
+            .limit(1);
+          if (pMintVerify?.nftTokenId === oldNftTokenIdAtStart) {
+            throw new Error("rebalance_mint_token_id_unlinked");
+          }
+          const verifySync = syncSnapshotFromPosition(pMintVerify?.automation);
+          if (liquidityBigIntFromSyncSnapshot(verifySync) === 0n) {
+            throw new Error("rebalance_mint_zero_liquidity");
+          }
         }
 
         if (useDelegate && delegationRow && delegateGasReceipts.length > 0 && delegateGasRate) {
@@ -816,10 +886,19 @@ async function processOnePendingBatch(
             pDone.automation && typeof pDone.automation === "object"
               ? (pDone.automation as Record<string, unknown>)
               : null;
-          if (automationRecord?.recoveryPending === true) {
+          const recoveryWasPending = automationRecord?.recoveryPending === true;
+          const nftUnchanged = pDone.nftTokenId === oldNftTokenIdAtStart;
+          const syncAfter = syncSnapshotFromPosition(pDone.automation);
+          const stillEmpty = liquidityBigIntFromSyncSnapshot(syncAfter) === 0n;
+          if (recoveryWasPending && (nftUnchanged || stillEmpty)) {
             await db
               .update(positions)
-              .set({ automation: clearRecoveryPending(automationRecord) })
+              .set({ automation: markRecoveryPending(automationRecord ?? {}) })
+              .where(eq(positions.id, job.positionId));
+          } else if (recoveryWasPending) {
+            await db
+              .update(positions)
+              .set({ automation: clearRecoveryPending(automationRecord!) })
               .where(eq(positions.id, job.positionId));
           }
         }

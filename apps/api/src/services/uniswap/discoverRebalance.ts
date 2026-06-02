@@ -13,6 +13,8 @@ import {
   isPositionLifecycleTerminated,
   positionHasAutoRebalanceEnabled,
 } from "../rebalance/rebalanceRecovery.js";
+import { parseChain } from "../positionPerformanceService.js";
+import { liquidityBigIntFromSyncSnapshot } from "./rebalanceCalls.js";
 
 export type DiscoverExistingRow = {
   id: string;
@@ -51,14 +53,40 @@ function rowCreatedAtMs(row: DiscoverExistingRow): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-/** Prefer in-flight / recovering rows, then newest createdAt. */
+function orphanRecoveryScore(row: DiscoverExistingRow, inFlightIds: ReadonlySet<string>): number {
+  let score = 0;
+  if (inFlightIds.has(row.id)) score += 100;
+  const automation =
+    row.automation && typeof row.automation === "object"
+      ? (row.automation as Record<string, unknown>)
+      : null;
+  if (automation?.recoveryPending === true) score += 200;
+  if (isRebalanceInFlightAutomation(row.automation)) score += 50;
+  const chain = automation ? parseChain(automation.positionChain) : null;
+  const active = chain?.segments.find((s) => s.endedAt === null);
+  if (active?.closeSyncSnapshot) score += 150;
+  const sync = syncSnapshotFromAutomation(row.automation);
+  if (sync && liquidityBigIntFromSyncSnapshot(sync) === 0n) score += 75;
+  if (row.status.trim().toLowerCase() === "closed") score += 10;
+  return score;
+}
+
+function chainSegmentCount(row: DiscoverExistingRow): number {
+  const automation =
+    row.automation && typeof row.automation === "object"
+      ? (row.automation as Record<string, unknown>)
+      : null;
+  return parseChain(automation?.positionChain)?.segments.length ?? 0;
+}
+
+/** Prefer in-flight / recovering rows, then position-chain parents, then oldest createdAt. */
 export function pickOrphanRebalanceRowForPool(
   newPoolKey: string,
   newNftTokenId: string,
   existingRows: DiscoverExistingRow[],
   inFlightIds: ReadonlySet<string>,
 ): { positionId: string; oldNftTokenId: string } | null {
-  type Scored = { row: DiscoverExistingRow; score: number; createdAtMs: number };
+  type Scored = { row: DiscoverExistingRow; score: number; createdAtMs: number; segmentCount: number };
   const scored: Scored[] = [];
 
   for (const row of existingRows) {
@@ -69,15 +97,20 @@ export function pickOrphanRebalanceRowForPool(
     const rowPoolKey = poolKeyFromSync(sync);
     if (rowPoolKey !== newPoolKey) continue;
 
-    let score = 0;
-    if (inFlightIds.has(row.id)) score += 100;
-    if (isRebalanceInFlightAutomation(row.automation)) score += 50;
-    if (row.status.trim().toLowerCase() === "closed") score += 10;
-    scored.push({ row, score, createdAtMs: rowCreatedAtMs(row) });
+    scored.push({
+      row,
+      score: orphanRecoveryScore(row, inFlightIds),
+      createdAtMs: rowCreatedAtMs(row),
+      segmentCount: chainSegmentCount(row),
+    });
   }
 
   if (scored.length === 0) return null;
-  scored.sort((a, b) => b.score - a.score || b.createdAtMs - a.createdAtMs);
+  scored.sort((a, b) => {
+    if (b.score !== a.score) return b.score - a.score;
+    if (b.segmentCount !== a.segmentCount) return b.segmentCount - a.segmentCount;
+    return a.createdAtMs - b.createdAtMs;
+  });
   const best = scored[0]!.row;
   return { positionId: best.id, oldNftTokenId: best.nftTokenId };
 }

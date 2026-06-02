@@ -1,6 +1,13 @@
 import type { PublicClient } from "viem";
 import { getUniswapV3Addresses } from "../registry.js";
-import { deriveMintAmountsForBalances, MAX_TICK, MIN_TICK, planRebalancePreMintSwap } from "@arus/domain";
+import {
+  deriveMintAmountsForBalances,
+  getLiquidityForAmounts,
+  getSqrtRatioAtTick,
+  MAX_TICK,
+  MIN_TICK,
+  planRebalancePreMintSwap,
+} from "@arus/domain";
 import { erc20Abi } from "./abis.js";
 import {
   computeAutoRebalanceTickRange,
@@ -148,7 +155,7 @@ export async function buildExitStageCalls(args: {
   return { ok: true, skipToTail: true };
 }
 
-export type TailTotalsSource = "snapshot" | "proceeds";
+export type TailTotalsSource = "snapshot" | "proceeds" | "wallet";
 
 export type ExitProceedsTotals = {
   amount0: bigint;
@@ -169,6 +176,92 @@ export function resolveRebalanceTailTotals(
     total0: proceeds.amount0 <= wallet.balance0 ? proceeds.amount0 : wallet.balance0,
     total1: proceeds.amount1 <= wallet.balance1 ? proceeds.amount1 : wallet.balance1,
   };
+}
+
+const RECOVERY_WALLET_LAG_MIN_BPS = 9_500n;
+const RECOVERY_BUDGET_SCALE_BPS = 10_000n;
+
+function rebalanceTickRangeFromAutomation(
+  automation: unknown,
+  syncSnapshot: Record<string, unknown>,
+): { tickLower: number; tickUpper: number } | BuildRebalanceCallsFailure {
+  const auto = parseAutoRebalanceSettings(automation);
+  const syncLike = parseSyncSnapshot(automation);
+  const computedRange = computeAutoRebalanceTickRange(syncLike, auto);
+  const tickLower = computedRange?.tickLower ?? Number(syncSnapshot.tickLower ?? 0);
+  const tickUpper = computedRange?.tickUpper ?? Number(syncSnapshot.tickUpper ?? 0);
+  if (!Number.isInteger(tickLower) || !Number.isInteger(tickUpper) || tickLower >= tickUpper) {
+    return { error: "invalid_rebalance_tick_range" };
+  }
+  if (tickLower < MIN_TICK || tickUpper > MAX_TICK) {
+    return { error: "rebalance_tick_range_out_of_bounds" };
+  }
+  return { tickLower, tickUpper };
+}
+
+function liquidityForAmountPair(
+  sqrtP: bigint,
+  tickLower: number,
+  tickUpper: number,
+  amount0: bigint,
+  amount1: bigint,
+): bigint {
+  const sqrtL = getSqrtRatioAtTick(tickLower);
+  const sqrtU = getSqrtRatioAtTick(tickUpper);
+  return getLiquidityForAmounts(sqrtP, sqrtL, sqrtU, amount0, amount1);
+}
+
+/**
+ * Recovery tail: wallet may hold a different token mix than saga exit proceeds after a partial swap.
+ * Compare deployable liquidity instead of per-token minimums.
+ */
+export function isRecoveryWalletBalanceLagging(
+  proceeds: ExitProceedsTotals,
+  wallet: { balance0: bigint; balance1: bigint },
+  sqrtP: bigint,
+  tickLower: number,
+  tickUpper: number,
+): boolean {
+  const targetL = liquidityForAmountPair(sqrtP, tickLower, tickUpper, proceeds.amount0, proceeds.amount1);
+  if (targetL <= 0n) return false;
+  const walletL = liquidityForAmountPair(sqrtP, tickLower, tickUpper, wallet.balance0, wallet.balance1);
+  return walletL * 10_000n < targetL * RECOVERY_WALLET_LAG_MIN_BPS;
+}
+
+/**
+ * Recovery tail budget: start from actual wallet balances, cap to close-sync exit liquidity
+ * so mint volume matches the position's estimated close value (not stale saga token splits).
+ */
+export function resolveRecoveryWalletMintBudget(
+  proceeds: ExitProceedsTotals,
+  wallet: { balance0: bigint; balance1: bigint },
+  sqrtP: bigint,
+  tickLower: number,
+  tickUpper: number,
+): { total0: bigint; total1: bigint } {
+  const targetL = liquidityForAmountPair(sqrtP, tickLower, tickUpper, proceeds.amount0, proceeds.amount1);
+  const walletL = liquidityForAmountPair(sqrtP, tickLower, tickUpper, wallet.balance0, wallet.balance1);
+  if (targetL <= 0n || walletL <= targetL) {
+    return { total0: wallet.balance0, total1: wallet.balance1 };
+  }
+
+  let lo = 1n;
+  let hi = RECOVERY_BUDGET_SCALE_BPS;
+  let best = { total0: wallet.balance0, total1: wallet.balance1 };
+  while (lo <= hi) {
+    const mid = (lo + hi) / 2n;
+    const total0 = (wallet.balance0 * mid) / RECOVERY_BUDGET_SCALE_BPS;
+    const total1 = (wallet.balance1 * mid) / RECOVERY_BUDGET_SCALE_BPS;
+    const L = liquidityForAmountPair(sqrtP, tickLower, tickUpper, total0, total1);
+    if (L <= targetL) {
+      best = { total0, total1 };
+      lo = mid + 1n;
+    } else {
+      if (mid === 0n) break;
+      hi = mid - 1n;
+    }
+  }
+  return best;
 }
 
 async function buildTailCallsFromTotals(
@@ -195,20 +288,11 @@ async function buildTailCallsFromTotals(
   const token1 = syncSnapshot.token1 as `0x${string}`;
   const fee = Number(syncSnapshot.fee ?? 0);
 
-  const auto = parseAutoRebalanceSettings(args.automation);
-  const syncLike = parseSyncSnapshot(args.automation);
-  const computedRange = computeAutoRebalanceTickRange(syncLike, auto);
-  const fallbackTickLower = Number(syncSnapshot.tickLower ?? 0);
-  const fallbackTickUpper = Number(syncSnapshot.tickUpper ?? 0);
-  const tickLower = computedRange?.tickLower ?? fallbackTickLower;
-  const tickUpper = computedRange?.tickUpper ?? fallbackTickUpper;
+  const tickRange = rebalanceTickRangeFromAutomation(args.automation, syncSnapshot);
+  if ("error" in tickRange) return tickRange;
+  const { tickLower, tickUpper } = tickRange;
 
-  if (!Number.isInteger(tickLower) || !Number.isInteger(tickUpper) || tickLower >= tickUpper) {
-    return { error: "invalid_rebalance_tick_range" };
-  }
-  if (tickLower < MIN_TICK || tickUpper > MAX_TICK) {
-    return { error: "rebalance_tick_range_out_of_bounds" };
-  }
+  const auto = parseAutoRebalanceSettings(args.automation);
 
   let total0 = args.total0;
   let total1 = args.total1;
@@ -333,7 +417,8 @@ async function buildTailCallsFromTotals(
 
 /**
  * Staged rebalance: `exit` = decrease/collect (or collect-only recovery); `tail` = swap + approvals + mint.
- * For `tail`, use position exit proceeds (snapshot or saga) capped by wallet balances — never raw wallet alone.
+ * For `tail`, use position exit proceeds (snapshot or saga) capped by wallet balances.
+ * Recovery jobs use `wallet`: actual balances capped to close liquidity, then pre-mint swap from that mix.
  */
 export async function buildRebalancePipelineCalls(
   publicClient: PublicClient,
@@ -346,7 +431,7 @@ export async function buildRebalancePipelineCalls(
     /** Wallet balances after exit — used to cap proceeds, not as the sole mint budget */
     walletBalance0?: bigint;
     walletBalance1?: bigint;
-    /** `snapshot`: manual-style totals without wallet cap; `proceeds` (default): exit proceeds + optional wallet cap */
+    /** `snapshot`: manual-style totals without wallet cap; `proceeds` (default): exit proceeds + optional wallet cap; `wallet`: recovery — wallet budget capped to close estimate */
     tailTotalsSource?: TailTotalsSource;
     /** When set (worker saga), overrides snapshot-derived exit proceeds */
     exitProceeds0?: bigint;
@@ -372,12 +457,34 @@ export async function buildRebalancePipelineCalls(
     return { error: "missing_sync_snapshot" };
   }
 
+  const tickRange = rebalanceTickRangeFromAutomation(args.automation, syncSnapshot);
+  if ("error" in tickRange) return tickRange;
+  const { tickLower, tickUpper } = tickRange;
+  const sqrtP = sqrtPriceX96FromSnapshot(syncSnapshot);
+
   let total0: bigint;
   let total1: bigint;
   if (args.tailTotalsSource === "snapshot") {
     const m = computeRebalanceMintDesiredAmounts(syncSnapshot);
     total0 = m.amount0Desired;
     total1 = m.amount1Desired;
+  } else if (args.tailTotalsSource === "wallet") {
+    if (args.walletBalance0 === undefined || args.walletBalance1 === undefined) {
+      return { error: "missing_wallet_balances" };
+    }
+    const wallet = { balance0: args.walletBalance0, balance1: args.walletBalance1 };
+    if (args.exitProceeds0 !== undefined && args.exitProceeds1 !== undefined && sqrtP !== null) {
+      const proceeds = { amount0: args.exitProceeds0, amount1: args.exitProceeds1 };
+      if (isRecoveryWalletBalanceLagging(proceeds, wallet, sqrtP, tickLower, tickUpper)) {
+        return { error: "recovery_wallet_balance_lagging", detail: "wait_for_exit_settlement" };
+      }
+      const budget = resolveRecoveryWalletMintBudget(proceeds, wallet, sqrtP, tickLower, tickUpper);
+      total0 = budget.total0;
+      total1 = budget.total1;
+    } else {
+      total0 = wallet.balance0;
+      total1 = wallet.balance1;
+    }
   } else {
     let proceeds: ExitProceedsTotals;
     if (args.exitProceeds0 !== undefined && args.exitProceeds1 !== undefined) {
@@ -393,6 +500,14 @@ export async function buildRebalancePipelineCalls(
     const resolved = resolveRebalanceTailTotals(proceeds, wallet);
     total0 = resolved.total0;
     total1 = resolved.total1;
+    if (
+      wallet &&
+      args.exitProceeds0 !== undefined &&
+      args.exitProceeds1 !== undefined &&
+      (proceeds.amount0 > wallet.balance0 || proceeds.amount1 > wallet.balance1)
+    ) {
+      return { error: "recovery_wallet_balance_lagging", detail: "wait_for_exit_settlement" };
+    }
   }
 
   const tail = await buildTailCallsFromTotals(publicClient, {
