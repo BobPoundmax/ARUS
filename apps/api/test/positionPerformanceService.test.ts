@@ -15,6 +15,7 @@ import {
   closeAndOpenSegment,
   parseChain,
   serializeChain,
+  stampActiveSegmentExitInterimMetrics,
   stampSegmentCloseSnapshot,
 } from "../src/services/positionPerformanceService.js";
 
@@ -253,4 +254,36 @@ test("applyPerformanceAfterSync uses pendingRebalanceCloseReason manual_rebalanc
   assert.equal(closed?.closeReason, "manual_rebalance");
   assert.equal(out.rebalanceInFlight, undefined);
   assert.equal(out.pendingRebalanceCloseReason, undefined);
+});
+
+test("stampActiveSegmentExitInterimMetrics records exit value on active segment during recovery", () => {
+  const { previousSyncSnapshot, newSyncSnapshot, closePrincipal } = makeCloseOpenSnapshots();
+  const emptySyncSnapshot = {
+    ...newSyncSnapshot,
+    amount0: "0",
+    amount1: "0",
+    liquidity: "0",
+  };
+  let automation = {
+    ...baseAutomation(previousSyncSnapshot),
+    syncSnapshot: emptySyncSnapshot,
+  };
+  automation = stampSegmentCloseSnapshot({
+    automation,
+    closeSyncSnapshot: previousSyncSnapshot,
+  });
+
+  const out = stampActiveSegmentExitInterimMetrics(automation, {
+    chainId: CHAIN_ID,
+    nowIso: "2025-01-02T00:00:00.000Z",
+    tokenMeta: meta,
+  });
+
+  const chain = parseChain(out.positionChain);
+  const active = chain?.segments.find((s) => s.endedAt === null);
+  assert.ok(active);
+  assert.equal(active!.endedAt, null);
+  assertUsdRationalEqual(active!.endUsd, closePrincipal);
+  assert.ok(active!.valueChangePctAtClose !== null);
+  assert.ok(Math.abs(active!.valueChangePctAtClose!) < 0.01);
 });

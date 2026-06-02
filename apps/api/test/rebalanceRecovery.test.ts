@@ -245,6 +245,7 @@ test("enqueueRebalanceRecoveryIfNeeded reactivates closed position with recovery
     positionId,
     userId,
     status: "closed",
+    chainId: 8453,
     automation: state.positions[0]!.automation as Record<string, unknown>,
   });
 
@@ -301,6 +302,7 @@ test("enqueueRebalanceRecoveryIfNeeded skips closed row without recoveryPending"
     positionId,
     userId,
     status: "closed",
+    chainId: 8453,
     automation: state.positions[0]!.automation as Record<string, unknown>,
   });
 

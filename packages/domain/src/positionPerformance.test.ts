@@ -223,6 +223,56 @@ describe("positionPerformance", () => {
     expect(daysBetween("2025-01-01T00:00:00.000Z", "2025-01-01T12:00:00.000Z")).toBeGreaterThan(0);
   });
 
+  it("uses closeSyncSnapshot for active segment value change when sync is empty", () => {
+    const sqrtPriceX96 = Q96;
+    const closeSyncRecord = {
+      amount0: 2_000_000_000_000_000_000n,
+      amount1: 4_000_000n,
+      uncollectedFees0: 0n,
+      uncollectedFees1: 0n,
+      tokensOwed0: 0n,
+      tokensOwed1: 0n,
+      sqrtPriceX96,
+    };
+    const emptySync = {
+      amount0: 0n,
+      amount1: 0n,
+      uncollectedFees0: 0n,
+      uncollectedFees1: 0n,
+      tokensOwed0: 0n,
+      tokensOwed1: 0n,
+      sqrtPriceX96,
+    };
+    const baseline = buildBaselineFromSync(
+      closeSyncRecord,
+      { token0: "0xa", token1: "0xb" },
+      meta,
+      "2025-01-01T00:00:00.000Z",
+    );
+    const chain = initialChain("100", baseline.usd, "2025-01-01T00:00:00.000Z");
+    chain.segments[0] = {
+      ...chain.segments[0]!,
+      closeSyncSnapshot: {
+        amount0: closeSyncRecord.amount0.toString(),
+        amount1: closeSyncRecord.amount1.toString(),
+        sqrtPriceX96: sqrtPriceX96.toString(),
+        uncollectedFees0: "0",
+        uncollectedFees1: "0",
+        tokensOwed0: "0",
+        tokensOwed1: "0",
+      },
+    };
+    const m = computePerformanceMetrics({
+      baseline,
+      ledger: initialLedger(),
+      chain,
+      sync: emptySync,
+      meta,
+      nowIso: "2025-01-02T00:00:00.000Z",
+    });
+    expect(m.activeSegmentValueChangePct).toBe(0);
+  });
+
   it("adds usd rationals", () => {
     const sum = addUsd({ num: 1n, den: 2n }, { num: 1n, den: 2n });
     expect(sum.num).toBe(1n);

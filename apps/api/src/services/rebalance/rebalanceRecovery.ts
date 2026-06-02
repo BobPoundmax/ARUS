@@ -9,7 +9,7 @@ import {
   type AutoRebalanceSettings,
 } from "../uniswap/autoRebalance.js";
 import { liquidityBigIntFromSyncSnapshot } from "../uniswap/rebalanceCalls.js";
-import { stampSegmentCloseFromAutomation } from "../positionPerformanceService.js";
+import { stampSegmentCloseFromAutomation, stampActiveSegmentExitInterimMetrics } from "../positionPerformanceService.js";
 import {
   clearRebalanceInFlight,
   hasPendingRebalanceJob,
@@ -171,6 +171,7 @@ export async function enqueueRebalanceRecoveryIfNeeded(
     positionId: string;
     userId: string;
     status: string;
+    chainId: number;
     automation: Record<string, unknown> | null;
   },
 ): Promise<boolean> {
@@ -217,6 +218,7 @@ export async function enqueueRebalanceRecoveryIfNeeded(
   let nextAutomation = stampSegmentCloseFromAutomation(automationRecord) ?? automationRecord;
   nextAutomation = markRebalanceInFlight(nextAutomation, "rebalance");
   nextAutomation = markRecoveryPending(nextAutomation);
+  nextAutomation = stampActiveSegmentExitInterimMetrics(nextAutomation, { chainId: params.chainId });
 
   const statusLower = params.status.trim().toLowerCase();
   if (statusLower === "closed") {

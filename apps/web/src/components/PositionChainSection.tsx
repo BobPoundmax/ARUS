@@ -114,8 +114,8 @@ function segmentValueChangePct(
   seg: ChainSegment,
   performance: PositionPerformanceDto | null | undefined,
 ): number | null {
+  if (seg.valueChangePctAtClose !== null) return seg.valueChangePctAtClose;
   if (seg.endedAt !== null) {
-    if (seg.valueChangePctAtClose !== null) return seg.valueChangePctAtClose;
     const start = parseUsdRational(seg.startUsd);
     const end = parseUsdRational(seg.endUsd);
     if (start && end) return pctFromUsdDelta(subUsd(end, start), start);
@@ -197,7 +197,7 @@ export function PositionChainSection({ automation, performance }: Props) {
       case "startValue":
         return formatUsdRational(seg.startUsd);
       case "endValue":
-        return seg.endedAt !== null ? formatUsdRational(seg.endUsd) : "—";
+        return seg.endUsd != null || seg.endedAt !== null ? formatUsdRational(seg.endUsd) : "—";
       case "valueChange":
         return formatSignedPct(segmentValueChangePct(seg, performance));
       case "fees":

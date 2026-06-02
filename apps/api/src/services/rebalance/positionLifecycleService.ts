@@ -9,7 +9,7 @@ import {
   markRebalanceInFlight,
 } from "./rebalanceInFlight.js";
 import { clearRecoveryPending, markRecoveryPending, syncSnapshotFromAutomation } from "./rebalanceRecovery.js";
-import { stampSegmentCloseFromAutomation } from "../positionPerformanceService.js";
+import { stampSegmentCloseFromAutomation, stampActiveSegmentExitInterimMetrics } from "../positionPerformanceService.js";
 import { mergeRebalanceSagaPayload, computeExitProceedsFromAutomation, exitProceedsToSagaStrings } from "../../worker/rebalanceSaga.js";
 import { isAutoRebalanceConfigValid, parseAutoRebalanceSettings } from "../uniswap/autoRebalance.js";
 
@@ -204,6 +204,7 @@ export async function retryPositionRecovery(
   let nextAutomation = stampSegmentCloseFromAutomation(automation) ?? automation;
   nextAutomation = markRebalanceInFlight(nextAutomation, "rebalance");
   nextAutomation = markRecoveryPending(nextAutomation);
+  nextAutomation = stampActiveSegmentExitInterimMetrics(nextAutomation, { chainId: p.chainId });
 
   if (statusLower === "closed") {
     await db

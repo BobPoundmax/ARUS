@@ -36,7 +36,7 @@ function SegmentRow({
       </td>
       <td className="position-chain-col--startValue">{formatUsdRational(seg.startUsd)}</td>
       <td className="position-chain-col--endValue">
-        {seg.endedAt ? formatUsdRational(seg.endUsd) : "—"}
+        {seg.endUsd || seg.endedAt ? formatUsdRational(seg.endUsd) : "—"}
       </td>
       <td className={`position-chain-col--valueChange ${deltaClass}`}>{formatSignedPct(delta)}</td>
       <td className="position-chain-col--fees">{formatUsdRational(seg.feesEarnedUsd)}</td>

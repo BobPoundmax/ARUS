@@ -51,7 +51,7 @@ import {
 import { planDelegateExecution } from "../services/delegation/planDelegateExecution.js";
 import { syncPositionFromChain } from "../services/uniswap/syncPosition.js";
 import { applyRebalanceMintTokenIdUpdate } from "../services/uniswap/postRebalanceMint.js";
-import { stampSegmentCloseFromAutomation } from "../services/positionPerformanceService.js";
+import { stampSegmentCloseFromAutomation, stampActiveSegmentExitInterimMetrics } from "../services/positionPerformanceService.js";
 import { finalizeRebalanceInFlightFlags, markRebalanceInFlight } from "../services/rebalance/rebalanceInFlight.js";
 import {
   buildRecoveryDiagnostics,
@@ -252,6 +252,7 @@ async function processOnePendingBatch(
               positionId: fresh.id,
               userId: fresh.userId,
               status: fresh.status,
+              chainId: fresh.chainId,
               automation: automationRecord,
             });
             // #region agent log
@@ -768,7 +769,10 @@ async function processOnePendingBatch(
           const sagaProceedsPatch = proceedsForSaga
             ? exitProceedsToSagaStrings(proceedsForSaga)
             : {};
-          const recoveryPendingAutomation = markRecoveryPending(positionAutomation ?? {});
+          const recoveryPendingAutomation = stampActiveSegmentExitInterimMetrics(
+            markRecoveryPending(positionAutomation ?? {}),
+            { chainId: p.chainId },
+          );
           await db
             .update(positions)
             .set({ automation: recoveryPendingAutomation })

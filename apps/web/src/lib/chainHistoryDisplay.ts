@@ -38,8 +38,8 @@ export function segmentValueChangePct(
   seg: ChainHistorySegment,
   performance: PositionChainHistoryGroup["performance"],
 ): number | null {
+  if (seg.valueChangePctAtClose !== null) return seg.valueChangePctAtClose;
   if (seg.endedAt !== null) {
-    if (seg.valueChangePctAtClose !== null) return seg.valueChangePctAtClose;
     if (!seg.startUsd || !seg.endUsd) return null;
     let startParsed: unknown;
     let endParsed: unknown;

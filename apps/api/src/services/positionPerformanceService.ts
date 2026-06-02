@@ -294,6 +294,58 @@ export function stampSegmentCloseFromAutomation(
   return stampSegmentCloseSnapshot({ automation, closeSyncSnapshot: syncRecord });
 }
 
+/**
+ * Record exit-time USD metrics on the active segment while it remains open (tail mint pending).
+ * Uses frozen `closeSyncSnapshot` so value change does not show -100% after liquidity syncs to zero.
+ */
+export function stampActiveSegmentExitInterimMetrics(
+  automation: Record<string, unknown>,
+  params: { chainId: number; nowIso?: string; tokenMeta?: TokenMeta | null },
+): Record<string, unknown> {
+  const chain = parseChain(automation.positionChain);
+  if (!chain) return automation;
+
+  const activeIdx = chain.segments.findIndex((s) => s.endedAt === null);
+  if (activeIdx < 0) return automation;
+
+  const active = chain.segments[activeIdx]!;
+  const closeSyncRecord = active.closeSyncSnapshot;
+  if (!closeSyncRecord) return automation;
+  if (active.valueChangePctAtClose !== null && active.endUsd !== null) return automation;
+
+  const meta = params.tokenMeta ?? getTokenMetaForSync(params.chainId, closeSyncRecord);
+  if (!meta) return automation;
+
+  const ledger = parseLedger(automation.performanceLedger) ?? initialLedger();
+  const closeSync = syncAmountsFromRecord(closeSyncRecord);
+  const endUsd = principalUsdFromSync(closeSync, meta);
+  const nowIso = params.nowIso ?? new Date().toISOString();
+  const closeStats = segmentMetricsAtClose({
+    sync: closeSync,
+    meta,
+    segmentStartUsd: active.startUsd,
+    segmentStartedAt: active.startedAt,
+    ledger,
+    endedAt: nowIso,
+    endUsd,
+  });
+
+  const segments = [...chain.segments];
+  segments[activeIdx] = {
+    ...active,
+    endUsd,
+    valueChangePctAtClose: closeStats.valueChangePctAtClose,
+    feesEarnedUsd: closeStats.feesEarnedUsd,
+    feeReturnPct: closeStats.feeReturnPct,
+    feeApr: closeStats.feeApr,
+  };
+
+  return {
+    ...automation,
+    positionChain: serializeChain({ ...chain, segments }),
+  };
+}
+
 export function closeAndOpenSegment(params: {
   automation: Record<string, unknown>;
   chainId: number;

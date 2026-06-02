@@ -337,10 +337,28 @@ export function computePerformanceMetrics(params: {
   }
 
   const activeSegment = chain?.segments.find((s) => s.endedAt === null) ?? null;
-  const activeSegmentValueChangePct =
-    activeSegment?.startUsd != null
-      ? pctFromUsdDelta(subUsd(principal, activeSegment.startUsd), activeSegment.startUsd)
-      : null;
+  let activeSegmentValueChangePct: number | null = null;
+  if (activeSegment?.startUsd != null) {
+    if (activeSegment.valueChangePctAtClose !== null) {
+      activeSegmentValueChangePct = activeSegment.valueChangePctAtClose;
+    } else if (activeSegment.closeSyncSnapshot) {
+      const closeSync = syncAmountsFromRecord(activeSegment.closeSyncSnapshot);
+      const closePrincipal = principalUsdFromSync(closeSync, meta);
+      const currentEmpty = sync.amount0 === 0n && sync.amount1 === 0n;
+      const basis = currentEmpty && closePrincipal ? closePrincipal : principal;
+      if (basis) {
+        activeSegmentValueChangePct = pctFromUsdDelta(
+          subUsd(basis, activeSegment.startUsd),
+          activeSegment.startUsd,
+        );
+      }
+    } else if (principal) {
+      activeSegmentValueChangePct = pctFromUsdDelta(
+        subUsd(principal, activeSegment.startUsd),
+        activeSegment.startUsd,
+      );
+    }
+  }
 
   return {
     hasUsd: true,

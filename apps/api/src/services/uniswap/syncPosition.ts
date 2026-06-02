@@ -7,7 +7,7 @@ import {
   applyExternalCollectFeeIfNeeded,
   applyFeeBillingWatermarkOnly,
 } from "../../billing/platformFee.js";
-import { applyPerformanceAfterSync } from "../positionPerformanceService.js";
+import { applyPerformanceAfterSync, stampActiveSegmentExitInterimMetrics } from "../positionPerformanceService.js";
 import { isAutoRebalanceConfigValid, parseAutoRebalanceSettings } from "./autoRebalance.js";
 import { isBurnedPositionReadError } from "./positionStatus.js";
 import { readPositionSnapshot } from "./readPosition.js";
@@ -127,6 +127,10 @@ export async function syncPositionFromChain(
       nftTokenId: row.nftTokenId,
       syncedAt,
       previousSyncSnapshot,
+    });
+    automation = stampActiveSegmentExitInterimMetrics(automation, {
+      chainId: row.chainId,
+      nowIso: syncedAt,
     });
   }
   await db
