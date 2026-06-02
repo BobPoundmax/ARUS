@@ -67,12 +67,12 @@ export function ChainHistoryPage() {
     }
   }
 
-  async function stopRecovery(positionId: string) {
+  async function toggleRecovery(positionId: string, currentlyRecovering: boolean) {
     if (busyKey) return;
-    if (!window.confirm(t("chainHistory.stopRecoveryConfirm"))) return;
     setBusyKey(positionId);
     try {
-      const res = await apiFetch(`/positions/${encodeURIComponent(positionId)}/stop-recovery`, {
+      const endpoint = currentlyRecovering ? "stop-recovery" : "retry-recovery";
+      const res = await apiFetch(`/positions/${encodeURIComponent(positionId)}/${endpoint}`, {
         method: "POST",
       });
       if (!res.ok) {
@@ -98,23 +98,6 @@ export function ChainHistoryPage() {
         return;
       }
       setPositions((prev) => prev.filter((p) => p.positionId !== positionId));
-    } finally {
-      setBusyKey(null);
-    }
-  }
-
-  async function retryRecovery(positionId: string) {
-    if (busyKey) return;
-    setBusyKey(positionId);
-    try {
-      const res = await apiFetch(`/positions/${encodeURIComponent(positionId)}/retry-recovery`, {
-        method: "POST",
-      });
-      if (!res.ok) {
-        setError(await readApiErrorBody(res));
-        return;
-      }
-      void load();
     } finally {
       setBusyKey(null);
     }
@@ -163,9 +146,10 @@ export function ChainHistoryPage() {
               onDeleteSegment={(positionId, segmentIndex) =>
                 void deleteSegment(positionId, segmentIndex)
               }
-              onStopRecovery={(positionId) => void stopRecovery(positionId)}
+              onToggleRecovery={(positionId, currentlyRecovering) =>
+                void toggleRecovery(positionId, currentlyRecovering)
+              }
               onDeletePosition={(positionId) => void deletePosition(positionId)}
-              onRetryRecovery={(positionId) => void retryRecovery(positionId)}
             />
           ))}
         </div>

@@ -57,16 +57,14 @@ export function ChainHistoryPositionCard({
   position,
   busyKey,
   onDeleteSegment,
-  onStopRecovery,
+  onToggleRecovery,
   onDeletePosition,
-  onRetryRecovery,
 }: {
   position: PositionChainHistoryGroup;
   busyKey: string | null;
   onDeleteSegment: (positionId: string, segmentIndex: number) => void;
-  onStopRecovery?: (positionId: string) => void;
+  onToggleRecovery?: (positionId: string, currentlyRecovering: boolean) => void;
   onDeletePosition?: (positionId: string) => void;
-  onRetryRecovery?: (positionId: string) => void;
 }) {
   const { t } = useTranslation();
   const poolLabel =
@@ -78,6 +76,8 @@ export function ChainHistoryPositionCard({
   const isClosedStatus =
     position.positionStatus?.trim().toLowerCase() === "closed" ||
     (!position.hasActiveSegment && !position.recovering);
+  const showRecoveryToggle =
+    Boolean(onToggleRecovery) && (position.recovering || isClosedStatus);
 
   return (
     <details className="chain-history-card">
@@ -112,23 +112,27 @@ export function ChainHistoryPositionCard({
             {t("chainHistory.poolFee")} {feeLabel}
           </span>
         </div>
-        {onStopRecovery || onDeletePosition || onRetryRecovery ? (
-          <div className="chain-history-lifecycle-actions row" onClick={(e) => e.preventDefault()}>
-            {position.recovering && onStopRecovery ? (
+        {showRecoveryToggle || onDeletePosition ? (
+          <div className="chain-history-lifecycle-actions" onClick={(e) => e.preventDefault()}>
+            {showRecoveryToggle ? (
               <button
                 type="button"
+                className={
+                  position.recovering ? "rebalance-toggle-enabled" : "rebalance-toggle-disabled"
+                }
                 disabled={Boolean(busyKey)}
-                onClick={() => onStopRecovery(position.positionId)}
+                title={
+                  position.recovering
+                    ? t("chainHistory.stopRecovery")
+                    : t("chainHistory.startRecovery")
+                }
+                onClick={() =>
+                  onToggleRecovery!(position.positionId, position.recovering === true)
+                }
               >
-                {t("chainHistory.stopRecovery")}
-              </button>
-            ) : isClosedStatus && onRetryRecovery ? (
-              <button
-                type="button"
-                disabled={Boolean(busyKey)}
-                onClick={() => onRetryRecovery(position.positionId)}
-              >
-                {t("chainHistory.retryRecovery")}
+                {position.recovering
+                  ? t("chainHistory.stopRecovery")
+                  : t("chainHistory.startRecovery")}
               </button>
             ) : null}
             {onDeletePosition ? (

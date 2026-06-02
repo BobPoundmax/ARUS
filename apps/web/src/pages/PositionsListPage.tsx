@@ -1065,22 +1065,29 @@ export function PositionsListPage() {
     }
   }
 
-  async function runStopRecovery(position: ApiPosition) {
+  async function toggleRecovery(position: ApiPosition) {
     const positionId = position.id;
-    if (!window.confirm(t("positions.list.stopRecoveryConfirm"))) return;
+    const turningOff = position.recovering === true;
     setRowBusy((prev) => ({ ...prev, [positionId]: true }));
     setRowMessages((prev) => ({ ...prev, [positionId]: null }));
     try {
-      const res = await apiFetch(`/positions/${positionId}/stop-recovery`, { method: "POST" });
+      const endpoint = turningOff ? "stop-recovery" : "retry-recovery";
+      const res = await apiFetch(`/positions/${positionId}/${endpoint}`, { method: "POST" });
       if (!res.ok) throw new Error(await readApiErrorBody(res));
-      setRowMessages((prev) => ({ ...prev, [positionId]: t("positions.list.stopRecoveryDone") }));
+      setRowMessages((prev) => ({
+        ...prev,
+        [positionId]: turningOff
+          ? t("positions.list.stopRecoveryDone")
+          : t("positions.list.retryRecoveryDone"),
+      }));
       await fetchPositions();
       notifyMeSynced();
     } catch (error) {
-      setRowMessages((prev) => ({
-        ...prev,
-        [positionId]: error instanceof Error ? error.message : String(error),
-      }));
+      const msg = error instanceof Error ? error.message : "";
+      if (!turningOff && msg === "auto_rebalance_slot_limit") {
+        navigate("/billing");
+      }
+      setRowMessages((prev) => ({ ...prev, [positionId]: msg || String(error) }));
     } finally {
       setRowBusy((prev) => ({ ...prev, [positionId]: false }));
     }
@@ -1101,28 +1108,6 @@ export function PositionsListPage() {
         ...prev,
         [positionId]: error instanceof Error ? error.message : String(error),
       }));
-    } finally {
-      setRowBusy((prev) => ({ ...prev, [positionId]: false }));
-    }
-  }
-
-  async function runRetryRecovery(position: ApiPosition) {
-    const positionId = position.id;
-    if (!window.confirm(t("positions.list.retryRecoveryConfirm"))) return;
-    setRowBusy((prev) => ({ ...prev, [positionId]: true }));
-    setRowMessages((prev) => ({ ...prev, [positionId]: null }));
-    try {
-      const res = await apiFetch(`/positions/${positionId}/retry-recovery`, { method: "POST" });
-      if (!res.ok) throw new Error(await readApiErrorBody(res));
-      setRowMessages((prev) => ({ ...prev, [positionId]: t("positions.list.retryRecoveryDone") }));
-      await fetchPositions();
-      notifyMeSynced();
-    } catch (error) {
-      const msg = error instanceof Error ? error.message : "";
-      if (msg === "auto_rebalance_slot_limit") {
-        navigate("/billing");
-      }
-      setRowMessages((prev) => ({ ...prev, [positionId]: msg || String(error) }));
     } finally {
       setRowBusy((prev) => ({ ...prev, [positionId]: false }));
     }
@@ -1605,23 +1590,23 @@ export function PositionsListPage() {
 
                 {p.recovering || isClosedRow ? (
                   <div className="position-lifecycle-actions">
-                    {p.recovering ? (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void runStopRecovery(p)}
-                      >
-                        {t("positions.list.stopRecovery")}
-                      </button>
-                    ) : isClosedRow ? (
-                      <button
-                        type="button"
-                        disabled={isBusy}
-                        onClick={() => void runRetryRecovery(p)}
-                      >
-                        {t("positions.list.retryRecovery")}
-                      </button>
-                    ) : null}
+                    <button
+                      type="button"
+                      className={
+                        p.recovering ? "rebalance-toggle-enabled" : "rebalance-toggle-disabled"
+                      }
+                      disabled={isBusy}
+                      title={
+                        p.recovering
+                          ? t("positions.list.stopRecovery")
+                          : t("positions.list.startRecovery")
+                      }
+                      onClick={() => void toggleRecovery(p)}
+                    >
+                      {p.recovering
+                        ? t("positions.list.stopRecovery")
+                        : t("positions.list.startRecovery")}
+                    </button>
                     <button
                       type="button"
                       disabled={isBusy}
