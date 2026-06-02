@@ -51,7 +51,12 @@ import {
 import { planDelegateExecution } from "../services/delegation/planDelegateExecution.js";
 import { syncPositionFromChain } from "../services/uniswap/syncPosition.js";
 import { stampSegmentCloseFromAutomation } from "../services/positionPerformanceService.js";
-import { finalizeRebalanceInFlightFlags } from "../services/rebalance/rebalanceInFlight.js";
+import { finalizeRebalanceInFlightFlags, markRebalanceInFlight } from "../services/rebalance/rebalanceInFlight.js";
+import {
+  enqueueRebalanceRecoveryIfNeeded,
+  positionHasAutoRebalanceEnabled,
+  shouldCancelStaleAutoRebalanceJob,
+} from "../services/rebalance/rebalanceRecovery.js";
 import { classifyWorkerError, computeRunAfterFromBackoff, isFatalWorkerMessage } from "./jobRetry.js";
 import {
   computeExitProceedsFromAutomation,
@@ -103,18 +108,20 @@ export async function hasPendingSyncForPosition(db: Db, positionId: string): Pro
 }
 
 /**
- * Enqueue one pending `sync` job per active position with auto-rebalance enabled,
+ * Enqueue one pending `sync` job per active or recoverable closed position with auto-rebalance enabled,
  * unless a pending `sync` for that position already exists.
  */
 export async function enqueueAutoRebalanceSyncJobs(db: Db): Promise<number> {
-  const rows = await db.select().from(positions).where(eq(positions.status, "active"));
+  const rows = await db
+    .select()
+    .from(positions)
+    .where(or(eq(positions.status, "active"), eq(positions.status, "closed")));
   const userIds = [...new Set(rows.map((p) => p.userId))];
   const pausedUsers = await getBillingPausedUserIdSet(db, userIds);
   let inserted = 0;
   for (const p of rows) {
     if (pausedUsers.has(p.userId)) continue;
-    const auto = parseAutoRebalanceSettings(p.automation);
-    if (!auto.enabled) continue;
+    if (!positionHasAutoRebalanceEnabled(p.automation)) continue;
     if (await hasPendingSyncForPosition(db, p.id)) continue;
     await db.insert(jobs).values({
       type: "sync",
@@ -185,10 +192,14 @@ async function processOnePendingBatch(
                 ? (fresh.automation as Record<string, unknown>)
                 : null;
             const stamped = stampSegmentCloseFromAutomation(automationRecord);
-            if (stamped && stamped !== automationRecord) {
+            let automationToPersist = stamped ?? automationRecord;
+            if (automationToPersist) {
+              automationToPersist = markRebalanceInFlight(automationToPersist, "rebalance");
+            }
+            if (automationToPersist && automationToPersist !== automationRecord) {
               await db
                 .update(positions)
-                .set({ automation: stamped })
+                .set({ automation: automationToPersist })
                 .where(eq(positions.id, fresh.id));
             }
             const existing = await db
@@ -211,52 +222,60 @@ async function processOnePendingBatch(
                 runAfter: new Date(),
               });
             }
-          } else if (!creditPaused && auto.enabled && auto.reinvest.enabled) {
+          } else if (!creditPaused && auto.enabled) {
             const automationRecord =
               fresh.automation && typeof fresh.automation === "object"
                 ? (fresh.automation as Record<string, unknown>)
                 : null;
-            const syncRecord =
-              automationRecord?.syncSnapshot && typeof automationRecord.syncSnapshot === "object"
-                ? (automationRecord.syncSnapshot as Record<string, unknown>)
-                : null;
-            let meta: ReturnType<typeof getTokenMetaForSync> = null;
-            if (syncRecord) {
-              try {
-                meta = getTokenMetaForSync(fresh.chainId, syncRecord);
-              } catch {
-                meta = null;
+            const recovered = await enqueueRebalanceRecoveryIfNeeded(db, {
+              positionId: fresh.id,
+              userId: fresh.userId,
+              status: fresh.status,
+              automation: automationRecord,
+            });
+            if (!recovered && auto.reinvest.enabled) {
+              const syncRecord =
+                automationRecord?.syncSnapshot && typeof automationRecord.syncSnapshot === "object"
+                  ? (automationRecord.syncSnapshot as Record<string, unknown>)
+                  : null;
+              let meta: ReturnType<typeof getTokenMetaForSync> = null;
+              if (syncRecord) {
+                try {
+                  meta = getTokenMetaForSync(fresh.chainId, syncRecord);
+                } catch {
+                  meta = null;
+                }
               }
-            }
-            if (
-              meta &&
-              syncRecord &&
-              shouldTriggerReinvest(
-                { autoRebalanceEnabled: auto.enabled, reinvest: auto.reinvest },
-                syncRecord,
-                meta,
-              )
-            ) {
-              const pendingRebalance = await db
-                .select({ id: jobs.id })
-                .from(jobs)
-                .where(
-                  and(
-                    eq(jobs.type, "rebalance"),
-                    eq(jobs.positionId, fresh.id),
-                    or(eq(jobs.status, "pending"), eq(jobs.status, "running")),
-                  ),
+              if (
+                meta &&
+                syncRecord &&
+                shouldTriggerReinvest(
+                  { autoRebalanceEnabled: auto.enabled, reinvest: auto.reinvest },
+                  syncRecord,
+                  meta,
                 )
-                .limit(1);
-              const pendingReinvest = await hasPendingReinvestJob(db, fresh.id);
-              if (!pendingRebalance[0] && !pendingReinvest) {
-                await db.insert(jobs).values({
-                  type: "reinvest",
-                  positionId: fresh.id,
-                  userId: fresh.userId,
-                  status: "pending",
-                  runAfter: new Date(),
-                });
+              ) {
+                const pendingRebalance = await db
+                  .select({ id: jobs.id })
+                  .from(jobs)
+                  .where(
+                    and(
+                      eq(jobs.type, "rebalance"),
+                      eq(jobs.positionId, fresh.id),
+                      or(eq(jobs.status, "pending"), eq(jobs.status, "running")),
+                    ),
+                  )
+                  .limit(1);
+                const pendingReinvest = await hasPendingReinvestJob(db, fresh.id);
+                if (!pendingRebalance[0] && !pendingReinvest) {
+                  await db.insert(jobs).values({
+                    type: "reinvest",
+                    positionId: fresh.id,
+                    userId: fresh.userId,
+                    status: "pending",
+                    runAfter: new Date(),
+                  });
+                }
               }
             }
           }
@@ -341,13 +360,21 @@ async function processOnePendingBatch(
         }
 
         const auto = parseAutoRebalanceSettings(p.automation);
-        const syncParsed = parseSyncSnapshot(p.automation);
         const jobPayload =
           job.payload && typeof job.payload === "object"
             ? (job.payload as Record<string, unknown>)
             : {};
         const isManualRebalance = jobPayload.source === "manual";
-        if (!isManualRebalance && !shouldTriggerAutoRebalance(auto, syncParsed)) {
+        const sagaForStaleCheck = parseRebalanceSaga(job.payload);
+        const syncSnapshotForStale = syncSnapshotFromPosition(p.automation);
+        if (
+          !isManualRebalance &&
+          shouldCancelStaleAutoRebalanceJob({
+            saga: sagaForStaleCheck,
+            syncSnapshot: syncSnapshotForStale,
+            auto,
+          })
+        ) {
           await db
             .update(jobs)
             .set({
@@ -361,6 +388,7 @@ async function processOnePendingBatch(
           continue;
         }
 
+        const saga = sagaForStaleCheck;
         const publicClient = workerTickDeps.getPublicClient(p.chainId, env);
         const recipient = w.executorAddress as `0x${string}`;
         const useDelegate = w.mode === "wc";
@@ -406,7 +434,6 @@ async function processOnePendingBatch(
         const walletClient = pkHex ? workerTickDeps.getWalletClient(p.chainId, env, pkHex) : null;
 
         let positionAutomation = p.automation;
-        const saga = parseRebalanceSaga(job.payload);
 
         let stage: RebalancePipelineStage;
         if (saga?.stage === "tail") {

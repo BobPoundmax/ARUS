@@ -172,7 +172,9 @@ export function createTickMemoryDb(init: {
                     return state.positions.filter((p) => p.id === run.positionId).slice(0, n);
                   },
                   then(onFulfilled?: (v: MemPos[]) => unknown, onRejected?: (e: unknown) => unknown) {
-                    return Promise.resolve(state.positions.filter((p) => p.status === "active")).then(
+                    return Promise.resolve(
+                      state.positions.filter((p) => p.status === "active" || p.status === "closed"),
+                    ).then(
                       onFulfilled ?? ((x: MemPos[]) => x),
                       onRejected,
                     );

@@ -8,9 +8,10 @@ import {
   applyFeeBillingWatermarkOnly,
 } from "../../billing/platformFee.js";
 import { applyPerformanceAfterSync } from "../positionPerformanceService.js";
-import { parseAutoRebalanceSettings } from "./autoRebalance.js";
+import { isAutoRebalanceConfigValid, parseAutoRebalanceSettings } from "./autoRebalance.js";
 import { isBurnedPositionReadError } from "./positionStatus.js";
 import { readPositionSnapshot } from "./readPosition.js";
+import { refreshPoolPriceInSyncSnapshot } from "./refreshPoolSnapshot.js";
 import {
   hasPendingRebalanceJob,
   isRebalanceInFlightAutomation,
@@ -34,10 +35,33 @@ export async function syncPositionFromChain(
     snap = await readPositionSnapshot(client, row.chainId, tokenId);
   } catch (error) {
     if (isBurnedPositionReadError(error)) {
+      const auto = parseAutoRebalanceSettings(row.automation);
       const inFlightFlag =
         isRebalanceInFlightAutomation(row.automation) ||
         (await hasPendingRebalanceJob(db, row.id));
-      if (inFlightFlag) {
+      const recoverableAuto =
+        auto.enabled && isAutoRebalanceConfigValid(auto);
+      if (inFlightFlag || recoverableAuto) {
+        const prev =
+          row.automation && typeof row.automation === "object"
+            ? (row.automation as Record<string, unknown>)
+            : {};
+        const prevSync =
+          prev.syncSnapshot && typeof prev.syncSnapshot === "object"
+            ? (prev.syncSnapshot as Record<string, unknown>)
+            : null;
+        const poolAddress = row.poolAddress as `0x${string}` | null;
+        if (prevSync && poolAddress) {
+          try {
+            const refreshed = await refreshPoolPriceInSyncSnapshot(client, prevSync, poolAddress);
+            await db
+              .update(positions)
+              .set({ automation: { ...prev, syncSnapshot: refreshed } })
+              .where(eq(positions.id, row.id));
+          } catch {
+            /* keep existing snapshot */
+          }
+        }
         return;
       }
       await db

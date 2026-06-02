@@ -71,7 +71,7 @@ test("hasPendingSyncForPosition is false when no matching job", async () => {
   assert.equal(await hasPendingSyncForPosition(db, PID1), false);
 });
 
-test("enqueueAutoRebalanceSyncJobs inserts only enabled active positions and dedupes", async () => {
+test("enqueueAutoRebalanceSyncJobs inserts enabled active and closed positions and dedupes", async () => {
   const positions: MemPos[] = [
     {
       id: PID1,
@@ -100,14 +100,14 @@ test("enqueueAutoRebalanceSyncJobs inserts only enabled active positions and ded
   ];
   const db = createTickMemoryDb({ positions, jobs: [] });
   const n = await enqueueAutoRebalanceSyncJobs(db);
-  assert.equal(n, 1);
-  assert.equal(db._state.jobs.length, 1);
-  assert.equal(db._state.jobs[0]!.type, "sync");
-  assert.equal(db._state.jobs[0]!.positionId, PID1);
+  assert.equal(n, 2);
+  assert.equal(db._state.jobs.length, 2);
+  const syncPids = db._state.jobs.map((j) => j.positionId).sort();
+  assert.deepEqual(syncPids, [PID1, PID3].sort());
 
   const n2 = await enqueueAutoRebalanceSyncJobs(db);
   assert.equal(n2, 0);
-  assert.equal(db._state.jobs.length, 1);
+  assert.equal(db._state.jobs.length, 2);
 });
 
 test("enqueueAutoRebalanceSyncJobs skips billing_credit_paused users", async () => {
@@ -578,6 +578,177 @@ test("runWorkerTick: two batches — sync enqueues rebalance then rebalance comp
     const reb = db._state.jobs.find((j) => j.type === "rebalance");
     assert.ok(reb);
     assert.equal(reb!.status, "completed");
+  } finally {
+    Object.assign(workerTickDeps, prev);
+  }
+});
+
+test("runWorkerTick: tail-stage rebalance not cancelled when trigger zone cleared", async () => {
+  const automation = {
+    autoRebalance: { ...baseAuto, bufferInsideEnabled: true },
+    syncSnapshot: {
+      tickLower: 100,
+      tickUpper: 200,
+      poolTick: 150,
+      tickSpacing: 5,
+      liquidity: "0",
+      sqrtPriceX96:
+        "14614467034852101032872730522039888223787239703017855885183993609478489105909673545",
+      token0: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+      token1: "0x4200000000000000000000000000000000000006",
+      fee: 500,
+    },
+  };
+  const position: MemPos = {
+    id: PID1,
+    userId: UID1,
+    chainId: 8453,
+    nftTokenId: "1",
+    status: "active",
+    automation,
+  };
+  const rebalanceJob: MemJob = {
+    id: JOB_REBAL,
+    type: "rebalance",
+    positionId: PID1,
+    userId: UID1,
+    status: "pending",
+    runAfter: new Date(0),
+    attempts: 0,
+    maxAttempts: 5,
+    lastError: null,
+    payload: {
+      rebalanceSaga: {
+        version: 1,
+        stage: "tail",
+        txHashes: ["0x" + "aa".repeat(32)],
+        exitProceeds0: "100",
+        exitProceeds1: "200",
+      },
+    },
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  };
+  const wallet: MemWallet = {
+    id: WID1,
+    userId: UID1,
+    mode: "pk",
+    executorAddress: "0x0000000000000000000000000000000000000001",
+    encPayload: "enc",
+    revokedAt: null,
+    createdAt: new Date(),
+  };
+  const db = createTickMemoryDb({ positions: [position], jobs: [rebalanceJob], wallets: [wallet] });
+  const prev = { ...workerTickDeps };
+  let pipelineCalled = false;
+  workerTickDeps.syncPositionFromChain = async () => {};
+  workerTickDeps.decryptPrivateKey = () => "0x" + "11".repeat(32) as `0x${string}`;
+  workerTickDeps.privateKeyToAccount = () =>
+    ({
+      address: "0x0000000000000000000000000000000000000001",
+    }) as ReturnType<(typeof workerTickDeps)["privateKeyToAccount"]>;
+  workerTickDeps.buildRebalancePipelineCalls = async () => {
+    pipelineCalled = true;
+    return {
+      calls: [
+        {
+          chainId: 8453,
+          to: "0x0000000000000000000000000000000000000002",
+          data: "0x",
+          value: 0n,
+        },
+      ],
+      endsWithMint: true,
+    };
+  };
+  workerTickDeps.readWalletTokenBalances = async () => ({ balance0: 100n, balance1: 200n });
+  workerTickDeps.parseMintedNpmTokenIdFromReceipt = () => 42n;
+  workerTickDeps.resolveTxFees = async () => ({});
+  workerTickDeps.getPublicClient = () =>
+    ({
+      getTransactionCount: async () => 0n,
+      waitForTransactionReceipt: async () => ({ status: "success" }),
+    }) as ReturnType<(typeof workerTickDeps)["getPublicClient"]>;
+  workerTickDeps.getWalletClient = () =>
+    ({
+      sendTransaction: async () => "0x" + "bb".repeat(32),
+    }) as ReturnType<(typeof workerTickDeps)["getWalletClient"]>;
+  try {
+    await runWorkerTick(db, { ...stubWorkerEnv, PK_ENCRYPTION_KEY: "x".repeat(32) } as Env, {
+      skipEnqueueAutoRebalanceSyncJobs: true,
+      skipRebalanceSecondBatch: true,
+    });
+    assert.equal(pipelineCalled, true);
+    const j = db._state.jobs.find((x) => x.id === JOB_REBAL);
+    assert.equal(j!.status, "completed");
+  } finally {
+    Object.assign(workerTickDeps, prev);
+  }
+});
+
+test("runWorkerTick: sync auto-rebalance enqueue marks rebalanceInFlight", async () => {
+  const automationBefore = {
+    autoRebalance: { ...baseAuto, bufferInsideEnabled: true },
+    syncSnapshot: {
+      tickLower: 100,
+      tickUpper: 200,
+      poolTick: 150,
+      tickSpacing: 5,
+      liquidity: "1000",
+    },
+  };
+  const position: MemPos = {
+    id: PID1,
+    userId: UID1,
+    chainId: 8453,
+    nftTokenId: "1",
+    status: "active",
+    automation: automationBefore,
+  };
+  const syncJob: MemJob = {
+    id: JOB_SYNC,
+    type: "sync",
+    positionId: PID1,
+    userId: UID1,
+    status: "pending",
+    runAfter: new Date(0),
+    attempts: 0,
+    maxAttempts: 5,
+    lastError: null,
+    payload: null,
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  };
+  const db = createTickMemoryDb({ positions: [position], jobs: [syncJob], wallets: [] });
+  const prev = { ...workerTickDeps };
+  workerTickDeps.syncPositionFromChain = async (_db, _env, p) => {
+    const row = db._state.positions.find((x) => x.id === p.id);
+    if (row) {
+      row.automation = {
+        ...((row.automation ?? {}) as object),
+        autoRebalance: { ...baseAuto, bufferInsideEnabled: true },
+        syncSnapshot: {
+          tickLower: 100,
+          tickUpper: 200,
+          poolTick: 105,
+          tickSpacing: 5,
+          liquidity: "1000",
+        },
+      };
+    }
+  };
+  try {
+    await runWorkerTick(db, stubWorkerEnv, {
+      skipEnqueueAutoRebalanceSyncJobs: true,
+      skipRebalanceSecondBatch: true,
+    });
+    const row = db._state.positions.find((p) => p.id === PID1);
+    assert.ok(row?.automation);
+    const auto = row!.automation as Record<string, unknown>;
+    assert.equal(auto.rebalanceInFlight, true);
+    assert.equal(auto.pendingRebalanceCloseReason, "rebalance");
+    const reb = db._state.jobs.find((j) => j.type === "rebalance");
+    assert.ok(reb);
   } finally {
     Object.assign(workerTickDeps, prev);
   }
