@@ -1,5 +1,6 @@
 import type { WorkerRetryErrorKind } from "./jobRetry.js";
 import { computeRebalanceMintDesiredAmounts } from "../services/uniswap/autoRebalance.js";
+import { parseChain } from "../services/positionPerformanceService.js";
 
 export const REBALANCE_SAGA_VERSION = 1 as const;
 
@@ -30,6 +31,15 @@ function parseBigIntString(value: unknown): bigint | undefined {
   }
 }
 
+function activeSegmentCloseSyncSnapshot(
+  automation: Record<string, unknown>,
+): Record<string, unknown> | null {
+  const chain = parseChain(automation.positionChain);
+  if (!chain) return null;
+  const active = chain.segments.find((s) => s.endedAt === null);
+  return active?.closeSyncSnapshot ?? null;
+}
+
 export function computeExitProceedsFromAutomation(automation: unknown): ExitProceeds | null {
   const automationObj =
     automation && typeof automation === "object" ? (automation as Record<string, unknown>) : null;
@@ -39,6 +49,33 @@ export function computeExitProceedsFromAutomation(automation: unknown): ExitProc
       : null;
   if (!syncSnapshot) return null;
   const amounts = computeRebalanceMintDesiredAmounts(syncSnapshot);
+  if (amounts.amount0Desired <= 0n && amounts.amount1Desired <= 0n && automationObj) {
+    const closeSyncSnapshot = activeSegmentCloseSyncSnapshot(automationObj);
+    if (closeSyncSnapshot) {
+      const fromClose = computeRebalanceMintDesiredAmounts(closeSyncSnapshot);
+      if (fromClose.amount0Desired > 0n || fromClose.amount1Desired > 0n) {
+        // #region agent log
+        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "d2f0b0" },
+          body: JSON.stringify({
+            sessionId: "d2f0b0",
+            location: "rebalanceSaga.ts:computeExitProceedsFromAutomation",
+            message: "exit_proceeds_from_close_sync_snapshot",
+            data: {
+              amount0: fromClose.amount0Desired.toString(),
+              amount1: fromClose.amount1Desired.toString(),
+            },
+            hypothesisId: "H5",
+            runId: "post-fix",
+            timestamp: Date.now(),
+          }),
+        }).catch(() => {});
+        // #endregion
+        return { amount0: fromClose.amount0Desired, amount1: fromClose.amount1Desired };
+      }
+    }
+  }
   return { amount0: amounts.amount0Desired, amount1: amounts.amount1Desired };
 }
 

@@ -54,7 +54,7 @@ import { applyRebalanceMintTokenIdUpdate } from "../services/uniswap/postRebalan
 import { stampSegmentCloseFromAutomation } from "../services/positionPerformanceService.js";
 import { finalizeRebalanceInFlightFlags, markRebalanceInFlight } from "../services/rebalance/rebalanceInFlight.js";
 import {
-  clearRecoveryPending,
+  buildRecoveryDiagnostics,
   enqueueRebalanceRecoveryIfNeeded,
   isPositionLifecycleTerminated,
   markRecoveryPending,
@@ -197,7 +197,16 @@ async function processOnePendingBatch(
           const auto = parseAutoRebalanceSettings(fresh.automation);
           const sync = parseSyncSnapshot(fresh.automation);
           const creditPaused = await isUserBillingCreditPaused(db, fresh.userId);
-          if (!creditPaused && shouldTriggerAutoRebalance(auto, sync)) {
+          const syncRecordForLiq =
+            fresh.automation && typeof fresh.automation === "object"
+              ? (fresh.automation as Record<string, unknown>).syncSnapshot
+              : null;
+          const syncRecordObj =
+            syncRecordForLiq && typeof syncRecordForLiq === "object"
+              ? (syncRecordForLiq as Record<string, unknown>)
+              : null;
+          const zeroLiquidity = liquidityBigIntFromSyncSnapshot(syncRecordObj) === 0n;
+          if (!creditPaused && shouldTriggerAutoRebalance(auto, sync) && !zeroLiquidity) {
             const automationRecord =
               fresh.automation && typeof fresh.automation === "object"
                 ? (fresh.automation as Record<string, unknown>)
@@ -244,6 +253,35 @@ async function processOnePendingBatch(
               status: fresh.status,
               automation: automationRecord,
             });
+            // #region agent log
+            if (automationRecord && (fresh.nftTokenId === "5201053" || !recovered)) {
+              fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+                method: "POST",
+                headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "d2f0b0" },
+                body: JSON.stringify({
+                  sessionId: "d2f0b0",
+                  location: "runTick.ts:syncHandler",
+                  message: "sync_recovery_attempt",
+                  data: buildRecoveryDiagnostics(
+                    automationRecord,
+                    fresh.status,
+                    automationRecord.syncSnapshot && typeof automationRecord.syncSnapshot === "object"
+                      ? (automationRecord.syncSnapshot as Record<string, unknown>)
+                      : null,
+                    {
+                      positionId: fresh.id,
+                      nftTokenId: fresh.nftTokenId,
+                      recovered,
+                      creditPaused,
+                      autoEnabled: auto.enabled,
+                    },
+                  ),
+                  hypothesisId: recovered ? "H4" : "H1",
+                  timestamp: Date.now(),
+                }),
+              }).catch(() => {});
+            }
+            // #endregion
             if (!recovered && auto.reinvest.enabled) {
               const syncRecord =
                 automationRecord?.syncSnapshot && typeof automationRecord.syncSnapshot === "object"
@@ -1005,6 +1043,28 @@ async function processOnePendingBatch(
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
+      // #region agent log
+      if (job.type === "rebalance" && job.positionId) {
+        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "864b57" },
+          body: JSON.stringify({
+            sessionId: "864b57",
+            location: "runTick.ts:jobCatch",
+            message: "rebalance_job_error",
+            data: {
+              jobId: job.id,
+              positionId: job.positionId,
+              error: msg,
+              fatal: isFatalWorkerMessage(msg),
+              attempts: job.attempts,
+            },
+            hypothesisId: "H5",
+            timestamp: Date.now(),
+          }),
+        }).catch(() => {});
+      }
+      // #endregion
       if (isFatalWorkerMessage(msg)) {
         await db
           .update(jobs)

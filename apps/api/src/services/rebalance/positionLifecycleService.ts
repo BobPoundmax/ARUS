@@ -8,9 +8,9 @@ import {
   hasPendingRebalanceJob,
   markRebalanceInFlight,
 } from "./rebalanceInFlight.js";
-import { clearRecoveryPending, markRecoveryPending } from "./rebalanceRecovery.js";
+import { clearRecoveryPending, markRecoveryPending, syncSnapshotFromAutomation } from "./rebalanceRecovery.js";
 import { stampSegmentCloseFromAutomation } from "../positionPerformanceService.js";
-import { mergeRebalanceSagaPayload } from "../../worker/rebalanceSaga.js";
+import { mergeRebalanceSagaPayload, computeExitProceedsFromAutomation, exitProceedsToSagaStrings } from "../../worker/rebalanceSaga.js";
 import { isAutoRebalanceConfigValid, parseAutoRebalanceSettings } from "../uniswap/autoRebalance.js";
 
 function asAutomationRecord(value: unknown): Record<string, unknown> {
@@ -158,12 +158,36 @@ export async function retryPositionRecovery(
   const p = await loadOwnedPosition(db, userId, positionId);
   if (!p) throw new Error("not_found");
 
+  let automation = asAutomationRecord(p.automation);
+  const syncRecord = syncSnapshotFromAutomation(automation);
+  // #region agent log
+  fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "d2f0b0" },
+    body: JSON.stringify({
+      sessionId: "d2f0b0",
+      location: "positionLifecycleService.ts:retryPositionRecovery",
+      message: "retry_start",
+      data: {
+        positionId,
+        nftTokenId: p.nftTokenId,
+        status: p.status,
+        autoEnabled: parseAutoRebalanceSettings(automation).enabled,
+        recoveryAbandonedAt: automation.recoveryAbandonedAt ?? null,
+        recoveryPending: automation.recoveryPending === true,
+        liquidity: syncRecord ? String(syncRecord.liquidity ?? "null") : null,
+      },
+      hypothesisId: "H3",
+      timestamp: Date.now(),
+    }),
+  }).catch(() => {});
+  // #endregion
+
   const statusLower = p.status.trim().toLowerCase();
   if (statusLower === "archived") throw new Error("position_archived");
 
   if (await hasPendingRebalanceJob(db, positionId)) return true;
 
-  let automation = asAutomationRecord(p.automation);
   delete automation.recoveryAbandonedAt;
   delete automation.recoveryArchivedAt;
 
@@ -193,7 +217,11 @@ export async function retryPositionRecovery(
       .where(eq(positions.id, positionId));
   }
 
-  const payload = mergeRebalanceSagaPayload({ source: "recovery" }, { stage: "tail" });
+  const exitProceeds = computeExitProceedsFromAutomation(nextAutomation);
+  const payload = mergeRebalanceSagaPayload({ source: "recovery" }, {
+    stage: "tail",
+    ...(exitProceeds ? exitProceedsToSagaStrings(exitProceeds) : {}),
+  });
   await db.insert(jobs).values({
     type: "rebalance",
     positionId,
@@ -202,5 +230,19 @@ export async function retryPositionRecovery(
     runAfter: new Date(),
     payload,
   });
+  // #region agent log
+  fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "d2f0b0" },
+    body: JSON.stringify({
+      sessionId: "d2f0b0",
+      location: "positionLifecycleService.ts:retryPositionRecovery",
+      message: "retry_job_inserted",
+      data: { positionId, nftTokenId: p.nftTokenId, statusAfter: statusLower === "closed" ? "active" : p.status },
+      hypothesisId: "H3",
+      timestamp: Date.now(),
+    }),
+  }).catch(() => {});
+  // #endregion
   return true;
 }
