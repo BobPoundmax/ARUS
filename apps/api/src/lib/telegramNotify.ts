@@ -9,7 +9,7 @@ import {
   rebalanceSuccessMessage,
   type BotLocale,
 } from "./telegramBotCopy.js";
-import { extractLastClosedSegment } from "./telegramRebalanceDisplay.js";
+import { extractClosedSegmentForNft, extractLastClosedSegment } from "./telegramRebalanceDisplay.js";
 import { resolveTmaPublicUrl, sendTelegramMessage, webAppOpenKeyboard } from "./telegramBot.js";
 
 export type TelegramNotifyContext = {
@@ -64,12 +64,17 @@ export async function notifyRebalanceSuccess(
     nftTokenId: string;
     txHash?: string;
     automation?: unknown;
+    /** Recovery: show metrics for the segment that was reopened, not an older closed one. */
+    closedSegmentNftTokenId?: string;
   },
 ): Promise<void> {
   const ctx = await getTelegramNotifyContext(db, params.userId);
   if (!ctx) return;
   const label = params.label?.trim() || `#${params.nftTokenId}`;
-  const closedSegment = extractLastClosedSegment(params.automation);
+  const closedSegment =
+    (params.closedSegmentNftTokenId
+      ? extractClosedSegmentForNft(params.automation, params.closedSegmentNftTokenId)
+      : null) ?? extractLastClosedSegment(params.automation);
   const text = rebalanceSuccessMessage(ctx.locale, {
     label,
     chainId: params.chainId,

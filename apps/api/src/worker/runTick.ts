@@ -7,6 +7,7 @@ import { decryptPrivateKey } from "../lib/pkCrypto.js";
 import { getChain, getPublicClient, getWalletClient } from "../lib/rpc.js";
 import {
   buildRebalancePipelineCalls,
+  isRecoveryMintUnderdeployedForAutomation,
   liquidityBigIntFromSyncSnapshot,
   needsCollectOnly,
   readWalletTokenBalances,
@@ -802,17 +803,33 @@ async function processOnePendingBatch(
         }
 
         if (built.endsWithMint) {
-          const [pMintVerify] = await db
+          let [pMintVerify] = await db
             .select()
             .from(positions)
             .where(eq(positions.id, p.id))
             .limit(1);
+          if (pMintVerify) {
+            await workerTickDeps.syncPositionFromChain(db, env, pMintVerify, { skipExternalFeeCheck: true });
+            [pMintVerify] = await db
+              .select()
+              .from(positions)
+              .where(eq(positions.id, p.id))
+              .limit(1);
+          }
           if (pMintVerify?.nftTokenId === oldNftTokenIdAtStart) {
             throw new Error("rebalance_mint_token_id_unlinked");
           }
           const verifySync = syncSnapshotFromPosition(pMintVerify?.automation);
-          if (liquidityBigIntFromSyncSnapshot(verifySync) === 0n) {
+          const mintLiquidity = liquidityBigIntFromSyncSnapshot(verifySync);
+          if (mintLiquidity === 0n) {
             throw new Error("rebalance_mint_zero_liquidity");
+          }
+          if (
+            isRecoveryJob &&
+            exitProceeds &&
+            isRecoveryMintUnderdeployedForAutomation(pMintVerify?.automation, exitProceeds, mintLiquidity)
+          ) {
+            throw new Error("recovery_mint_underdeployed");
           }
         }
 
@@ -910,6 +927,7 @@ async function processOnePendingBatch(
             nftTokenId: pDone.nftTokenId,
             txHash: lastTxHash,
             automation: pDone.automation,
+            closedSegmentNftTokenId: isRecoveryJob ? oldNftTokenIdAtStart : undefined,
           });
         }
         const pauseAfter = await refreshBillingCreditPaused(db, job.userId);

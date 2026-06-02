@@ -264,6 +264,47 @@ export function resolveRecoveryWalletMintBudget(
   return best;
 }
 
+const RECOVERY_MINT_MIN_DEPLOY_BPS = 9_000n;
+
+/** Recovery mint must deploy at least ~90% of close-sync liquidity (guards partial ETH-only mint). */
+export function isRecoveryMintUnderdeployed(
+  proceeds: ExitProceedsTotals,
+  mintLiquidity: bigint,
+  sqrtP: bigint,
+  tickLower: number,
+  tickUpper: number,
+): boolean {
+  const targetL = liquidityForAmountPair(sqrtP, tickLower, tickUpper, proceeds.amount0, proceeds.amount1);
+  if (targetL <= 0n) return false;
+  if (mintLiquidity <= 0n) return true;
+  return mintLiquidity * 10_000n < targetL * RECOVERY_MINT_MIN_DEPLOY_BPS;
+}
+
+export function isRecoveryMintUnderdeployedForAutomation(
+  automation: unknown,
+  proceeds: ExitProceedsTotals,
+  mintLiquidity: bigint,
+): boolean {
+  const automationObj =
+    automation && typeof automation === "object" ? (automation as Record<string, unknown>) : null;
+  const syncSnapshot =
+    automationObj?.syncSnapshot && typeof automationObj.syncSnapshot === "object"
+      ? (automationObj.syncSnapshot as Record<string, unknown>)
+      : null;
+  if (!syncSnapshot) return false;
+  const sqrtP = sqrtPriceX96FromSnapshot(syncSnapshot);
+  if (sqrtP === null) return false;
+  const tickRange = rebalanceTickRangeFromAutomation(automation, syncSnapshot);
+  if ("error" in tickRange) return false;
+  return isRecoveryMintUnderdeployed(
+    proceeds,
+    mintLiquidity,
+    sqrtP,
+    tickRange.tickLower,
+    tickRange.tickUpper,
+  );
+}
+
 async function buildTailCallsFromTotals(
   publicClient: PublicClient,
   args: {
@@ -273,6 +314,8 @@ async function buildTailCallsFromTotals(
     automation: unknown;
     total0: bigint;
     total1: bigint;
+    /** Recovery tail: optimize swap to deploy full wallet (not tick-share heuristic). */
+    forceExactPreMintSwap?: boolean;
   },
 ): Promise<{ calls: RebalanceEncodedCall[] } | BuildRebalanceCallsFailure> {
   const automationObj = args.automation && typeof args.automation === "object" ? (args.automation as Record<string, unknown>) : null;
@@ -308,8 +351,9 @@ async function buildTailCallsFromTotals(
 
   const { nonfungiblePositionManager, swapRouter02, quoterV2 } = getUniswapV3Addresses(args.chainId);
   let swapPlan: RebalanceSwapProposal | null = null;
+  const useExactPreMintSwap = args.forceExactPreMintSwap || auto.preMintSwapMode === "exact";
   if (sqrtP !== null) {
-    if (auto.preMintSwapMode === "exact") {
+    if (useExactPreMintSwap) {
       const exact = await planExactPreMintSwap(publicClient, {
         token0,
         token1,
@@ -517,6 +561,7 @@ export async function buildRebalancePipelineCalls(
     automation: args.automation,
     total0,
     total1,
+    forceExactPreMintSwap: args.tailTotalsSource === "wallet",
   });
   if ("error" in tail) return tail;
   return { calls: tail.calls, endsWithMint: true };

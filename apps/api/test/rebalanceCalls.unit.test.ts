@@ -8,6 +8,7 @@ import {
   needsCollectOnly,
   resolveRebalanceTailTotals,
   resolveRecoveryWalletMintBudget,
+  isRecoveryMintUnderdeployed,
 } from "../src/services/uniswap/rebalanceCalls.ts";
 
 const tickLower = -12_000;
@@ -110,6 +111,26 @@ test("isRecoveryWalletBalanceLagging true when wallet is far below close estimat
   assert.equal(
     isRecoveryWalletBalanceLagging(proceeds, wallet, sqrtP, tickLower, tickUpper),
     true,
+  );
+});
+
+test("isRecoveryMintUnderdeployed true when mint liquidity is far below close estimate", () => {
+  const targetL = 5n * 10n ** 17n;
+  const { amount0: p0, amount1: p1 } = getAmountsForLiquidity(sqrtP, tickLower, tickUpper, targetL);
+  const proceeds = { amount0: p0, amount1: p1 };
+  assert.equal(
+    isRecoveryMintUnderdeployed(proceeds, targetL / 4n, sqrtP, tickLower, tickUpper),
+    true,
+  );
+});
+
+test("isRecoveryMintUnderdeployed false when mint liquidity matches close estimate", () => {
+  const targetL = 5n * 10n ** 17n;
+  const { amount0: p0, amount1: p1 } = getAmountsForLiquidity(sqrtP, tickLower, tickUpper, targetL);
+  const proceeds = { amount0: p0, amount1: p1 };
+  assert.equal(
+    isRecoveryMintUnderdeployed(proceeds, (targetL * 95n) / 100n, sqrtP, tickLower, tickUpper),
+    false,
   );
 });
 

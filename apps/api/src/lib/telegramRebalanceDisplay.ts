@@ -43,16 +43,41 @@ export function extractLastClosedSegment(automation: unknown): ClosedSegmentDisp
   }
   if (!latest?.endedAt) return null;
 
+  return segmentToClosedDisplay(latest);
+}
+
+function segmentToClosedDisplay(seg: PositionChainSegment): ClosedSegmentDisplay {
   return {
-    nftTokenId: latest.nftTokenId,
-    startedAt: latest.startedAt,
-    endedAt: latest.endedAt,
-    startUsd: latest.startUsd,
-    endUsd: latest.endUsd,
-    feesEarnedUsd: latest.feesEarnedUsd,
-    valueChangePctAtClose: latest.valueChangePctAtClose,
-    feeApr: latest.feeApr,
+    nftTokenId: seg.nftTokenId,
+    startedAt: seg.startedAt,
+    endedAt: seg.endedAt ?? seg.startedAt,
+    startUsd: seg.startUsd,
+    endUsd: seg.endUsd,
+    feesEarnedUsd: seg.feesEarnedUsd,
+    valueChangePctAtClose: seg.valueChangePctAtClose,
+    feeApr: seg.feeApr,
   };
+}
+
+/** Prefer the segment being recovered/rebalanced (may still be open with interim exit metrics). */
+export function extractClosedSegmentForNft(
+  automation: unknown,
+  nftTokenId: string,
+): ClosedSegmentDisplay | null {
+  const automationObj =
+    automation && typeof automation === "object" ? (automation as Record<string, unknown>) : null;
+  if (!automationObj) return null;
+
+  const chain = parseChain(automationObj.positionChain);
+  if (!chain) return null;
+
+  const seg = chain.segments.find((s) => s.nftTokenId === nftTokenId);
+  if (!seg) return null;
+  if (seg.endedAt) return segmentToClosedDisplay(seg);
+  if (seg.endUsd !== null || seg.valueChangePctAtClose !== null) {
+    return segmentToClosedDisplay({ ...seg, endedAt: seg.endedAt ?? new Date().toISOString() });
+  }
+  return null;
 }
 
 export function formatSignedPct(value: number | null, digits = 1): string {
