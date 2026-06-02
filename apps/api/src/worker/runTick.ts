@@ -55,6 +55,7 @@ import { stampSegmentCloseFromAutomation } from "../services/positionPerformance
 import { finalizeRebalanceInFlightFlags, markRebalanceInFlight } from "../services/rebalance/rebalanceInFlight.js";
 import {
   buildRecoveryDiagnostics,
+  clearRecoveryPending,
   enqueueRebalanceRecoveryIfNeeded,
   isPositionLifecycleTerminated,
   markRecoveryPending,
