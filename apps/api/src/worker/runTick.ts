@@ -50,6 +50,7 @@ import {
 } from "../lib/telegramNotify.js";
 import { planDelegateExecution } from "../services/delegation/planDelegateExecution.js";
 import { syncPositionFromChain } from "../services/uniswap/syncPosition.js";
+import { applyRebalanceMintTokenIdUpdate } from "../services/uniswap/postRebalanceMint.js";
 import { stampSegmentCloseFromAutomation } from "../services/positionPerformanceService.js";
 import { finalizeRebalanceInFlightFlags, markRebalanceInFlight } from "../services/rebalance/rebalanceInFlight.js";
 import {
@@ -89,6 +90,7 @@ export const workerTickDeps = {
   executeDelegateRebalanceBatch,
   rotateDelegateTokenId,
   getActiveDelegationForPosition,
+  applyRebalanceMintTokenIdUpdate,
 };
 
 export type RunWorkerTickOptions = {
@@ -307,6 +309,8 @@ async function processOnePendingBatch(
           .limit(1);
         if (!p) throw new Error("position_not_found");
 
+        const oldNftTokenIdAtStart = p.nftTokenId;
+
         const rebalanceAutomation =
           p.automation && typeof p.automation === "object"
             ? (p.automation as Record<string, unknown>)
@@ -524,6 +528,7 @@ async function processOnePendingBatch(
 
         const txCalls = built.calls;
         const batchHashes: string[] = [];
+        let mintTokenIdLinked = !built.endsWithMint;
         let lastReceipt: Awaited<ReturnType<typeof publicClient.waitForTransactionReceipt>> | null =
           null;
         const delegateGasReceipts: { hash: string; receipt: Awaited<
@@ -640,8 +645,22 @@ async function processOnePendingBatch(
         }
 
         if (built.endsWithMint && lastReceipt) {
-          const newTok = workerTickDeps.parseMintedNpmTokenIdFromReceipt(p.chainId, lastReceipt);
+          const lastMintTxHash = batchHashes.length > 0 ? batchHashes[batchHashes.length - 1] : undefined;
+          let newTok = workerTickDeps.parseMintedNpmTokenIdFromReceipt(p.chainId, lastReceipt);
+          if (newTok === null && lastMintTxHash) {
+            const fallback = await workerTickDeps.applyRebalanceMintTokenIdUpdate(db, env, {
+              positionId: p.id,
+              chainId: p.chainId,
+              oldNftTokenId: oldNftTokenIdAtStart,
+              lastTxHash: lastMintTxHash,
+              executorAddress: recipient,
+            });
+            if (fallback.updated && fallback.newNftTokenId) {
+              newTok = BigInt(fallback.newNftTokenId);
+            }
+          }
           if (newTok !== null) {
+            mintTokenIdLinked = true;
             await db
               .update(positions)
               .set({ nftTokenId: newTok.toString() })
@@ -672,6 +691,10 @@ async function processOnePendingBatch(
               await workerTickDeps.syncPositionFromChain(db, env, pAfterMint);
             }
           }
+        }
+
+        if (built.endsWithMint && !mintTokenIdLinked) {
+          throw new Error("rebalance_mint_token_id_unparsed");
         }
 
         if (useDelegate && delegationRow && delegateGasReceipts.length > 0 && delegateGasRate) {

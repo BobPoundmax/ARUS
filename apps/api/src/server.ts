@@ -58,7 +58,7 @@ for (const candidate of envCandidates) {
 
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
-import { and, desc, eq, inArray, isNull, ne } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull } from "drizzle-orm";
 import { privateKeyToAccount } from "viem/accounts";
 import { decodeFunctionData, isAddress, type Chain, type Hex, type WalletClient } from "viem";
 import { z } from "zod";
@@ -139,12 +139,16 @@ import { discoverNpmTokenIds } from "./services/uniswap/discover.js";
 import { extractMintedNpmTokenId } from "./services/uniswap/mintFromReceipt.js";
 import {
   filterDiscoverCloseCandidates,
-  findInFlightRebalanceRowForMint,
+  findOrphanRebalanceRowForMint,
   reassignNftToPosition,
 } from "./services/uniswap/discoverRebalance.js";
 import { applyRebalanceMintTokenIdUpdate } from "./services/uniswap/postRebalanceMint.js";
 import { getInFlightRebalancePositionIds } from "./services/rebalance/rebalanceInFlight.js";
 import { markRebalanceInFlight } from "./services/rebalance/rebalanceInFlight.js";
+import {
+  isPositionRecovering,
+  shouldIncludeClosedPositionInList,
+} from "./services/rebalance/rebalanceRecovery.js";
 import {
   hasPendingReinvestJob,
   isReinvestInFlightAutomation,
@@ -759,18 +763,20 @@ app.get("/positions", { preHandler: requireUser }, async (req, reply) => {
 
   const whereExpr =
     query.data.chainId !== undefined
-      ? and(
-          eq(positions.userId, req.userId!),
-          eq(positions.chainId, query.data.chainId),
-          ne(positions.status, "closed"),
-        )
-      : and(eq(positions.userId, req.userId!), ne(positions.status, "closed"));
+      ? and(eq(positions.userId, req.userId!), eq(positions.chainId, query.data.chainId))
+      : eq(positions.userId, req.userId!);
 
-  const list = await db
+  const allRows = await db
     .select()
     .from(positions)
     .where(whereExpr)
     .orderBy(desc(positions.createdAt));
+
+  const list = allRows.filter(
+    (p) =>
+      p.status.trim().toLowerCase() !== "closed" ||
+      shouldIncludeClosedPositionInList(p.automation),
+  );
 
   // Enrich each position with the latest sync job so the UI can surface
   // sync failures (e.g. RPC errors) without exposing the raw jobs table.
@@ -819,6 +825,12 @@ app.get("/positions", { preHandler: requireUser }, async (req, reply) => {
       lastSyncJob: lastSyncJobByPositionId[p.id] ?? null,
       performance: computePositionPerformance(p.automation, p.chainId),
       rebalanceInFlight: rebalanceInFlightById[p.id] ?? false,
+      recovering: isPositionRecovering({
+        automation: p.automation,
+        status: p.status,
+        rebalanceInFlight: rebalanceInFlightById[p.id] ?? false,
+        hasPendingRebalanceJob: rebalanceInFlightById[p.id] ?? false,
+      }),
     })),
   };
 });
@@ -871,6 +883,7 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
   }
   let inserted = 0;
   let reopened = 0;
+  let reassigned = 0;
   const ownedTokenIds = new Set(tokenIds.map((t) => t.toString()));
   const existingRows = await db
     .select({
@@ -878,6 +891,7 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
       nftTokenId: positions.nftTokenId,
       status: positions.status,
       automation: positions.automation,
+      createdAt: positions.createdAt,
     })
     .from(positions)
     .where(and(eq(positions.userId, req.userId!), eq(positions.chainId, body.data.chainId)));
@@ -929,15 +943,27 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
       continue;
     }
 
-    const reassigned = await findInFlightRebalanceRowForMint(db, env, {
-      userId: req.userId!,
+    const orphanMatch = await findOrphanRebalanceRowForMint(db, env, {
       chainId: body.data.chainId,
       newNftTokenId: tid,
       inFlightIds,
       existingRows,
     });
-    if (reassigned) {
-      await reassignNftToPosition(db, reassigned.positionId, nftTokenId);
+    if (orphanMatch) {
+      await reassignNftToPosition(db, orphanMatch.positionId, nftTokenId);
+      const [pReassigned] = await db
+        .select()
+        .from(positions)
+        .where(eq(positions.id, orphanMatch.positionId))
+        .limit(1);
+      if (pReassigned) {
+        try {
+          await syncPositionFromChain(db, env, pReassigned, { skipExternalFeeCheck: true });
+        } catch {
+          /* sync best-effort after NFT link */
+        }
+      }
+      reassigned += 1;
       continue;
     }
 
@@ -973,6 +999,7 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
     positionsFound: tokenIds.length,
     positionsInserted: inserted,
     positionsReopened: reopened,
+    positionsReassigned: reassigned,
     nftTokenIds: tokenIds.map((t) => t.toString()),
   };
 });

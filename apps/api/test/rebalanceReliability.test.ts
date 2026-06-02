@@ -38,6 +38,34 @@ test("filterDiscoverCloseCandidates skips in-flight rebalance rows", () => {
   assert.deepEqual(toClose, ["c"]);
 });
 
+test("filterDiscoverCloseCandidates skips auto-rebalance zero-liquidity orphan", () => {
+  const rows = [
+    {
+      id: "orphan",
+      nftTokenId: "99",
+      status: "active",
+      automation: {
+        autoRebalance: {
+          enabled: true,
+          bufferTicks: 10,
+          bufferInsideEnabled: true,
+          ticksBelowPrice: 60,
+          ticksAbovePrice: 60,
+          preMintSwapMode: "heuristic",
+        },
+        syncSnapshot: {
+          token0: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+          token1: "0x4200000000000000000000000000000000000006",
+          fee: 500,
+          liquidity: "0",
+        },
+      },
+    },
+  ];
+  const toClose = filterDiscoverCloseCandidates(rows, new Set(), new Set());
+  assert.deepEqual(toClose, []);
+});
+
 test("markRebalanceInFlight and clearRebalanceInFlight", () => {
   const marked = markRebalanceInFlight({ foo: 1 }, "manual_rebalance");
   assert.equal(isRebalanceInFlightAutomation(marked), true);

@@ -153,6 +153,8 @@
       "kindEmpty": "Empty",
       "kindClosed": "Closed",
       "kindUnsynced": "Pending sync",
+      "recoveringBadge": "Recovering…",
+      "newBlockedRecovering": "Auto-rebalance is recovering an existing position for this network. Wait before opening a new one.",
       "syncError": "Sync failed: {{detail}}",
       "syncErrorGeneric": "Last sync failed. Try Refresh.",
       "refreshNoWallet": "Cannot refresh: connect wallet first.",

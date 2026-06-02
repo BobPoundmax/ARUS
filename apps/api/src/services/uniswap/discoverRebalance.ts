@@ -6,18 +6,22 @@ import { eq } from "drizzle-orm";
 import { readPositionSnapshot } from "./readPosition.js";
 import { getPublicClient } from "../../lib/rpc.js";
 import {
-  getInFlightRebalancePositionIds,
   isRebalanceInFlightAutomation,
 } from "../rebalance/rebalanceInFlight.js";
+import {
+  isDiscoverProtectedOrphan,
+  positionHasAutoRebalanceEnabled,
+} from "../rebalance/rebalanceRecovery.js";
 
-type ExistingRow = {
+export type DiscoverExistingRow = {
   id: string;
   nftTokenId: string;
   status: string;
   automation: unknown;
+  createdAt?: Date | string | null;
 };
 
-function poolKeyFromSync(sync: Record<string, unknown> | null): string | null {
+export function poolKeyFromSync(sync: Record<string, unknown> | null): string | null {
   if (!sync) return null;
   const t0 = typeof sync.token0 === "string" ? sync.token0 : null;
   const t1 = typeof sync.token1 === "string" ? sync.token1 : null;
@@ -33,8 +37,51 @@ function poolKeyFromSync(sync: Record<string, unknown> | null): string | null {
   }
 }
 
+function syncSnapshotFromAutomation(automation: unknown): Record<string, unknown> | null {
+  if (!automation || typeof automation !== "object") return null;
+  const sync = (automation as Record<string, unknown>).syncSnapshot;
+  return sync && typeof sync === "object" ? (sync as Record<string, unknown>) : null;
+}
+
+function rowCreatedAtMs(row: DiscoverExistingRow): number {
+  if (!row.createdAt) return 0;
+  if (row.createdAt instanceof Date) return row.createdAt.getTime();
+  const parsed = Date.parse(String(row.createdAt));
+  return Number.isFinite(parsed) ? parsed : 0;
+}
+
+/** Prefer in-flight / recovering rows, then newest createdAt. */
+export function pickOrphanRebalanceRowForPool(
+  newPoolKey: string,
+  newNftTokenId: string,
+  existingRows: DiscoverExistingRow[],
+  inFlightIds: ReadonlySet<string>,
+): { positionId: string; oldNftTokenId: string } | null {
+  type Scored = { row: DiscoverExistingRow; score: number; createdAtMs: number };
+  const scored: Scored[] = [];
+
+  for (const row of existingRows) {
+    if (row.nftTokenId === newNftTokenId) continue;
+    if (!positionHasAutoRebalanceEnabled(row.automation)) continue;
+    const sync = syncSnapshotFromAutomation(row.automation);
+    const rowPoolKey = poolKeyFromSync(sync);
+    if (rowPoolKey !== newPoolKey) continue;
+
+    let score = 0;
+    if (inFlightIds.has(row.id)) score += 100;
+    if (isRebalanceInFlightAutomation(row.automation)) score += 50;
+    if (row.status.trim().toLowerCase() === "closed") score += 10;
+    scored.push({ row, score, createdAtMs: rowCreatedAtMs(row) });
+  }
+
+  if (scored.length === 0) return null;
+  scored.sort((a, b) => b.score - a.score || b.createdAtMs - a.createdAtMs);
+  const best = scored[0]!.row;
+  return { positionId: best.id, oldNftTokenId: best.nftTokenId };
+}
+
 export function filterDiscoverCloseCandidates(
-  existingRows: ExistingRow[],
+  existingRows: DiscoverExistingRow[],
   ownedTokenIds: ReadonlySet<string>,
   inFlightIds: ReadonlySet<string>,
 ): string[] {
@@ -43,6 +90,7 @@ export function filterDiscoverCloseCandidates(
     if (row.status.trim().toLowerCase() === "closed") continue;
     if (inFlightIds.has(row.id)) continue;
     if (isRebalanceInFlightAutomation(row.automation)) continue;
+    if (isDiscoverProtectedOrphan(row, ownedTokenIds)) continue;
     if (!ownedTokenIds.has(row.nftTokenId)) {
       idsToClose.push(row.id);
     }
@@ -50,20 +98,17 @@ export function filterDiscoverCloseCandidates(
   return idsToClose;
 }
 
-/** Match a newly owned NFT to an in-flight rebalance row by pool (token0/token1/fee). */
-export async function findInFlightRebalanceRowForMint(
-  db: Db,
+/** Match a newly owned NFT to an orphan auto-rebalance row by pool (token0/token1/fee). */
+export async function findOrphanRebalanceRowForMint(
+  _db: Db,
   env: Env,
   params: {
-    userId: string;
     chainId: number;
     newNftTokenId: bigint;
     inFlightIds: ReadonlySet<string>;
-    existingRows: ExistingRow[];
+    existingRows: DiscoverExistingRow[];
   },
 ): Promise<{ positionId: string; oldNftTokenId: string } | null> {
-  if (params.inFlightIds.size === 0) return null;
-
   const client = getPublicClient(params.chainId, env);
   let newSnap;
   try {
@@ -78,22 +123,30 @@ export async function findInFlightRebalanceRowForMint(
   });
   if (!newPoolKey) return null;
 
-  for (const row of params.existingRows) {
-    if (!params.inFlightIds.has(row.id)) continue;
-    const automation =
-      row.automation && typeof row.automation === "object"
-        ? (row.automation as Record<string, unknown>)
-        : null;
-    const sync =
-      automation?.syncSnapshot && typeof automation.syncSnapshot === "object"
-        ? (automation.syncSnapshot as Record<string, unknown>)
-        : null;
-    const rowPoolKey = poolKeyFromSync(sync);
-    if (rowPoolKey === newPoolKey) {
-      return { positionId: row.id, oldNftTokenId: row.nftTokenId };
-    }
-  }
-  return null;
+  return pickOrphanRebalanceRowForPool(
+    newPoolKey,
+    params.newNftTokenId.toString(),
+    params.existingRows,
+    params.inFlightIds,
+  );
+}
+
+/** @deprecated Use findOrphanRebalanceRowForMint — kept for callers that only matched in-flight rows. */
+export async function findInFlightRebalanceRowForMint(
+  db: Db,
+  env: Env,
+  params: {
+    userId: string;
+    chainId: number;
+    newNftTokenId: bigint;
+    inFlightIds: ReadonlySet<string>;
+    existingRows: DiscoverExistingRow[];
+  },
+): Promise<{ positionId: string; oldNftTokenId: string } | null> {
+  if (params.inFlightIds.size === 0) return null;
+  const match = await findOrphanRebalanceRowForMint(db, env, params);
+  if (!match) return null;
+  return params.inFlightIds.has(match.positionId) ? match : null;
 }
 
 export async function reassignNftToPosition(

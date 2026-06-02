@@ -40,6 +40,7 @@ type ApiPosition = {
   lastSyncJob?: LastSyncJob | null;
   performance?: PositionPerformanceDto | null;
   rebalanceInFlight?: boolean;
+  recovering?: boolean;
 };
 
 type PositionKind = "active" | "empty" | "closed" | "unsynced";
@@ -738,8 +739,15 @@ export function PositionsListPage() {
     [positions, chainId],
   );
 
+  const hasRecoveringOrphanOnChain = useMemo(
+    () => chainPositions.some((p) => p.recovering),
+    [chainPositions],
+  );
+
   const visiblePositions = useMemo(() => {
-    const source = chainPositions.filter((p) => rowMatchesStatusFilter(deriveDisplayBucket(p), statusFilter));
+    const source = chainPositions.filter(
+      (p) => p.recovering || rowMatchesStatusFilter(deriveDisplayBucket(p), statusFilter),
+    );
     return [...source].sort(comparePositionsStable);
   }, [chainPositions, statusFilter]);
 
@@ -1195,8 +1203,22 @@ export function PositionsListPage() {
             >
               {refreshing ? t("positions.list.refreshing") : t("positions.list.refresh")}
             </button>
-            <Link to="/positions/new">
-              <button type="button" className="primary">
+            <Link
+              to={hasRecoveringOrphanOnChain ? "#" : "/positions/new"}
+              onClick={(e) => {
+                if (hasRecoveringOrphanOnChain) e.preventDefault();
+              }}
+            >
+              <button
+                type="button"
+                className="primary"
+                disabled={hasRecoveringOrphanOnChain}
+                title={
+                  hasRecoveringOrphanOnChain
+                    ? t("positions.list.newBlockedRecovering")
+                    : undefined
+                }
+              >
                 {t("positions.list.new")}
               </button>
             </Link>
@@ -1374,6 +1396,9 @@ export function PositionsListPage() {
                         </Link>
                         <span className="pill">{t("positions.list.v3Badge")}</span>
                         <span className={`pill pill-kind-${kind}`}>{kindLabel}</span>
+                        {p.recovering ? (
+                          <span className="pill pill-kind-unsynced">{t("positions.list.recoveringBadge")}</span>
+                        ) : null}
                         <PositionPerformanceBlock
                           performance={p.performance}
                           autoEnabled={autoEnabled}

@@ -1,0 +1,111 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  filterDiscoverCloseCandidates,
+  pickOrphanRebalanceRowForPool,
+  poolKeyFromSync,
+} from "../src/services/uniswap/discoverRebalance.ts";
+import {
+  isDiscoverProtectedOrphan,
+  isPositionRecovering,
+  shouldIncludeClosedPositionInList,
+} from "../src/services/rebalance/rebalanceRecovery.ts";
+
+const baseAuto = {
+  enabled: true,
+  bufferTicks: 10,
+  bufferInsideEnabled: true,
+  ticksBelowPrice: 60,
+  ticksAbovePrice: 60,
+  preMintSwapMode: "heuristic",
+};
+
+const poolSync = {
+  token0: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+  token1: "0x4200000000000000000000000000000000000006",
+  fee: 500,
+  liquidity: "0",
+};
+
+test("poolKeyFromSync normalizes token order", () => {
+  const key = poolKeyFromSync(poolSync);
+  assert.ok(key);
+  assert.match(key!, /:500$/);
+});
+
+test("filterDiscoverCloseCandidates skips auto-rebalance orphan with unowned NFT", () => {
+  const rows = [
+    {
+      id: "orphan",
+      nftTokenId: "99",
+      status: "active",
+      automation: { autoRebalance: baseAuto, syncSnapshot: poolSync },
+    },
+    {
+      id: "gone",
+      nftTokenId: "5",
+      status: "active",
+      automation: {},
+    },
+  ];
+  const owned = new Set<string>(["2"]);
+  const toClose = filterDiscoverCloseCandidates(rows, owned, new Set());
+  assert.deepEqual(toClose, ["gone"]);
+});
+
+test("pickOrphanRebalanceRowForMint prefers in-flight closed orphan", () => {
+  const poolKey = poolKeyFromSync(poolSync)!;
+  const match = pickOrphanRebalanceRowForPool(
+    poolKey,
+    "42",
+    [
+      {
+        id: "closed-orphan",
+        nftTokenId: "1",
+        status: "closed",
+        automation: { autoRebalance: baseAuto, syncSnapshot: poolSync },
+        createdAt: new Date("2025-01-01"),
+      },
+      {
+        id: "other",
+        nftTokenId: "2",
+        status: "active",
+        automation: { autoRebalance: baseAuto, syncSnapshot: poolSync },
+        createdAt: new Date("2025-06-01"),
+      },
+    ],
+    new Set(["closed-orphan"]),
+  );
+  assert.deepEqual(match, { positionId: "closed-orphan", oldNftTokenId: "1" });
+});
+
+test("isDiscoverProtectedOrphan true for closed auto-rebalance row", () => {
+  assert.equal(
+    isDiscoverProtectedOrphan(
+      {
+        status: "closed",
+        nftTokenId: "1",
+        automation: { autoRebalance: baseAuto, syncSnapshot: poolSync },
+      },
+      new Set(),
+    ),
+    true,
+  );
+});
+
+test("shouldIncludeClosedPositionInList when auto-rebalance enabled", () => {
+  assert.equal(shouldIncludeClosedPositionInList({ autoRebalance: baseAuto }), true);
+  assert.equal(shouldIncludeClosedPositionInList({ autoRebalance: { ...baseAuto, enabled: false } }), false);
+});
+
+test("isPositionRecovering for closed auto-rebalance orphan", () => {
+  assert.equal(
+    isPositionRecovering({
+      automation: { autoRebalance: baseAuto, syncSnapshot: poolSync },
+      status: "closed",
+      rebalanceInFlight: false,
+      hasPendingRebalanceJob: false,
+    }),
+    true,
+  );
+});

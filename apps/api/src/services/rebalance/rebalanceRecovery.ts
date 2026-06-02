@@ -116,3 +116,58 @@ export async function enqueueRebalanceRecoveryIfNeeded(
 export function positionHasAutoRebalanceEnabled(automation: unknown): boolean {
   return parseAutoRebalanceSettings(automation).enabled;
 }
+
+function syncSnapshotFromAutomation(automation: unknown): Record<string, unknown> | null {
+  if (!automation || typeof automation !== "object") return null;
+  const sync = (automation as Record<string, unknown>).syncSnapshot;
+  return sync && typeof sync === "object" ? (sync as Record<string, unknown>) : null;
+}
+
+/** Discover must not close rows that are expected to be recreated by auto-rebalance recovery. */
+export function isDiscoverProtectedOrphan(
+  row: { status: string; automation: unknown; nftTokenId: string },
+  ownedTokenIds: ReadonlySet<string>,
+): boolean {
+  const auto = parseAutoRebalanceSettings(row.automation);
+  const syncRecord = syncSnapshotFromAutomation(row.automation);
+  if (
+    needsRebalanceRecovery({
+      auto,
+      syncSnapshot: syncRecord,
+      positionStatus: row.status,
+      hasPendingRebalanceJob: false,
+    })
+  ) {
+    return true;
+  }
+  const status = row.status.trim().toLowerCase();
+  if (
+    status !== "closed" &&
+    isAutoRebalanceConfigValid(auto) &&
+    !ownedTokenIds.has(row.nftTokenId)
+  ) {
+    return true;
+  }
+  return false;
+}
+
+/** Position is actively being recovered (worker or orphan awaiting mint link). */
+export function isPositionRecovering(params: {
+  automation: unknown;
+  status: string;
+  rebalanceInFlight: boolean;
+  hasPendingRebalanceJob: boolean;
+}): boolean {
+  if (params.rebalanceInFlight || params.hasPendingRebalanceJob) return true;
+  const auto = parseAutoRebalanceSettings(params.automation);
+  return needsRebalanceRecovery({
+    auto,
+    syncSnapshot: syncSnapshotFromAutomation(params.automation),
+    positionStatus: params.status,
+    hasPendingRebalanceJob: false,
+  });
+}
+
+export function shouldIncludeClosedPositionInList(automation: unknown): boolean {
+  return positionHasAutoRebalanceEnabled(automation);
+}
