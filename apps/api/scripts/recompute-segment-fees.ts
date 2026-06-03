@@ -15,9 +15,17 @@ import { recomputeCorruptedSegmentFees } from "../src/services/positionPerforman
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 dotenv.config({ path: path.join(__dirname, "../../../.env") });
 
+function normalizeDatabaseUrl(raw: string): string {
+  let url = raw.trim();
+  if (!url.includes("sslmode=") && url.includes("render.com")) {
+    url += url.includes("?") ? "&sslmode=require" : "?sslmode=require";
+  }
+  return url;
+}
+
 async function main(): Promise<void> {
   const env = loadEnv();
-  const db = createDb(env);
+  const db = createDb({ ...env, DATABASE_URL: normalizeDatabaseUrl(env.DATABASE_URL) });
 
   const rows = await db.select().from(positions);
   let updated = 0;
