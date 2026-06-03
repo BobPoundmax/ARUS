@@ -28,34 +28,6 @@ for (const candidate of envCandidates) {
   dotenv.config({ path: candidate });
 }
 
-// #region agent log (debug-189593) — env source diagnostics, key names + booleans only, NO secret values
-{
-  const requiredKeys = [
-    "TELEGRAM_BOT_TOKEN",
-    "DATABASE_URL",
-    "JWT_SECRET",
-    "PK_ENCRYPTION_KEY",
-    "INTERNAL_WORKER_SECRET",
-  ];
-  const envFileExists: Record<string, boolean> = {};
-  for (const candidate of envCandidates) envFileExists[candidate] = fs.existsSync(candidate);
-  const requiredPresent: Record<string, boolean> = {};
-  for (const k of requiredKeys) {
-    const v = process.env[k];
-    requiredPresent[k] = typeof v === "string" && v.length > 0;
-  }
-  console.error(
-    `[DEBUG-189593] ${JSON.stringify({
-      hypothesisId: "A",
-      location: "server.ts:env-load",
-      cwd: process.cwd(),
-      envFileExists,
-      requiredPresent,
-    })}`,
-  );
-}
-// #endregion
-
 import cookie from "@fastify/cookie";
 import cors from "@fastify/cors";
 import { and, desc, eq, inArray, isNull } from "drizzle-orm";
@@ -139,6 +111,7 @@ import {
 import { discoverNpmTokenIds } from "./services/uniswap/discover.js";
 import { extractMintedNpmTokenId } from "./services/uniswap/mintFromReceipt.js";
 import {
+  collectKnownChainNftTokenIds,
   filterDiscoverCloseCandidates,
   findOrphanRebalanceRowForMint,
   reassignNftToPosition,
@@ -147,6 +120,7 @@ import { applyRebalanceMintTokenIdUpdate } from "./services/uniswap/postRebalanc
 import { getInFlightRebalancePositionIds } from "./services/rebalance/rebalanceInFlight.js";
 import { markRebalanceInFlight } from "./services/rebalance/rebalanceInFlight.js";
 import {
+  isPositionLifecycleTerminated,
   isPositionRecovering,
   shouldIncludeClosedPositionInList,
 } from "./services/rebalance/rebalanceRecovery.js";
@@ -156,7 +130,7 @@ import {
 } from "./services/rebalance/reinvestInFlight.js";
 import { parseAutoRebalanceSettings } from "./services/uniswap/autoRebalance.js";
 import { registerRebalanceRoutes, enrichPositionsWithRebalanceInFlight } from "./routes/rebalanceRoutes.js";
-import { readPositionSnapshot } from "./services/uniswap/readPosition.js";
+import { readPositionSnapshot, type PositionOnchainSnapshot } from "./services/uniswap/readPosition.js";
 import { syncPositionFromChain } from "./services/uniswap/syncPosition.js";
 import { buildRebalanceTxCalls, type RebalanceEncodedCall } from "./services/uniswap/rebalanceCalls.js";
 import { validateMintExecuteCalls } from "./services/uniswap/validateMintExecuteCalls.js";
@@ -897,6 +871,7 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
     })
     .from(positions)
     .where(and(eq(positions.userId, req.userId!), eq(positions.chainId, body.data.chainId)));
+  const knownChainNftIds = collectKnownChainNftTokenIds(existingRows);
   const inFlightIds = await getInFlightRebalancePositionIds(db, {
     userId: req.userId!,
     chainId: body.data.chainId,
@@ -922,7 +897,7 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
   for (const tid of tokenIds) {
     const nftTokenId = tid.toString();
     const existing = await db
-      .select({ id: positions.id, status: positions.status })
+      .select({ id: positions.id, status: positions.status, automation: positions.automation })
       .from(positions)
       .where(
         and(
@@ -935,7 +910,12 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
     const row = existing[0];
     if (row) {
       const st = row.status.trim().toLowerCase();
-      if (st === "closed" || st === "archived" || st === "inactive") {
+      // Archived / abandoned rows were intentionally removed by the user — never
+      // reactivate them from discover even if the NFT is still owned on-chain.
+      if (
+        (st === "closed" || st === "inactive") &&
+        !isPositionLifecycleTerminated(row.status, row.automation)
+      ) {
         await db
           .update(positions)
           .set({ status: "active" })
@@ -992,22 +972,36 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
       continue;
     }
 
+    // Leftover NFTs that already belong to a tracked position chain (prior
+    // rebalance / recovery segments) must not be re-imported as new positions.
+    if (knownChainNftIds.has(nftTokenId)) {
+      continue;
+    }
+
+    const isFreshMint = mintedTokenIdStr !== null && nftTokenId === mintedTokenIdStr;
+    let snapshot: PositionOnchainSnapshot | null = null;
+    try {
+      snapshot = await readPositionSnapshot(client, body.data.chainId, tid);
+    } catch {
+      snapshot = null;
+    }
+
+    // A zero-liquidity NFT we are not explicitly importing from a fresh mint is a
+    // spent leftover (e.g. the old NFT from a completed rebalance) — skip it so we
+    // don't surface a duplicate, un-automated "full" position.
+    if (snapshot !== null && snapshot.liquidity === "0" && !isFreshMint) {
+      continue;
+    }
+
     let automation: Record<string, unknown> | undefined;
-    if (mintedTokenIdStr !== null && nftTokenId === mintedTokenIdStr) {
-      try {
-        const snap = await readPositionSnapshot(client, body.data.chainId, tid);
-        if (snap.poolTick !== null) {
-          automation = {
-            arusMintAutoDefaults: {
-              ticksBelowPrice: Math.max(0, snap.poolTick - snap.tickLower),
-              ticksAbovePrice: Math.max(0, snap.tickUpper - snap.poolTick),
-              bufferTicks: AUTO_REBALANCE_FALLBACK_BUFFER_TICKS,
-            },
-          };
-        }
-      } catch {
-        /* insert without mint defaults */
-      }
+    if (isFreshMint && snapshot !== null && snapshot.poolTick !== null) {
+      automation = {
+        arusMintAutoDefaults: {
+          ticksBelowPrice: Math.max(0, snapshot.poolTick - snapshot.tickLower),
+          ticksAbovePrice: Math.max(0, snapshot.tickUpper - snapshot.poolTick),
+          bufferTicks: AUTO_REBALANCE_FALLBACK_BUFFER_TICKS,
+        },
+      };
     }
     await db.insert(positions).values({
       userId: req.userId!,

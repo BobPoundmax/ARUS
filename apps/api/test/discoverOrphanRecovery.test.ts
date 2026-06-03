@@ -1,12 +1,14 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  collectKnownChainNftTokenIds,
   filterDiscoverCloseCandidates,
   pickOrphanRebalanceRowForPool,
   poolKeyFromSync,
 } from "../src/services/uniswap/discoverRebalance.ts";
 import {
   isDiscoverProtectedOrphan,
+  isPositionLifecycleTerminated,
   isPositionRecovering,
   shouldIncludeClosedPositionInList,
 } from "../src/services/rebalance/rebalanceRecovery.ts";
@@ -208,4 +210,42 @@ test("isPositionRecovering false for old closed auto row", () => {
     }),
     false,
   );
+});
+
+test("collectKnownChainNftTokenIds gathers current, chain and archived segment NFTs", () => {
+  const known = collectKnownChainNftTokenIds([
+    {
+      id: "p1",
+      nftTokenId: "300",
+      status: "active",
+      automation: {
+        positionChain: {
+          chainStartedAt: "2025-01-01T00:00:00.000Z",
+          chainStartUsd: { num: "1", den: "1" },
+          chainFeesCollectedUsd: { num: "0", den: "1" },
+          segments: [
+            { nftTokenId: "100", startedAt: "2025-01-01T00:00:00.000Z", endedAt: "2025-02-01T00:00:00.000Z", startUsd: { num: "1", den: "1" }, endUsd: { num: "1", den: "1" } },
+            { nftTokenId: "300", startedAt: "2025-02-01T00:00:00.000Z", endedAt: null, startUsd: { num: "1", den: "1" }, endUsd: null },
+          ],
+        },
+        archivedChainSegments: [{ nftTokenId: "50" }, { nftTokenId: 7 }],
+      },
+    },
+  ]);
+  assert.equal(known.has("300"), true, "current/active segment NFT");
+  assert.equal(known.has("100"), true, "ended chain segment NFT (rebalance leftover)");
+  assert.equal(known.has("50"), true, "archived segment NFT");
+  assert.equal(known.has("7"), true, "numeric archived segment NFT coerced to string");
+  assert.equal(known.has("999"), false);
+});
+
+test("isPositionLifecycleTerminated blocks discover from un-archiving / un-abandoning", () => {
+  // Archived rows are intentionally deleted by the user — discover must not reopen.
+  assert.equal(isPositionLifecycleTerminated("archived", {}), true);
+  // Stopped (abandoned) recovery also sticks.
+  assert.equal(isPositionLifecycleTerminated("closed", { recoveryAbandonedAt: "2025-01-01" }), true);
+  assert.equal(isPositionLifecycleTerminated("closed", { recoveryArchivedAt: "2025-01-01" }), true);
+  // A plain closed row stays reopenable.
+  assert.equal(isPositionLifecycleTerminated("closed", {}), false);
+  assert.equal(isPositionLifecycleTerminated("inactive", {}), false);
 });

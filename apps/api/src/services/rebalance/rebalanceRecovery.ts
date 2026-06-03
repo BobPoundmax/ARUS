@@ -23,53 +23,6 @@ import {
 } from "../../worker/rebalanceSaga.js";
 import type { RebalanceSagaV1 } from "../../worker/rebalanceSaga.js";
 
-// #region agent log
-function agentRecoveryLog(
-  location: string,
-  message: string,
-  data: Record<string, unknown>,
-  hypothesisId: string,
-): void {
-  fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "d2f0b0" },
-    body: JSON.stringify({
-      sessionId: "d2f0b0",
-      location,
-      message,
-      data,
-      hypothesisId,
-      timestamp: Date.now(),
-    }),
-  }).catch(() => {});
-}
-
-export function buildRecoveryDiagnostics(
-  automation: Record<string, unknown>,
-  status: string,
-  syncSnapshot: Record<string, unknown> | null,
-  extras?: Record<string, unknown>,
-): Record<string, unknown> {
-  const auto = parseAutoRebalanceSettings(automation);
-  const sync = syncSnapshot ?? syncSnapshotFromAutomation(automation);
-  const hasPending = extras?.hasPendingRebalanceJob === true;
-  return {
-    ...extras,
-    status,
-    autoEnabled: auto.enabled,
-    configValid: isAutoRebalanceConfigValid(auto),
-    recoveryPending: automation.recoveryPending === true,
-    recoveryAbandonedAt: automation.recoveryAbandonedAt ?? null,
-    recoveryArchivedAt: automation.recoveryArchivedAt ?? null,
-    rebalanceInFlight: isRebalanceInFlightAutomation(automation),
-    liquidity: liquidityBigIntFromSyncSnapshot(sync).toString(),
-    eligible: isRecoveryEligible(automation, status, sync),
-    needsRecovery: isRecoveryEligible(automation, status, sync) && !hasPending,
-    hasPendingRebalanceJob: hasPending,
-  };
-}
-// #endregion
-
 export function syncSnapshotFromAutomation(automation: unknown): Record<string, unknown> | null {
   if (!automation || typeof automation !== "object") return null;
   const sync = (automation as Record<string, unknown>).syncSnapshot;
@@ -189,31 +142,8 @@ export async function enqueueRebalanceRecoveryIfNeeded(
       hasPendingRebalanceJob: pendingJob,
     })
   ) {
-    // #region agent log
-    agentRecoveryLog(
-      "rebalanceRecovery.ts:enqueueRebalanceRecoveryIfNeeded",
-      "recovery_skipped",
-      buildRecoveryDiagnostics(automationRecord, params.status, syncRecord, {
-        positionId: params.positionId,
-        hasPendingRebalanceJob: pendingJob,
-      }),
-      "H1",
-    );
-    // #endregion
     return false;
   }
-
-  // #region agent log
-  agentRecoveryLog(
-    "rebalanceRecovery.ts:enqueueRebalanceRecoveryIfNeeded",
-    "recovery_enqueued",
-    buildRecoveryDiagnostics(automationRecord, params.status, syncRecord, {
-      positionId: params.positionId,
-      hasPendingRebalanceJob: pendingJob,
-    }),
-    "H4",
-  );
-  // #endregion
 
   let nextAutomation = stampSegmentCloseFromAutomation(automationRecord) ?? automationRecord;
   nextAutomation = markRebalanceInFlight(nextAutomation, "rebalance");
@@ -246,11 +176,19 @@ export async function enqueueRebalanceRecoveryIfNeeded(
     .limit(1);
   if (existing[0]) return true;
 
-  const exitProceeds = computeExitProceedsFromAutomation(nextAutomation);
-  const payload = mergeRebalanceSagaPayload({ source: "recovery" }, {
-    stage: "tail",
-    ...(exitProceeds ? exitProceedsToSagaStrings(exitProceeds) : {}),
-  });
+  // If the NFT still holds liquidity on-chain, recovery must run a full exit
+  // before minting (worker resolves the real stage from a fresh chain read).
+  // Only genuinely-exited positions (liquidity == 0) take the tail-only path.
+  const stillOpenOnChain = liquidityBigIntFromSyncSnapshot(syncRecord) > 0n;
+  const exitProceeds = stillOpenOnChain
+    ? null
+    : computeExitProceedsFromAutomation(nextAutomation);
+  const payload = mergeRebalanceSagaPayload(
+    { source: "recovery" },
+    stillOpenOnChain
+      ? { stage: "exit" }
+      : { stage: "tail", ...(exitProceeds ? exitProceedsToSagaStrings(exitProceeds) : {}) },
+  );
   await db.insert(jobs).values({
     type: "rebalance",
     positionId: params.positionId,

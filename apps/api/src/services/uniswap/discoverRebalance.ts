@@ -24,6 +24,44 @@ export type DiscoverExistingRow = {
   createdAt?: Date | string | null;
 };
 
+/**
+ * NFT token IDs that already belong to a tracked position chain (current chain
+ * segments or archived segments). A leftover NFT from a prior rebalance/recovery
+ * must not be re-imported by discover as a brand-new (un-automated) position.
+ */
+export function collectKnownChainNftTokenIds(rows: DiscoverExistingRow[]): Set<string> {
+  const ids = new Set<string>();
+  for (const row of rows) {
+    if (typeof row.nftTokenId === "string" && row.nftTokenId.length > 0) {
+      ids.add(row.nftTokenId);
+    }
+    const automation =
+      row.automation && typeof row.automation === "object"
+        ? (row.automation as Record<string, unknown>)
+        : null;
+    if (!automation) continue;
+    const chain = parseChain(automation.positionChain);
+    if (chain) {
+      for (const seg of chain.segments) {
+        if (typeof seg.nftTokenId === "string" && seg.nftTokenId.length > 0) {
+          ids.add(seg.nftTokenId);
+        }
+      }
+    }
+    const archived = automation.archivedChainSegments;
+    if (Array.isArray(archived)) {
+      for (const seg of archived) {
+        if (seg && typeof seg === "object") {
+          const tid = (seg as Record<string, unknown>).nftTokenId;
+          if (typeof tid === "string" && tid.length > 0) ids.add(tid);
+          else if (typeof tid === "number" && Number.isFinite(tid)) ids.add(String(tid));
+        }
+      }
+    }
+  }
+  return ids;
+}
+
 export function poolKeyFromSync(sync: Record<string, unknown> | null): string | null {
   if (!sync) return null;
   const t0 = typeof sync.token0 === "string" ? sync.token0 : null;

@@ -261,6 +261,67 @@ test("enqueueRebalanceRecoveryIfNeeded reactivates closed position with recovery
   assert.equal(payload.source, "recovery");
 });
 
+test("enqueueRebalanceRecoveryIfNeeded with liquidity still on-chain enqueues an exit-first job (no dust tail)", async () => {
+  const positionId = "11111111-1111-1111-1111-111111111111";
+  const userId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";
+  // recoveryPending makes it eligible even though liquidity is still positive.
+  const automation = {
+    ...baseAutomation,
+    recoveryPending: true,
+    syncSnapshot: { ...baseAutomation.syncSnapshot, liquidity: "123456" },
+  };
+  const state = {
+    positions: [{ id: positionId, userId, status: "active", automation }],
+    jobs: [] as Array<Record<string, unknown>>,
+  };
+
+  const db = {
+    select() {
+      return { from() { return { where() { return { limit: async () => [] }; } }; } };
+    },
+    update() {
+      return {
+        set(vals: Record<string, unknown>) {
+          return {
+            where() {
+              const pos = state.positions[0]!;
+              if (vals.status) pos.status = vals.status as string;
+              if (vals.automation) pos.automation = vals.automation as typeof automation;
+              return Promise.resolve();
+            },
+          };
+        },
+      };
+    },
+    insert() {
+      return {
+        values(job: Record<string, unknown>) {
+          state.jobs.push(job);
+          return Promise.resolve();
+        },
+      };
+    },
+  } as unknown as import("../src/db/client.js").Db;
+
+  const ok = await enqueueRebalanceRecoveryIfNeeded(db, {
+    positionId,
+    userId,
+    status: "active",
+    chainId: 8453,
+    automation: automation as Record<string, unknown>,
+  });
+
+  assert.equal(ok, true);
+  assert.equal(state.jobs.length, 1);
+  const payload = state.jobs[0]!.payload as Record<string, unknown>;
+  const saga = payload.rebalanceSaga as Record<string, unknown>;
+  // Full exit must run first — no forced tail and no precomputed exit proceeds.
+  assert.equal(saga.stage, "exit");
+  assert.equal(saga.exitProceeds0, undefined);
+  assert.equal(saga.exitProceeds1, undefined);
+  assert.equal(payload.source, "recovery");
+});
+
 test("enqueueRebalanceRecoveryIfNeeded skips closed row without recoveryPending", async () => {
   const positionId = "11111111-1111-1111-1111-111111111111";
   const userId = "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa";

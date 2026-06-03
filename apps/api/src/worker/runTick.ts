@@ -56,7 +56,6 @@ import { applyRebalanceMintTokenIdUpdate } from "../services/uniswap/postRebalan
 import { stampSegmentCloseFromAutomation, stampActiveSegmentExitInterimMetrics, ensureSegmentRolloverAfterRecoveryMint } from "../services/positionPerformanceService.js";
 import { finalizeRebalanceInFlightFlags, markRebalanceInFlight } from "../services/rebalance/rebalanceInFlight.js";
 import {
-  buildRecoveryDiagnostics,
   clearRecoveryPending,
   enqueueRebalanceRecoveryIfNeeded,
   isPositionLifecycleTerminated,
@@ -257,35 +256,6 @@ async function processOnePendingBatch(
               chainId: fresh.chainId,
               automation: automationRecord,
             });
-            // #region agent log
-            if (automationRecord && (fresh.nftTokenId === "5201053" || !recovered)) {
-              fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-                method: "POST",
-                headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "d2f0b0" },
-                body: JSON.stringify({
-                  sessionId: "d2f0b0",
-                  location: "runTick.ts:syncHandler",
-                  message: "sync_recovery_attempt",
-                  data: buildRecoveryDiagnostics(
-                    automationRecord,
-                    fresh.status,
-                    automationRecord.syncSnapshot && typeof automationRecord.syncSnapshot === "object"
-                      ? (automationRecord.syncSnapshot as Record<string, unknown>)
-                      : null,
-                    {
-                      positionId: fresh.id,
-                      nftTokenId: fresh.nftTokenId,
-                      recovered,
-                      creditPaused,
-                      autoEnabled: auto.enabled,
-                    },
-                  ),
-                  hypothesisId: recovered ? "H4" : "H1",
-                  timestamp: Date.now(),
-                }),
-              }).catch(() => {});
-            }
-            // #endregion
             if (!recovered && auto.reinvest.enabled) {
               const syncRecord =
                 automationRecord?.syncSnapshot && typeof automationRecord.syncSnapshot === "object"
@@ -490,8 +460,28 @@ async function processOnePendingBatch(
 
         let positionAutomation = p.automation;
 
+        const isRecoveryJob = jobPayload.source === "recovery";
         let stage: RebalancePipelineStage;
-        if (saga?.stage === "tail") {
+        let syncedFromChain = false;
+        if (isRecoveryJob) {
+          // Recovery must never tail-mint wallet dust while the NFT still holds
+          // liquidity. Read fresh on-chain state and exit-first if anything is
+          // still deployed, regardless of a (possibly stale) forced "tail" stage.
+          await workerTickDeps.syncPositionFromChain(db, env, p, { skipExternalFeeCheck: true });
+          const [pFresh] = await db
+            .select()
+            .from(positions)
+            .where(eq(positions.id, p.id))
+            .limit(1);
+          if (pFresh) {
+            positionAutomation = pFresh.automation;
+          }
+          syncedFromChain = true;
+          const freshSnapshot = syncSnapshotFromPosition(positionAutomation);
+          const freshLiquidity = liquidityBigIntFromSyncSnapshot(freshSnapshot);
+          const freshCollectOnly = freshSnapshot ? needsCollectOnly(freshSnapshot) : false;
+          stage = freshLiquidity > 0n || freshCollectOnly ? "exit" : "tail";
+        } else if (saga?.stage === "tail") {
           stage = "tail";
         } else {
           let syncSnapshotProbe = syncSnapshotFromPosition(positionAutomation);
@@ -506,7 +496,7 @@ async function processOnePendingBatch(
 
         const initialResolvedStage = stage;
 
-        if (stage === "exit") {
+        if (stage === "exit" && !syncedFromChain) {
           await workerTickDeps.syncPositionFromChain(db, env, p, { skipExternalFeeCheck: true });
           const [pFresh] = await db
             .select()
@@ -538,34 +528,10 @@ async function processOnePendingBatch(
           walletBalance1 = wb.balance1;
         }
 
-        const isRecoveryJob = jobPayload.source === "recovery";
         const tailTotalsSource: TailTotalsSource | undefined =
           isRecoveryJob && stage === "tail" && walletBalance0 !== undefined && walletBalance1 !== undefined
             ? "wallet"
             : undefined;
-        if (tailTotalsSource === "wallet" && exitProceeds) {
-          // #region agent log
-          fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "864b57" },
-            body: JSON.stringify({
-              sessionId: "864b57",
-              location: "runTick.ts:recoveryTailWalletBudget",
-              message: "recovery_wallet_mint_budget",
-              data: {
-                jobId: job.id,
-                positionId: p.id,
-                exitProceeds0: exitProceeds.amount0.toString(),
-                exitProceeds1: exitProceeds.amount1.toString(),
-                walletBalance0: walletBalance0!.toString(),
-                walletBalance1: walletBalance1!.toString(),
-              },
-              hypothesisId: "H6-double-swap",
-              timestamp: Date.now(),
-            }),
-          }).catch(() => {});
-          // #endregion
-        }
 
         let built = await workerTickDeps.buildRebalancePipelineCalls(publicClient, {
           chainId: p.chainId,
@@ -1145,28 +1111,6 @@ async function processOnePendingBatch(
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      // #region agent log
-      if (job.type === "rebalance" && job.positionId) {
-        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "864b57" },
-          body: JSON.stringify({
-            sessionId: "864b57",
-            location: "runTick.ts:jobCatch",
-            message: "rebalance_job_error",
-            data: {
-              jobId: job.id,
-              positionId: job.positionId,
-              error: msg,
-              fatal: isFatalWorkerMessage(msg),
-              attempts: job.attempts,
-            },
-            hypothesisId: "H5",
-            timestamp: Date.now(),
-          }),
-        }).catch(() => {});
-      }
-      // #endregion
       if (isFatalWorkerMessage(msg)) {
         await db
           .update(jobs)

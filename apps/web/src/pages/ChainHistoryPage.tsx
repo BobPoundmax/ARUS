@@ -89,6 +89,7 @@ export function ChainHistoryPage() {
     if (busyKey) return;
     if (!window.confirm(t("chainHistory.deletePositionConfirm"))) return;
     setBusyKey(positionId);
+    setError(null);
     try {
       const res = await apiFetch(`/positions/${encodeURIComponent(positionId)}/archive`, {
         method: "POST",
@@ -98,6 +99,9 @@ export function ChainHistoryPage() {
         return;
       }
       setPositions((prev) => prev.filter((p) => p.positionId !== positionId));
+      void load();
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusyKey(null);
     }

@@ -54,24 +54,6 @@ export function computeExitProceedsFromAutomation(automation: unknown): ExitProc
     if (closeSyncSnapshot) {
       const fromClose = computeRebalanceMintDesiredAmounts(closeSyncSnapshot);
       if (fromClose.amount0Desired > 0n || fromClose.amount1Desired > 0n) {
-        // #region agent log
-        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "d2f0b0" },
-          body: JSON.stringify({
-            sessionId: "d2f0b0",
-            location: "rebalanceSaga.ts:computeExitProceedsFromAutomation",
-            message: "exit_proceeds_from_close_sync_snapshot",
-            data: {
-              amount0: fromClose.amount0Desired.toString(),
-              amount1: fromClose.amount1Desired.toString(),
-            },
-            hypothesisId: "H5",
-            runId: "post-fix",
-            timestamp: Date.now(),
-          }),
-        }).catch(() => {});
-        // #endregion
         return { amount0: fromClose.amount0Desired, amount1: fromClose.amount1Desired };
       }
     }
