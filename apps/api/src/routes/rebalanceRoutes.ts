@@ -60,10 +60,11 @@ async function loadActiveWallet(db: Db, userId: string) {
 async function stampAndMarkManualRebalanceStart(
   db: Db,
   positionId: string,
+  chainId: number,
   automation: Record<string, unknown> | null,
 ): Promise<Record<string, unknown>> {
   let next = automation ?? {};
-  const stamped = stampSegmentCloseFromAutomation(next);
+  const stamped = stampSegmentCloseFromAutomation(next, chainId);
   if (stamped) next = stamped;
   next = markRebalanceInFlight(next, "manual_rebalance");
   await db.update(positions).set({ automation: next }).where(eq(positions.id, positionId));
@@ -141,7 +142,12 @@ export function registerRebalanceRoutes(
       });
     }
 
-    const stampedAutomation = await stampAndMarkManualRebalanceStart(db, p.id, automationBase);
+    const stampedAutomation = await stampAndMarkManualRebalanceStart(
+      db,
+      p.id,
+      p.chainId,
+      automationBase,
+    );
 
     if (w.mode === "pk") {
       return {
@@ -208,7 +214,7 @@ export function registerRebalanceRoutes(
       return reply.status(409).send({ error: "rebalance_already_pending" });
     }
 
-    await stampAndMarkManualRebalanceStart(db, p.id, automationBase);
+    await stampAndMarkManualRebalanceStart(db, p.id, p.chainId, automationBase);
 
     const payload = mergeRebalanceSagaPayload(null, { stage: "exit" });
     payload.source = "manual";

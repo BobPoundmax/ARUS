@@ -6,8 +6,17 @@ import {
   shouldCancelStaleAutoRebalanceJob,
   enqueueRebalanceRecoveryIfNeeded,
   shouldEnqueueClosedPositionForSync,
+  stampRecoveryCloseSnapshotIfNeeded,
+  stampRecoveryInterimMetricsIfNeeded,
 } from "../src/services/rebalance/rebalanceRecovery.ts";
 import { isRebalanceInFlightAutomation } from "../src/services/rebalance/rebalanceInFlight.ts";
+import { parseChain, serializeChain } from "../src/services/positionPerformanceService.ts";
+import {
+  buildBaselineFromSync,
+  initialChain,
+  serializeUsdRational,
+  syncAmountsFromRecord,
+} from "@arus/domain";
 import type { AutoRebalanceSettings } from "../src/services/uniswap/autoRebalance.ts";
 
 const validAuto: AutoRebalanceSettings = {
@@ -368,4 +377,73 @@ test("enqueueRebalanceRecoveryIfNeeded skips closed row without recoveryPending"
   });
 
   assert.equal(ok, false);
+});
+
+test("stampRecoveryCloseSnapshotIfNeeded skips empty sync when liquidity is zero", () => {
+  const meta = { symbol0: "USDC", symbol1: "WETH", dec0: 6, dec1: 18 };
+  const syncSnapshot = {
+    ...baseAutomation.syncSnapshot,
+    liquidity: "0",
+    amount0: "0",
+    amount1: "0",
+  };
+  const baseline = buildBaselineFromSync(
+    syncAmountsFromRecord(syncSnapshot as Record<string, unknown>),
+    syncSnapshot as Record<string, unknown>,
+    meta,
+    "2025-01-01T00:00:00.000Z",
+  );
+  const chain = initialChain("5201053", baseline.usd, "2025-01-01T00:00:00.000Z");
+  const automation = {
+    ...baseAutomation,
+    syncSnapshot,
+    performanceBaseline: {
+      capturedAt: baseline.capturedAt,
+      usd: baseline.usd ? serializeUsdRational(baseline.usd) : null,
+      amount0: baseline.amount0,
+      amount1: baseline.amount1,
+      sqrtPriceX96: baseline.sqrtPriceX96,
+      token0: syncSnapshot.token0,
+      token1: syncSnapshot.token1,
+    },
+    positionChain: serializeChain(chain),
+  };
+
+  const out = stampRecoveryCloseSnapshotIfNeeded(
+    automation as Record<string, unknown>,
+    8453,
+    syncSnapshot as Record<string, unknown>,
+  );
+  const parsed = parseChain(out.positionChain);
+  const active = parsed?.segments.find((s) => s.endedAt === null);
+  assert.ok(active);
+  assert.equal(active!.closeSyncSnapshot, null);
+});
+
+test("stampRecoveryInterimMetricsIfNeeded skips when close snapshot has no principal", () => {
+  const emptyCloseSnapshot = {
+    token0: baseAutomation.syncSnapshot.token0,
+    token1: baseAutomation.syncSnapshot.token1,
+    amount0: "0",
+    amount1: "0",
+    liquidity: "0",
+    sqrtPriceX96: baseAutomation.syncSnapshot.sqrtPriceX96,
+    uncollectedFees0: "0",
+    uncollectedFees1: "0",
+    tokensOwed0: "0",
+    tokensOwed1: "0",
+  };
+  const chain = initialChain("5201053", null, "2025-01-01T00:00:00.000Z");
+  const segments = [{ ...chain.segments[0]!, closeSyncSnapshot: emptyCloseSnapshot }];
+  const automation = {
+    ...baseAutomation,
+    positionChain: serializeChain({ ...chain, segments }),
+  };
+
+  const out = stampRecoveryInterimMetricsIfNeeded(automation as Record<string, unknown>, 8453);
+  const parsed = parseChain(out.positionChain);
+  const active = parsed?.segments.find((s) => s.endedAt === null);
+  assert.ok(active);
+  assert.equal(active!.endUsd, null);
+  assert.equal(active!.feesEarnedUsd, null);
 });

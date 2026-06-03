@@ -14,6 +14,7 @@ import {
   applyPerformanceAfterSync,
   closeAndOpenSegment,
   parseChain,
+  recomputeCorruptedSegmentFees,
   serializeChain,
   stampActiveSegmentExitInterimMetrics,
   stampSegmentCloseSnapshot,
@@ -286,4 +287,78 @@ test("stampActiveSegmentExitInterimMetrics records exit value on active segment 
   assertUsdRationalEqual(active!.endUsd, closePrincipal);
   assert.ok(active!.valueChangePctAtClose !== null);
   assert.ok(Math.abs(active!.valueChangePctAtClose!) < 0.01);
+});
+
+test("applyPerformanceAfterSync: skips fee ledger updates while rebalance in flight", () => {
+  const { previousSyncSnapshot } = makeCloseOpenSnapshots();
+  const automation = {
+    ...baseAutomation(previousSyncSnapshot),
+    rebalanceInFlight: true,
+    performanceLedger: {
+      feesCollectedUsd: serializeUsdRational({ num: 5n, den: 1n }),
+      lastUncollectedUsd: serializeUsdRational({ num: 10n, den: 1n }),
+      lastSyncedAt: "2025-01-01T00:00:00.000Z",
+    },
+  };
+  const inflatedSync = {
+    ...previousSyncSnapshot,
+    uncollectedFees1: "999999999999",
+  };
+
+  const out = applyPerformanceAfterSync({
+    automation: { ...automation, syncSnapshot: inflatedSync },
+    chainId: CHAIN_ID,
+    nftTokenId: "100",
+    syncedAt: "2025-01-02T00:00:00.000Z",
+    tokenMeta: meta,
+  });
+
+  const ledger = out.performanceLedger as {
+    feesCollectedUsd: { num: string; den: string };
+    lastUncollectedUsd: { num: string; den: string } | null;
+    lastSyncedAt: string | null;
+  };
+  assert.equal(ledger.feesCollectedUsd.num, "5");
+  assert.equal(ledger.lastUncollectedUsd?.num, "10");
+  assert.equal(ledger.lastSyncedAt, "2025-01-02T00:00:00.000Z");
+});
+
+test("recomputeCorruptedSegmentFees repairs principal-scale inflated segment fees", () => {
+  const { previousSyncSnapshot } = makeCloseOpenSnapshots();
+  const automation = baseAutomation(previousSyncSnapshot);
+  const chain = parseChain(automation.positionChain);
+  assert.ok(chain);
+  const startUsd = chain.segments[0]!.startUsd!;
+  const inflatedFees = {
+    num: (startUsd.num * 101n) / 100n,
+    den: startUsd.den,
+  };
+  const segments = [
+    {
+      ...chain.segments[0]!,
+      endedAt: "2025-01-02T00:00:00.000Z",
+      endUsd: startUsd,
+      feesEarnedUsd: inflatedFees,
+      feeReturnPct: 101,
+      feeApr: 36865,
+      closeReason: "rebalance" as const,
+    },
+  ];
+  const poisoned = {
+    ...automation,
+    positionChain: serializeChain({ ...chain, segments }),
+  };
+
+  const { automation: fixed, fixedCount } = recomputeCorruptedSegmentFees(
+    poisoned,
+    CHAIN_ID,
+    meta,
+  );
+  assert.equal(fixedCount, 1);
+  const fixedChain = parseChain(fixed.positionChain);
+  const closed = fixedChain?.segments[0];
+  assert.ok(closed?.feesEarnedUsd);
+  const feesN = Number(closed.feesEarnedUsd.num) / Number(closed.feesEarnedUsd.den);
+  const startN = Number(startUsd.num) / Number(startUsd.den);
+  assert.ok(feesN < startN * 0.2);
 });

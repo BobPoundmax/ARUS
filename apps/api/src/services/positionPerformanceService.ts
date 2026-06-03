@@ -11,9 +11,11 @@ import {
   pctFromUsdDelta,
   principalUsdFromSync,
   serializeUsdRational,
+  simplifyRational,
   subUsd,
   syncAmountsFromRecord,
   updateFeeLedger,
+  usdRationalToNumber,
   zeroUsd,
   type ComputedPerformance,
   type PerformanceBaseline,
@@ -24,6 +26,7 @@ import {
 } from "@arus/domain";
 import { getAddress } from "viem";
 import { getTokens } from "./registry.js";
+import { isRebalanceInFlightAutomation } from "./rebalance/rebalanceInFlight.js";
 import { parseAutoRebalanceSettings } from "./uniswap/autoRebalance.js";
 
 export type PerformanceDto = ComputedPerformance;
@@ -31,6 +34,22 @@ export type PerformanceDto = ComputedPerformance;
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : null;
 }
+
+function isPerformanceLedgerFrozen(automation: Record<string, unknown>): boolean {
+  return (
+    isRebalanceInFlightAutomation(automation) || automation.recoveryPending === true
+  );
+}
+
+function touchPerformanceLedgerSyncOnly(
+  ledger: PerformanceLedger,
+  syncedAt: string,
+): PerformanceLedger {
+  return { ...ledger, lastSyncedAt: syncedAt };
+}
+
+/** Fee return above this fraction of segment principal is treated as corrupted ledger data. */
+const INFLATED_FEE_RETURN_RATIO = 0.15;
 
 export function getTokenMetaForSync(
   chainId: number,
@@ -264,6 +283,7 @@ function segmentMetricsAtClose(params: {
 export function stampSegmentCloseSnapshot(params: {
   automation: Record<string, unknown>;
   closeSyncSnapshot: Record<string, unknown>;
+  chainId?: number;
 }): Record<string, unknown> {
   const chain = parseChain(params.automation.positionChain);
   if (!chain) return params.automation;
@@ -277,21 +297,41 @@ export function stampSegmentCloseSnapshot(params: {
   const segments = [...chain.segments];
   segments[activeIdx] = { ...active, closeSyncSnapshot: params.closeSyncSnapshot };
 
-  return {
+  let nextAutomation: Record<string, unknown> = {
     ...params.automation,
     positionChain: serializeChain({ ...chain, segments }),
   };
+
+  if (params.chainId != null) {
+    const meta = getTokenMetaForSync(params.chainId, params.closeSyncSnapshot);
+    if (meta) {
+      const closeSync = syncAmountsFromRecord(params.closeSyncSnapshot);
+      const uncollected = feesUncollectedUsdFromSync(closeSync, meta);
+      const ledger = parseLedger(params.automation.performanceLedger) ?? initialLedger();
+      nextAutomation = {
+        ...nextAutomation,
+        performanceLedger: serializeLedger({
+          ...ledger,
+          lastUncollectedUsd: uncollected ?? ledger.lastUncollectedUsd,
+          lastSyncedAt: new Date().toISOString(),
+        }),
+      };
+    }
+  }
+
+  return nextAutomation;
 }
 
 /** Stamp from `automation.syncSnapshot` when auto-rebalance performance tracking is active. */
 export function stampSegmentCloseFromAutomation(
   automation: Record<string, unknown> | null,
+  chainId?: number,
 ): Record<string, unknown> | null {
   if (!automation) return null;
   if (!parseAutoRebalanceSettings(automation).enabled) return null;
   const syncRecord = asRecord(automation.syncSnapshot);
   if (!syncRecord) return null;
-  return stampSegmentCloseSnapshot({ automation, closeSyncSnapshot: syncRecord });
+  return stampSegmentCloseSnapshot({ automation, closeSyncSnapshot: syncRecord, chainId });
 }
 
 /**
@@ -521,12 +561,128 @@ export function applyPerformanceAfterSync(params: {
   }
 
   const ledger = parseLedger(automation.performanceLedger) ?? initialLedger();
+  if (isPerformanceLedgerFrozen(automation)) {
+    return {
+      ...automation,
+      performanceLedger: serializeLedger(
+        touchPerformanceLedgerSyncOnly(ledger, params.syncedAt),
+      ),
+    };
+  }
+
   const uncollected = feesUncollectedUsdFromSync(sync, meta);
   const nextLedger = updateFeeLedger(ledger, uncollected, params.syncedAt);
 
   return {
     ...automation,
     performanceLedger: serializeLedger(nextLedger),
+  };
+}
+
+function repairInflatedSegmentFees(
+  feesEarnedUsd: UsdRational,
+  startUsd: UsdRational,
+): UsdRational {
+  const feesN = usdRationalToNumber(feesEarnedUsd);
+  const startN = usdRationalToNumber(startUsd);
+  if (feesN === null || startN === null || startN <= 0 || feesN <= startN * 0.5) {
+    return feesEarnedUsd;
+  }
+  const residual = Math.max(0, feesN - startN);
+  return simplifyRational({
+    num: BigInt(Math.round(residual * 100)),
+    den: 100n,
+  });
+}
+
+/**
+ * Recompute inflated segment fee metrics from frozen close snapshots or principal-poison heuristics.
+ * Also rebuilds `chainFeesCollectedUsd` from closed segment totals.
+ */
+export function recomputeCorruptedSegmentFees(
+  automation: Record<string, unknown>,
+  chainId: number,
+  tokenMeta?: TokenMeta | null,
+): { automation: Record<string, unknown>; fixedCount: number } {
+  const chain = parseChain(automation.positionChain);
+  if (!chain) return { automation, fixedCount: 0 };
+
+  let fixedCount = 0;
+  let chainFeesCollected = zeroUsd();
+  const segments = chain.segments.map((seg) => {
+    if (!seg.endedAt || !seg.startUsd || !seg.feesEarnedUsd) {
+      return seg;
+    }
+
+    const startN = usdRationalToNumber(seg.startUsd);
+    const feesN = usdRationalToNumber(seg.feesEarnedUsd);
+    if (startN === null || feesN === null || startN <= 0) {
+      if (seg.feesEarnedUsd) chainFeesCollected = addUsd(chainFeesCollected, seg.feesEarnedUsd);
+      return seg;
+    }
+
+    let nextSeg = seg;
+    const inflated = feesN / startN > INFLATED_FEE_RETURN_RATIO;
+
+    if (seg.closeSyncSnapshot) {
+      const meta = tokenMeta ?? getTokenMetaForSync(chainId, seg.closeSyncSnapshot);
+      if (meta) {
+        const closeSync = syncAmountsFromRecord(seg.closeSyncSnapshot);
+        const endUsd = seg.endUsd ?? principalUsdFromSync(closeSync, meta);
+        const stats = segmentMetricsAtClose({
+          sync: closeSync,
+          meta,
+          segmentStartUsd: seg.startUsd,
+          segmentStartedAt: seg.startedAt,
+          ledger: initialLedger(),
+          endedAt: seg.endedAt,
+          endUsd,
+        });
+        const recomputedN = usdRationalToNumber(stats.feesEarnedUsd);
+        if (recomputedN !== null && Math.abs(recomputedN - feesN) > 0.001) {
+          fixedCount += 1;
+          nextSeg = {
+            ...seg,
+            feesEarnedUsd: stats.feesEarnedUsd,
+            feeReturnPct: stats.feeReturnPct,
+            feeApr: stats.feeApr,
+          };
+        }
+      }
+    } else if (inflated) {
+      const repairedFees = repairInflatedSegmentFees(seg.feesEarnedUsd, seg.startUsd);
+      const feeReturnPct = pctFromUsdDelta(repairedFees, seg.startUsd);
+      const days = daysBetween(seg.startedAt, seg.endedAt);
+      const feeApr = feeReturnPct !== null ? annualizeFeePct(feeReturnPct, days) : null;
+      fixedCount += 1;
+      nextSeg = {
+        ...seg,
+        feesEarnedUsd: repairedFees,
+        feeReturnPct,
+        feeApr,
+      };
+    }
+
+    if (nextSeg.feesEarnedUsd) {
+      chainFeesCollected = addUsd(chainFeesCollected, nextSeg.feesEarnedUsd);
+    }
+    return nextSeg;
+  });
+
+  if (fixedCount === 0) {
+    return { automation, fixedCount: 0 };
+  }
+
+  return {
+    automation: {
+      ...automation,
+      positionChain: serializeChain({
+        ...chain,
+        chainFeesCollectedUsd: chainFeesCollected,
+        segments,
+      }),
+    },
+    fixedCount,
   };
 }
 

@@ -213,7 +213,7 @@ async function processOnePendingBatch(
               fresh.automation && typeof fresh.automation === "object"
                 ? (fresh.automation as Record<string, unknown>)
                 : null;
-            const stamped = stampSegmentCloseFromAutomation(automationRecord);
+            const stamped = stampSegmentCloseFromAutomation(automationRecord, fresh.chainId);
             let automationToPersist = stamped ?? automationRecord;
             if (automationToPersist) {
               automationToPersist = markRebalanceInFlight(automationToPersist, "rebalance");
@@ -336,7 +336,7 @@ async function processOnePendingBatch(
           p.automation && typeof p.automation === "object"
             ? (p.automation as Record<string, unknown>)
             : null;
-        const stampedRebalance = stampSegmentCloseFromAutomation(rebalanceAutomation);
+        const stampedRebalance = stampSegmentCloseFromAutomation(rebalanceAutomation, p.chainId);
         if (stampedRebalance && stampedRebalance !== rebalanceAutomation) {
           await db
             .update(positions)

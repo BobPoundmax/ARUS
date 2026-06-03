@@ -1652,7 +1652,7 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
           detail: "Use POST /positions/:id/rebalance/enqueue when auto-rebalance is enabled",
         });
       }
-      let stampedAutomation = stampSegmentCloseFromAutomation(automationBase);
+      let stampedAutomation = stampSegmentCloseFromAutomation(automationBase, p.chainId);
       if (!stampedAutomation) stampedAutomation = automationBase;
       stampedAutomation = markRebalanceInFlight(stampedAutomation, "manual_rebalance");
       await db

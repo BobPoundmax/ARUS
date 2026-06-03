@@ -214,6 +214,9 @@ export function daysBetween(isoStart: string, isoEnd: string): number {
 /** Drop threshold: ignore fee decreases smaller than this fraction of last uncollected. */
 const FEE_DROP_FRACTION_BPS = 100n; // 1%
 
+/** Ignore uncollected spikes above this multiple of the prior watermark (principal after exit). */
+const FEE_SPIKE_MULTIPLIER = 3n;
+
 export function updateFeeLedger(
   ledger: PerformanceLedger,
   newUncollected: UsdRational | null,
@@ -225,8 +228,17 @@ export function updateFeeLedger(
   const last = ledger.lastUncollectedUsd;
   if (last) {
     const cmp = compareUsd(newUncollected, last);
+    if (cmp > 0) {
+      const spikeThreshold = scaleUsd(last, FEE_SPIKE_MULTIPLIER, 1n);
+      if (compareUsd(newUncollected, spikeThreshold) > 0) {
+        return { ...ledger, lastSyncedAt: syncedAt };
+      }
+    }
     if (cmp < 0) {
       const drop = subUsd(last, newUncollected);
+      if (compareUsd(drop, last) > 0) {
+        return { ...ledger, lastSyncedAt: syncedAt };
+      }
       const threshold = scaleUsd(last, FEE_DROP_FRACTION_BPS, 10_000n);
       if (compareUsd(drop, threshold) >= 0) {
         return {

@@ -203,6 +203,25 @@ describe("positionPerformance", () => {
     expect(ledger.feesCollectedUsd.den).toBe(1n);
   });
 
+  it("ignores principal-scale uncollected spikes then collects true fees", () => {
+    const small = simplifyRational({ num: 46n, den: 100n });
+    const principalScale = simplifyRational({ num: 10547n, den: 100n });
+    const zero = zeroUsd();
+
+    const afterSpike = updateFeeLedger(
+      { feesCollectedUsd: zeroUsd(), lastUncollectedUsd: small, lastSyncedAt: null },
+      principalScale,
+      "2025-01-02T01:00:00.000Z",
+    );
+    expect(afterSpike.lastUncollectedUsd?.num).toBe(small.num);
+    expect(afterSpike.feesCollectedUsd.num).toBe(0n);
+
+    const afterCollect = updateFeeLedger(afterSpike, zero, "2025-01-02T02:00:00.000Z");
+    expect(afterCollect.feesCollectedUsd.num * 100n).toBe(
+      afterCollect.feesCollectedUsd.den * 46n,
+    );
+  });
+
   it("parses sync snapshot amounts", () => {
     const sync = syncAmountsFromRecord({
       amount0: "1000",

@@ -8,8 +8,13 @@ import {
   shouldTriggerAutoRebalance,
   type AutoRebalanceSettings,
 } from "../uniswap/autoRebalance.js";
+import { syncAmountsFromRecord } from "@arus/domain";
 import { liquidityBigIntFromSyncSnapshot } from "../uniswap/rebalanceCalls.js";
-import { stampSegmentCloseFromAutomation, stampActiveSegmentExitInterimMetrics } from "../positionPerformanceService.js";
+import {
+  stampSegmentCloseFromAutomation,
+  stampActiveSegmentExitInterimMetrics,
+  parseChain,
+} from "../positionPerformanceService.js";
 import {
   clearRebalanceInFlight,
   hasPendingRebalanceJob,
@@ -118,6 +123,32 @@ export function shouldCancelStaleAutoRebalanceJob(params: {
   return !shouldTriggerAutoRebalance(params.auto, parseSyncSnapshot({ syncSnapshot: params.syncSnapshot }));
 }
 
+/** Freeze pre-exit snapshot only while liquidity remains or a prior snapshot exists. */
+export function stampRecoveryCloseSnapshotIfNeeded(
+  automation: Record<string, unknown>,
+  chainId: number,
+  syncRecord: Record<string, unknown> | null,
+): Record<string, unknown> {
+  const stillOpenOnChain = liquidityBigIntFromSyncSnapshot(syncRecord) > 0n;
+  const activeSegment = parseChain(automation.positionChain)?.segments.find((s) => s.endedAt === null);
+  if (stillOpenOnChain || activeSegment?.closeSyncSnapshot) {
+    return stampSegmentCloseFromAutomation(automation, chainId) ?? automation;
+  }
+  return automation;
+}
+
+/** Stamp interim exit metrics only when the frozen snapshot still has principal. */
+export function stampRecoveryInterimMetricsIfNeeded(
+  automation: Record<string, unknown>,
+  chainId: number,
+): Record<string, unknown> {
+  const active = parseChain(automation.positionChain)?.segments.find((s) => s.endedAt === null);
+  if (!active?.closeSyncSnapshot) return automation;
+  const closeSync = syncAmountsFromRecord(active.closeSyncSnapshot);
+  if (closeSync.amount0 === 0n && closeSync.amount1 === 0n) return automation;
+  return stampActiveSegmentExitInterimMetrics(automation, { chainId });
+}
+
 export async function enqueueRebalanceRecoveryIfNeeded(
   db: Db,
   params: {
@@ -145,10 +176,14 @@ export async function enqueueRebalanceRecoveryIfNeeded(
     return false;
   }
 
-  let nextAutomation = stampSegmentCloseFromAutomation(automationRecord) ?? automationRecord;
+  let nextAutomation = stampRecoveryCloseSnapshotIfNeeded(
+    automationRecord,
+    params.chainId,
+    syncRecord,
+  );
   nextAutomation = markRebalanceInFlight(nextAutomation, "rebalance");
   nextAutomation = markRecoveryPending(nextAutomation);
-  nextAutomation = stampActiveSegmentExitInterimMetrics(nextAutomation, { chainId: params.chainId });
+  nextAutomation = stampRecoveryInterimMetricsIfNeeded(nextAutomation, params.chainId);
 
   const statusLower = params.status.trim().toLowerCase();
   if (statusLower === "closed") {

@@ -14,7 +14,8 @@
     "db:push": "drizzle-kit push",
     "db:seed": "tsx src/db/seed/registry.ts",
     "db:audit-schema": "tsx scripts/audit-db-schema.ts",
-    "db:ensure-subscription": "tsx scripts/ensure-subscription-columns.ts"
+    "db:ensure-subscription": "tsx scripts/ensure-subscription-columns.ts",
+    "db:recompute-segment-fees": "tsx scripts/recompute-segment-fees.ts"
   },
   "dependencies": {
     "@arus/contracts": "0.0.0",

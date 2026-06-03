@@ -8,8 +8,13 @@ import {
   hasPendingRebalanceJob,
   markRebalanceInFlight,
 } from "./rebalanceInFlight.js";
-import { clearRecoveryPending, markRecoveryPending, syncSnapshotFromAutomation } from "./rebalanceRecovery.js";
-import { stampSegmentCloseFromAutomation, stampActiveSegmentExitInterimMetrics } from "../positionPerformanceService.js";
+import {
+  clearRecoveryPending,
+  markRecoveryPending,
+  syncSnapshotFromAutomation,
+  stampRecoveryCloseSnapshotIfNeeded,
+  stampRecoveryInterimMetricsIfNeeded,
+} from "./rebalanceRecovery.js";
 import { mergeRebalanceSagaPayload, computeExitProceedsFromAutomation, exitProceedsToSagaStrings } from "../../worker/rebalanceSaga.js";
 import { isAutoRebalanceConfigValid, parseAutoRebalanceSettings } from "../uniswap/autoRebalance.js";
 import { liquidityBigIntFromSyncSnapshot } from "../uniswap/rebalanceCalls.js";
@@ -180,10 +185,10 @@ export async function retryPositionRecovery(
     throw new Error("recovery_not_eligible");
   }
 
-  let nextAutomation = stampSegmentCloseFromAutomation(automation) ?? automation;
+  let nextAutomation = stampRecoveryCloseSnapshotIfNeeded(automation, p.chainId, syncRecord);
   nextAutomation = markRebalanceInFlight(nextAutomation, "rebalance");
   nextAutomation = markRecoveryPending(nextAutomation);
-  nextAutomation = stampActiveSegmentExitInterimMetrics(nextAutomation, { chainId: p.chainId });
+  nextAutomation = stampRecoveryInterimMetricsIfNeeded(nextAutomation, p.chainId);
 
   if (statusLower === "closed") {
     await db
