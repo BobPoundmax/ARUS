@@ -10,6 +10,7 @@ import {
   isDiscoverProtectedOrphan,
   isPositionLifecycleTerminated,
   isPositionRecovering,
+  shouldDiscoverReopenClosedRow,
   shouldIncludeClosedPositionInList,
 } from "../src/services/rebalance/rebalanceRecovery.ts";
 
@@ -239,13 +240,41 @@ test("collectKnownChainNftTokenIds gathers current, chain and archived segment N
   assert.equal(known.has("999"), false);
 });
 
+test("filterDiscoverCloseCandidates never closes archived or user-deleted rows", () => {
+  const rows = [
+    {
+      id: "archived-user-deleted",
+      nftTokenId: "5239879",
+      status: "archived",
+      automation: { recoveryArchivedAt: "2026-06-03T00:00:00.000Z", autoRebalance: baseAuto },
+    },
+    {
+      id: "active-gone",
+      nftTokenId: "5",
+      status: "active",
+      automation: {},
+    },
+  ];
+  const owned = new Set<string>(["999"]);
+  const toClose = filterDiscoverCloseCandidates(rows, owned, new Set());
+  assert.deepEqual(toClose, ["active-gone"]);
+});
+
 test("isPositionLifecycleTerminated blocks discover from un-archiving / un-abandoning", () => {
   // Archived rows are intentionally deleted by the user — discover must not reopen.
   assert.equal(isPositionLifecycleTerminated("archived", {}), true);
   // Stopped (abandoned) recovery also sticks.
   assert.equal(isPositionLifecycleTerminated("closed", { recoveryAbandonedAt: "2025-01-01" }), true);
   assert.equal(isPositionLifecycleTerminated("closed", { recoveryArchivedAt: "2025-01-01" }), true);
-  // A plain closed row stays reopenable.
   assert.equal(isPositionLifecycleTerminated("closed", {}), false);
   assert.equal(isPositionLifecycleTerminated("inactive", {}), false);
+});
+
+test("shouldDiscoverReopenClosedRow only for mid-recovery closed rows", () => {
+  assert.equal(shouldDiscoverReopenClosedRow("closed", {}), false);
+  assert.equal(
+    shouldDiscoverReopenClosedRow("closed", { recoveryPending: true, autoRebalance: baseAuto }),
+    true,
+  );
+  assert.equal(shouldDiscoverReopenClosedRow("archived", {}), false);
 });

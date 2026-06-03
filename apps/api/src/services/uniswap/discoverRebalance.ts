@@ -160,7 +160,11 @@ export function filterDiscoverCloseCandidates(
 ): string[] {
   const idsToClose: string[] = [];
   for (const row of existingRows) {
-    if (row.status.trim().toLowerCase() === "closed") continue;
+    const statusLower = row.status.trim().toLowerCase();
+    if (statusLower === "closed" || statusLower === "archived" || statusLower === "inactive") {
+      continue;
+    }
+    if (isPositionLifecycleTerminated(row.status, row.automation)) continue;
     if (inFlightIds.has(row.id)) continue;
     if (isRebalanceInFlightAutomation(row.automation)) continue;
     if (isDiscoverProtectedOrphan(row, ownedTokenIds)) continue;

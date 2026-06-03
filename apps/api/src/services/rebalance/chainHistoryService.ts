@@ -27,7 +27,9 @@ export type ChainHistorySegmentRow = {
   endUsd: string | null;
   feesEarnedUsd: string | null;
   valueChangePctAtClose: number | null;
+  principalChangePctAtClose: number | null;
   feeReturnPct: number | null;
+  netBalanceChangePctAtClose: number | null;
   feeApr: number | null;
   closeReason: string | null;
 };
@@ -74,6 +76,10 @@ function parseArchivedSegment(raw: unknown): PositionChainSegment | null {
     ilPctAtClose: typeof s.ilPctAtClose === "number" ? s.ilPctAtClose : null,
     valueChangePctAtClose:
       typeof s.valueChangePctAtClose === "number" ? s.valueChangePctAtClose : null,
+    principalChangePctAtClose:
+      typeof s.principalChangePctAtClose === "number" ? s.principalChangePctAtClose : null,
+    netBalanceChangePctAtClose:
+      typeof s.netBalanceChangePctAtClose === "number" ? s.netBalanceChangePctAtClose : null,
     closeSyncSnapshot: asRecord(s.closeSyncSnapshot),
     feeReturnPct: typeof s.feeReturnPct === "number" ? s.feeReturnPct : null,
     feeApr: typeof s.feeApr === "number" ? s.feeApr : null,
@@ -112,7 +118,10 @@ function buildSegmentRow(
     endUsd: usdRationalToApiString(seg.endUsd),
     feesEarnedUsd: usdRationalToApiString(seg.feesEarnedUsd),
     valueChangePctAtClose: seg.valueChangePctAtClose,
+    principalChangePctAtClose:
+      seg.principalChangePctAtClose ?? seg.valueChangePctAtClose ?? null,
     feeReturnPct: seg.feeReturnPct,
+    netBalanceChangePctAtClose: seg.netBalanceChangePctAtClose ?? null,
     feeApr: seg.feeApr,
     closeReason: seg.closeReason,
   };

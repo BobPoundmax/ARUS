@@ -7,7 +7,10 @@ import {
   formatPoolFee,
   formatSignedPct,
   formatUsdRational,
+  segmentFeePctAtClose,
+  segmentNetPctAtClose,
   segmentValueChangePct,
+  segmentVolumePctAtClose,
   shortenAddress,
 } from "../lib/chainHistoryDisplay";
 
@@ -26,6 +29,11 @@ function SegmentRow({
   const delta = segmentValueChangePct(seg, perf);
   const deltaClass =
     delta !== null && delta >= 0 ? "performance-positive" : delta !== null ? "performance-negative" : "";
+  const volumePct = segmentVolumePctAtClose(seg);
+  const feePct = segmentFeePctAtClose(seg);
+  const netPct = segmentNetPctAtClose(seg);
+  const pctClass = (v: number | null) =>
+    v !== null && v >= 0 ? "performance-positive" : v !== null ? "performance-negative" : "";
 
   return (
     <tr>
@@ -39,6 +47,15 @@ function SegmentRow({
         {seg.endUsd || seg.endedAt ? formatUsdRational(seg.endUsd) : "—"}
       </td>
       <td className={`position-chain-col--valueChange ${deltaClass}`}>{formatSignedPct(delta)}</td>
+      <td className={`position-chain-col--volumePct ${pctClass(volumePct)}`}>
+        {formatSignedPct(volumePct)}
+      </td>
+      <td className={`position-chain-col--feePct ${pctClass(feePct)}`}>
+        {formatSignedPct(feePct)}
+      </td>
+      <td className={`position-chain-col--netPct ${pctClass(netPct)}`}>
+        {formatSignedPct(netPct)}
+      </td>
       <td className="position-chain-col--fees">{formatUsdRational(seg.feesEarnedUsd)}</td>
       <td className="position-chain-col--arp">
         {seg.feeApr !== null ? formatArpLabel(seg.feeApr) : "—"}
@@ -182,6 +199,9 @@ export function ChainHistoryPositionCard({
                 <th>{t("positions.detail.chainColStartValue")}</th>
                 <th>{t("positions.detail.chainColEndValue")}</th>
                 <th>{t("positions.detail.chainColValueChange")}</th>
+                <th>{t("positions.detail.chainColVolumePct")}</th>
+                <th>{t("positions.detail.chainColFeePct")}</th>
+                <th>{t("positions.detail.chainColNetPct")}</th>
                 <th>{t("positions.detail.chainColFees")}</th>
                 <th>{t("chainHistory.colApr")}</th>
                 <th>{t("chainHistory.colReason")}</th>

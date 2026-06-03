@@ -31,7 +31,10 @@ import {
   hasPendingRebalanceJob,
   markRebalanceInFlight,
 } from "../services/rebalance/rebalanceInFlight.js";
-import { isPositionRecovering } from "../services/rebalance/rebalanceRecovery.js";
+import {
+  isPositionRecovering,
+  isRecoveryAbandonedOrArchived,
+} from "../services/rebalance/rebalanceRecovery.js";
 import { mergeRebalanceSagaPayload, parseRebalanceSaga } from "../worker/rebalanceSaga.js";
 
 async function loadOwnedPosition(
@@ -290,7 +293,12 @@ export function registerRebalanceRoutes(
       .where(eq(positions.userId, req.userId!))
       .orderBy(desc(positions.createdAt));
 
-    const visibleRows = list.filter((p) => p.status.trim().toLowerCase() !== "archived");
+    const visibleRows = list.filter((p) => {
+      const st = p.status.trim().toLowerCase();
+      if (st === "archived") return false;
+      if (isRecoveryAbandonedOrArchived(p.automation)) return false;
+      return true;
+    });
     const segments = flattenChainHistoryForUser(visibleRows);
     const groups = buildAdminGroupsFromFlatSegments(segments, visibleRows);
     const inFlightIds = await getInFlightRebalancePositionIds(db, { userId: req.userId! });

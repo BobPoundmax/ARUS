@@ -15,7 +15,13 @@ import {
   type TailTotalsSource,
 } from "../services/uniswap/rebalanceCalls.js";
 import { parseMintedNpmTokenIdFromReceipt } from "../services/uniswap/mintReceipt.js";
-import { parseAutoRebalanceSettings, parseSyncSnapshot, shouldTriggerAutoRebalance } from "../services/uniswap/autoRebalance.js";
+import {
+  computeDistanceOutsideRange,
+  parseAutoRebalanceSettings,
+  parseSyncSnapshot,
+  shouldTriggerAutoRebalance,
+} from "../services/uniswap/autoRebalance.js";
+import { computeDistanceInsideToBoundary } from "@arus/domain";
 import { shouldTriggerReinvest } from "@arus/domain";
 import { applyManualActionFee } from "../billing/platformFee.js";
 import { buildReinvestPipelineCalls } from "../services/uniswap/reinvestCalls.js";
@@ -56,8 +62,11 @@ import { applyRebalanceMintTokenIdUpdate } from "../services/uniswap/postRebalan
 import { stampSegmentCloseFromAutomation, stampActiveSegmentExitInterimMetrics, ensureSegmentRolloverAfterRecoveryMint } from "../services/positionPerformanceService.js";
 import { finalizeRebalanceInFlightFlags, markRebalanceInFlight } from "../services/rebalance/rebalanceInFlight.js";
 import {
+  abandonRecoveryAfterMaxFailures,
   clearRecoveryPending,
   enqueueRebalanceRecoveryIfNeeded,
+  incrementRecoveryFailure,
+  RECOVERY_MAX_TAIL_FAILURES,
   isPositionLifecycleTerminated,
   markRecoveryPending,
   positionHasAutoRebalanceEnabled,
@@ -236,6 +245,19 @@ async function processOnePendingBatch(
               )
               .limit(1);
             if (!existing[0]) {
+              const distanceOutside = computeDistanceOutsideRange(sync);
+              const distanceInside = computeDistanceInsideToBoundary(sync);
+              console.info(
+                JSON.stringify({
+                  event: "auto_rebalance_trigger",
+                  positionId: fresh.id,
+                  chainId: fresh.chainId,
+                  bufferTicks: auto.bufferTicks,
+                  bufferInsideEnabled: auto.bufferInsideEnabled,
+                  distanceOutside,
+                  distanceInside,
+                }),
+              );
               await db.insert(jobs).values({
                 type: "rebalance",
                 positionId: fresh.id,
@@ -874,10 +896,27 @@ async function processOnePendingBatch(
           const syncAfter = syncSnapshotFromPosition(pDone.automation);
           const stillEmpty = liquidityBigIntFromSyncSnapshot(syncAfter) === 0n;
           if (recoveryWasPending && (nftUnchanged || stillEmpty)) {
-            await db
-              .update(positions)
-              .set({ automation: markRecoveryPending(automationRecord ?? {}) })
-              .where(eq(positions.id, job.positionId));
+            const base = automationRecord ?? {};
+            const attempts =
+              typeof base.recoveryFailedAttempts === "number" &&
+              Number.isFinite(base.recoveryFailedAttempts)
+                ? base.recoveryFailedAttempts
+                : 0;
+            const nextAttempts = attempts + 1;
+            if (nextAttempts >= RECOVERY_MAX_TAIL_FAILURES) {
+              await db
+                .update(positions)
+                .set({
+                  status: "closed",
+                  automation: abandonRecoveryAfterMaxFailures(base),
+                })
+                .where(eq(positions.id, job.positionId));
+            } else {
+              await db
+                .update(positions)
+                .set({ automation: incrementRecoveryFailure(base) })
+                .where(eq(positions.id, job.positionId));
+            }
           } else if (recoveryWasPending) {
             await db
               .update(positions)

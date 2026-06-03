@@ -57,7 +57,61 @@ export function markRecoveryPending(automation: Record<string, unknown>): Record
 export function clearRecoveryPending(automation: Record<string, unknown>): Record<string, unknown> {
   const next = { ...automation };
   delete next.recoveryPending;
+  delete next.recoveryFailedAttempts;
   return next;
+}
+
+/** Max completed recovery rebalance jobs that still leave NFT empty before auto-abandon. */
+export const RECOVERY_MAX_TAIL_FAILURES = 5;
+
+export function incrementRecoveryFailure(
+  automation: Record<string, unknown>,
+): Record<string, unknown> {
+  const prev =
+    typeof automation.recoveryFailedAttempts === "number" &&
+    Number.isFinite(automation.recoveryFailedAttempts)
+      ? automation.recoveryFailedAttempts
+      : 0;
+  return { ...markRecoveryPending(automation), recoveryFailedAttempts: prev + 1 };
+}
+
+export function markAutomationAfterManualClose(
+  automation: Record<string, unknown>,
+): Record<string, unknown> {
+  const now = new Date().toISOString();
+  let next = clearRecoveryPending(automation);
+  next = clearRebalanceInFlight(next);
+  const ar = next.autoRebalance;
+  if (ar && typeof ar === "object") {
+    next = {
+      ...next,
+      autoRebalance: { ...(ar as Record<string, unknown>), enabled: false },
+    };
+  }
+  return { ...next, recoveryAbandonedAt: now };
+}
+
+export function abandonRecoveryAfterMaxFailures(
+  automation: Record<string, unknown>,
+): Record<string, unknown> {
+  const now = new Date().toISOString();
+  let next = markAutomationAfterManualClose(automation);
+  return { ...next, recoveryAbandonedAt: now };
+}
+
+/**
+ * Discover may reactivate closed/inactive rows only while mid-rebalance recovery is active.
+ */
+export function shouldDiscoverReopenClosedRow(
+  status: string,
+  automation: unknown,
+): boolean {
+  if (isPositionLifecycleTerminated(status, automation)) return false;
+  if (!automation || typeof automation !== "object") return false;
+  const record = automation as Record<string, unknown>;
+  if (isRebalanceInFlightAutomation(automation)) return true;
+  if (record.recoveryPending === true) return true;
+  return false;
 }
 
 /**
@@ -164,6 +218,15 @@ export async function enqueueRebalanceRecoveryIfNeeded(
   const syncRecord = syncSnapshotFromAutomation(automationRecord);
   const pendingJob = await hasPendingRebalanceJob(db, params.positionId);
 
+  const statusLower = params.status.trim().toLowerCase();
+  if (
+    statusLower === "closed" &&
+    automationRecord.recoveryPending !== true &&
+    !isRebalanceInFlightAutomation(automationRecord)
+  ) {
+    return false;
+  }
+
   if (
     !needsRebalanceRecovery({
       auto,
@@ -185,7 +248,6 @@ export async function enqueueRebalanceRecoveryIfNeeded(
   nextAutomation = markRecoveryPending(nextAutomation);
   nextAutomation = stampRecoveryInterimMetricsIfNeeded(nextAutomation, params.chainId);
 
-  const statusLower = params.status.trim().toLowerCase();
   if (statusLower === "closed") {
     await db
       .update(positions)

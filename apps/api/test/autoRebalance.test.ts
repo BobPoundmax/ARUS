@@ -40,6 +40,22 @@ test("parseAutoRebalanceSettings accepts exact pre-mint mode", () => {
   assert.equal(parsed.preMintSwapMode, "exact");
 });
 
+test("shouldTriggerAutoRebalance triggers inside buffer near in-range boundary", () => {
+  const auto = {
+    enabled: true,
+    bufferTicks: 10,
+    bufferInsideEnabled: true,
+    ticksBelowPrice: 60,
+    ticksAbovePrice: 60,
+    preMintSwapMode: "heuristic" as const,
+    reinvest: { enabled: false, thresholdPct: 1 },
+  };
+  const inRangeNearLower = { tickLower: 100, tickUpper: 200, poolTick: 105, tickSpacing: 5 };
+  assert.equal(shouldTriggerAutoRebalance(auto, inRangeNearLower), true);
+  const inRangeCenter = { tickLower: 100, tickUpper: 200, poolTick: 150, tickSpacing: 5 };
+  assert.equal(shouldTriggerAutoRebalance(auto, inRangeCenter), false);
+});
+
 test("shouldTriggerAutoRebalance respects buffer and out-of-range distance", () => {
   const auto = {
     enabled: true,

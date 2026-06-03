@@ -126,6 +126,10 @@ export function computeDistanceOutsideRange(sync: SyncSnapshotLike): number | nu
   return 0;
 }
 
+/**
+ * Auto-rebalance when price is outside range by at least `bufferTicks`, or (if enabled)
+ * inside range but within `bufferTicks` of the nearest tick boundary.
+ */
 export function shouldTriggerAutoRebalance(auto: AutoRebalanceSettings, sync: SyncSnapshotLike): boolean {
   if (!isAutoRebalanceConfigValid(auto)) return false;
   const distanceOutside = computeDistanceOutsideRange(sync);

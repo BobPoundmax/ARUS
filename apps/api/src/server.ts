@@ -122,6 +122,8 @@ import { markRebalanceInFlight } from "./services/rebalance/rebalanceInFlight.js
 import {
   isPositionLifecycleTerminated,
   isPositionRecovering,
+  markAutomationAfterManualClose,
+  shouldDiscoverReopenClosedRow,
   shouldIncludeClosedPositionInList,
 } from "./services/rebalance/rebalanceRecovery.js";
 import {
@@ -914,7 +916,7 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
       // reactivate them from discover even if the NFT is still owned on-chain.
       if (
         (st === "closed" || st === "inactive") &&
-        !isPositionLifecycleTerminated(row.status, row.automation)
+        shouldDiscoverReopenClosedRow(row.status, row.automation)
       ) {
         await db
           .update(positions)
@@ -1052,6 +1054,9 @@ app.get("/positions/:id", { preHandler: requireUser }, async (req, reply) => {
     .where(and(eq(positions.id, id), eq(positions.userId, req.userId!)))
     .limit(1);
   if (!p) return reply.status(404).send({ error: "not_found" });
+  if (p.status.trim().toLowerCase() === "archived") {
+    return reply.status(404).send({ error: "archived" });
+  }
   const inFlightMap = await enrichPositionsWithRebalanceInFlight(db, req.userId!, [p.id]);
   return {
     position: {
@@ -1821,6 +1826,22 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
       .limit(1);
     if (pForSync && (manualOp || body.data.operation === "rebalance")) {
       await syncPositionFromChain(db, env, pForSync, { skipExternalFeeCheck: true });
+    }
+
+    if (body.data.operation === "close") {
+      const automationBase =
+        pForSync?.automation && typeof pForSync.automation === "object"
+          ? (pForSync.automation as Record<string, unknown>)
+          : p.automation && typeof p.automation === "object"
+            ? (p.automation as Record<string, unknown>)
+            : {};
+      await db
+        .update(positions)
+        .set({
+          status: "closed",
+          automation: markAutomationAfterManualClose(automationBase),
+        })
+        .where(eq(positions.id, p.id));
     }
 
     return {

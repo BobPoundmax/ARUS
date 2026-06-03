@@ -34,6 +34,25 @@ export function formatUsdRational(raw: string | null | undefined): string {
   return `$${n.toFixed(2)}`;
 }
 
+export function isRebalanceCloseReason(closeReason: string | null): boolean {
+  return closeReason === "rebalance" || closeReason === "manual_rebalance";
+}
+
+export function segmentVolumePctAtClose(seg: ChainHistorySegment): number | null {
+  if (!isRebalanceCloseReason(seg.closeReason)) return null;
+  return seg.principalChangePctAtClose ?? seg.valueChangePctAtClose;
+}
+
+export function segmentFeePctAtClose(seg: ChainHistorySegment): number | null {
+  if (!isRebalanceCloseReason(seg.closeReason)) return null;
+  return seg.feeReturnPct;
+}
+
+export function segmentNetPctAtClose(seg: ChainHistorySegment): number | null {
+  if (!isRebalanceCloseReason(seg.closeReason)) return null;
+  return seg.netBalanceChangePctAtClose;
+}
+
 export function segmentValueChangePct(
   seg: ChainHistorySegment,
   performance: PositionChainHistoryGroup["performance"],

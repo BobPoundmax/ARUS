@@ -28,6 +28,10 @@ export type PositionChainSegment = {
   feesEarnedUsd: UsdRational | null;
   ilPctAtClose: number | null;
   valueChangePctAtClose: number | null;
+  /** Liquidity-only change at close (mirrors valueChangePctAtClose when set). */
+  principalChangePctAtClose?: number | null;
+  /** Total balance change including fees earned during the segment. */
+  netBalanceChangePctAtClose?: number | null;
   /** Frozen on-chain snapshot captured before rebalance exit txs. */
   closeSyncSnapshot: Record<string, unknown> | null;
   feeReturnPct: number | null;

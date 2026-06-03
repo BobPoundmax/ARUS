@@ -14,7 +14,9 @@ export type ChainHistorySegment = {
   endUsd: string | null;
   feesEarnedUsd: string | null;
   valueChangePctAtClose: number | null;
+  principalChangePctAtClose: number | null;
   feeReturnPct: number | null;
+  netBalanceChangePctAtClose: number | null;
   feeApr: number | null;
   closeReason: string | null;
 };

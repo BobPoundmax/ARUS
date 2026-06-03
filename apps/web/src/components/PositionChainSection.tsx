@@ -7,6 +7,10 @@ import {
   formatSegmentDate,
   formatSignedPct,
 } from "../lib/positionPerformanceDisplay";
+import {
+  formatSignedPct as formatChainSignedPct,
+  isRebalanceCloseReason,
+} from "../lib/chainHistoryDisplay";
 import type { PositionPerformanceDto } from "../lib/positionPerformanceDisplay";
 
 const CHAIN_COLUMNS_STORAGE_KEY = "arus:positionChainColumns";
@@ -20,6 +24,9 @@ type ChainColumnKey =
   | "startValue"
   | "endValue"
   | "valueChange"
+  | "volumePct"
+  | "feePct"
+  | "netPct"
   | "fees"
   | "arp";
 
@@ -30,6 +37,9 @@ const CHAIN_COLUMN_ORDER: ChainColumnKey[] = [
   "startValue",
   "endValue",
   "valueChange",
+  "volumePct",
+  "feePct",
+  "netPct",
   "fees",
   "arp",
 ];
@@ -41,6 +51,9 @@ const DEFAULT_VISIBLE_COLUMNS: Record<ChainColumnKey, boolean> = {
   startValue: true,
   endValue: true,
   valueChange: true,
+  volumePct: true,
+  feePct: true,
+  netPct: true,
   fees: true,
   arp: true,
 };
@@ -53,6 +66,9 @@ type ChainSegment = {
   endUsd: unknown;
   feesEarnedUsd: unknown;
   valueChangePctAtClose: number | null;
+  principalChangePctAtClose: number | null;
+  feeReturnPct: number | null;
+  netBalanceChangePctAtClose: number | null;
   feeApr: number | null;
   closeReason: string | null;
 };
@@ -88,6 +104,11 @@ function parseChain(automation: unknown): {
       feesEarnedUsd: seg.feesEarnedUsd,
       valueChangePctAtClose:
         typeof seg.valueChangePctAtClose === "number" ? seg.valueChangePctAtClose : null,
+      principalChangePctAtClose:
+        typeof seg.principalChangePctAtClose === "number" ? seg.principalChangePctAtClose : null,
+      feeReturnPct: typeof seg.feeReturnPct === "number" ? seg.feeReturnPct : null,
+      netBalanceChangePctAtClose:
+        typeof seg.netBalanceChangePctAtClose === "number" ? seg.netBalanceChangePctAtClose : null,
       feeApr: typeof seg.feeApr === "number" ? seg.feeApr : null,
       closeReason: typeof seg.closeReason === "string" ? seg.closeReason : null,
     })),
@@ -182,6 +203,9 @@ export function PositionChainSection({ automation, performance }: Props) {
     startValue: t("positions.detail.chainColStartValue"),
     endValue: t("positions.detail.chainColEndValue"),
     valueChange: t("positions.detail.chainColValueChange"),
+    volumePct: t("positions.detail.chainColVolumePct"),
+    feePct: t("positions.detail.chainColFeePct"),
+    netPct: t("positions.detail.chainColNetPct"),
     fees: t("positions.detail.chainColFees"),
     arp: t("positions.detail.chainColArp"),
   };
@@ -200,6 +224,18 @@ export function PositionChainSection({ automation, performance }: Props) {
         return seg.endUsd != null || seg.endedAt !== null ? formatUsdRational(seg.endUsd) : "—";
       case "valueChange":
         return formatSignedPct(segmentValueChangePct(seg, performance));
+      case "volumePct":
+        return isRebalanceCloseReason(seg.closeReason)
+          ? formatChainSignedPct(seg.principalChangePctAtClose ?? seg.valueChangePctAtClose)
+          : "—";
+      case "feePct":
+        return isRebalanceCloseReason(seg.closeReason)
+          ? formatChainSignedPct(seg.feeReturnPct)
+          : "—";
+      case "netPct":
+        return isRebalanceCloseReason(seg.closeReason)
+          ? formatChainSignedPct(seg.netBalanceChangePctAtClose)
+          : "—";
       case "fees":
         return formatUsdRational(seg.feesEarnedUsd);
       case "arp":

@@ -99,7 +99,7 @@ export function ChainHistoryPage() {
         return;
       }
       setPositions((prev) => prev.filter((p) => p.positionId !== positionId));
-      void load();
+      await load();
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     } finally {

@@ -119,6 +119,10 @@ function parseChain(raw: unknown): PositionChain | null {
         ilPctAtClose: typeof s.ilPctAtClose === "number" ? s.ilPctAtClose : null,
         valueChangePctAtClose:
           typeof s.valueChangePctAtClose === "number" ? s.valueChangePctAtClose : null,
+        principalChangePctAtClose:
+          typeof s.principalChangePctAtClose === "number" ? s.principalChangePctAtClose : null,
+        netBalanceChangePctAtClose:
+          typeof s.netBalanceChangePctAtClose === "number" ? s.netBalanceChangePctAtClose : null,
         closeSyncSnapshot: asRecord(s.closeSyncSnapshot),
         feeReturnPct: typeof s.feeReturnPct === "number" ? s.feeReturnPct : null,
         feeApr: typeof s.feeApr === "number" ? s.feeApr : null,
@@ -177,6 +181,8 @@ function serializeChain(c: PositionChain): Record<string, unknown> {
       feesEarnedUsd: s.feesEarnedUsd ? serializeUsdRational(s.feesEarnedUsd) : null,
       ilPctAtClose: s.ilPctAtClose,
       valueChangePctAtClose: s.valueChangePctAtClose,
+      principalChangePctAtClose: s.principalChangePctAtClose,
+      netBalanceChangePctAtClose: s.netBalanceChangePctAtClose,
       closeSyncSnapshot: s.closeSyncSnapshot,
       feeReturnPct: s.feeReturnPct,
       feeApr: s.feeApr,
@@ -248,6 +254,11 @@ export function capturePerformanceOnAutoEnable(params: {
   };
 }
 
+function hasPositiveSegmentStartUsd(startUsd: UsdRational | null): boolean {
+  const n = usdRationalToNumber(startUsd);
+  return n !== null && n > 0;
+}
+
 function segmentMetricsAtClose(params: {
   sync: ReturnType<typeof syncAmountsFromRecord>;
   meta: TokenMeta;
@@ -258,25 +269,52 @@ function segmentMetricsAtClose(params: {
   endUsd: UsdRational | null;
 }): {
   valueChangePctAtClose: number | null;
+  principalChangePctAtClose: number | null;
   feeReturnPct: number | null;
   feeApr: number | null;
   feesEarnedUsd: UsdRational | null;
+  netBalanceChangePctAtClose: number | null;
 } {
   const { sync, meta, segmentStartUsd, segmentStartedAt, ledger, endedAt, endUsd } = params;
+  const validStart = hasPositiveSegmentStartUsd(segmentStartUsd);
 
   const valueChangePctAtClose =
-    endUsd && segmentStartUsd
+    validStart && endUsd && segmentStartUsd
       ? pctFromUsdDelta(subUsd(endUsd, segmentStartUsd), segmentStartUsd)
       : null;
 
-  const uncollected = feesUncollectedUsdFromSync(sync, meta);
-  const segmentFees = addUsd(ledger.feesCollectedUsd, uncollected ?? zeroUsd());
-  const feeReturnPct =
-    segmentStartUsd !== null ? pctFromUsdDelta(segmentFees, segmentStartUsd) : null;
-  const days = daysBetween(segmentStartedAt, endedAt);
-  const feeApr = feeReturnPct !== null ? annualizeFeePct(feeReturnPct, days) : null;
+  const principalChangePctAtClose = valueChangePctAtClose;
 
-  return { valueChangePctAtClose, feeReturnPct, feeApr, feesEarnedUsd: segmentFees };
+  let segmentFees: UsdRational | null = null;
+  let feeReturnPct: number | null = null;
+  let feeApr: number | null = null;
+  if (validStart && segmentStartUsd) {
+    const uncollected = feesUncollectedUsdFromSync(sync, meta);
+    segmentFees = addUsd(ledger.feesCollectedUsd, uncollected ?? zeroUsd());
+    feeReturnPct = pctFromUsdDelta(segmentFees, segmentStartUsd);
+    const days = daysBetween(segmentStartedAt, endedAt);
+    feeApr = feeReturnPct !== null ? annualizeFeePct(feeReturnPct, days) : null;
+  }
+
+  let netBalanceChangePctAtClose: number | null = null;
+  if (validStart && segmentStartUsd && endUsd) {
+    const uncollected = feesUncollectedUsdFromSync(sync, meta);
+    const feesPart = addUsd(ledger.feesCollectedUsd, uncollected ?? zeroUsd());
+    const endWithFees = addUsd(endUsd, feesPart);
+    netBalanceChangePctAtClose = pctFromUsdDelta(
+      subUsd(endWithFees, segmentStartUsd),
+      segmentStartUsd,
+    );
+  }
+
+  return {
+    valueChangePctAtClose,
+    principalChangePctAtClose,
+    feeReturnPct,
+    feeApr,
+    feesEarnedUsd: segmentFees,
+    netBalanceChangePctAtClose,
+  };
 }
 
 /** Freeze pre-exit sync snapshot on the active segment (first-write-wins). */
@@ -352,6 +390,7 @@ export function stampActiveSegmentExitInterimMetrics(
   const closeSyncRecord = active.closeSyncSnapshot;
   if (!closeSyncRecord) return automation;
   if (active.valueChangePctAtClose !== null && active.endUsd !== null) return automation;
+  if (!hasPositiveSegmentStartUsd(active.startUsd)) return automation;
 
   const meta = params.tokenMeta ?? getTokenMetaForSync(params.chainId, closeSyncRecord);
   if (!meta) return automation;
@@ -359,6 +398,7 @@ export function stampActiveSegmentExitInterimMetrics(
   const ledger = parseLedger(automation.performanceLedger) ?? initialLedger();
   const closeSync = syncAmountsFromRecord(closeSyncRecord);
   const endUsd = principalUsdFromSync(closeSync, meta);
+  if (!endUsd) return automation;
   const nowIso = params.nowIso ?? new Date().toISOString();
   const closeStats = segmentMetricsAtClose({
     sync: closeSync,
@@ -375,9 +415,11 @@ export function stampActiveSegmentExitInterimMetrics(
     ...active,
     endUsd,
     valueChangePctAtClose: closeStats.valueChangePctAtClose,
+    principalChangePctAtClose: closeStats.principalChangePctAtClose,
     feesEarnedUsd: closeStats.feesEarnedUsd,
     feeReturnPct: closeStats.feeReturnPct,
     feeApr: closeStats.feeApr,
+    netBalanceChangePctAtClose: closeStats.netBalanceChangePctAtClose,
   };
 
   return {
@@ -462,9 +504,11 @@ export function closeAndOpenSegment(params: {
     feesEarnedUsd: closeStats.feesEarnedUsd,
     ilPctAtClose: null,
     valueChangePctAtClose: closeStats.valueChangePctAtClose,
+    principalChangePctAtClose: closeStats.principalChangePctAtClose,
     closeSyncSnapshot: null,
     feeReturnPct: closeStats.feeReturnPct,
     feeApr: closeStats.feeApr,
+    netBalanceChangePctAtClose: closeStats.netBalanceChangePctAtClose,
     closeReason: params.closeReason,
   };
 
@@ -616,8 +660,20 @@ export function recomputeCorruptedSegmentFees(
 
     const startN = usdRationalToNumber(seg.startUsd);
     const feesN = usdRationalToNumber(seg.feesEarnedUsd);
-    if (startN === null || feesN === null || startN <= 0) {
-      if (seg.feesEarnedUsd) chainFeesCollected = addUsd(chainFeesCollected, seg.feesEarnedUsd);
+    if (startN === null || feesN === null) {
+      return seg;
+    }
+    if (startN <= 0) {
+      if (feesN > 0.001) {
+        fixedCount += 1;
+        return {
+          ...seg,
+          feesEarnedUsd: null,
+          feeReturnPct: null,
+          feeApr: null,
+          netBalanceChangePctAtClose: null,
+        };
+      }
       return seg;
     }
 
@@ -646,6 +702,9 @@ export function recomputeCorruptedSegmentFees(
             feesEarnedUsd: stats.feesEarnedUsd,
             feeReturnPct: stats.feeReturnPct,
             feeApr: stats.feeApr,
+            valueChangePctAtClose: stats.valueChangePctAtClose,
+            principalChangePctAtClose: stats.principalChangePctAtClose,
+            netBalanceChangePctAtClose: stats.netBalanceChangePctAtClose,
           };
         }
       }
