@@ -121,10 +121,13 @@ import { getInFlightRebalancePositionIds } from "./services/rebalance/rebalanceI
 import { markRebalanceInFlight } from "./services/rebalance/rebalanceInFlight.js";
 import {
   buildPositionRecoveryMeta,
+  isDiscoverProtectedOrphan,
   isPositionLifecycleTerminated,
   isRecoveryAbandoned,
   markAutomationAfterManualClose,
-  shouldIncludeClosedPositionInList,
+  syncSnapshotFromAutomation,
+  shouldIncludePositionInList,
+  stampZeroLiquiditySyncSnapshot,
   shouldDiscoverReopenClosedRow,
   shouldDiscoverReopenClosedRowWithOnchainLiquidity,
 } from "./services/rebalance/rebalanceRecovery.js";
@@ -754,12 +757,7 @@ app.get("/positions", { preHandler: requireUser }, async (req, reply) => {
     .where(whereExpr)
     .orderBy(desc(positions.createdAt));
 
-  const list = allRows.filter((p) => {
-    const st = p.status.trim().toLowerCase();
-    if (st === "archived") return false;
-    if (st !== "closed") return true;
-    return shouldIncludeClosedPositionInList(p.automation, p.status);
-  });
+  const list = allRows.filter((p) => shouldIncludePositionInList(p.automation, p.status));
 
   // Enrich each position with the latest sync job so the UI can surface
   // sync failures (e.g. RPC errors) without exposing the raw jobs table.
@@ -899,6 +897,23 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
           inArray(positions.id, positionIdsToClose),
         ),
       );
+  }
+  for (const row of existingRows) {
+    if (ownedTokenIds.has(row.nftTokenId)) continue;
+    if (isDiscoverProtectedOrphan(row, ownedTokenIds)) continue;
+    if (isPositionLifecycleTerminated(row.status, row.automation)) continue;
+    const prev =
+      row.automation && typeof row.automation === "object"
+        ? (row.automation as Record<string, unknown>)
+        : {};
+    const automation = stampZeroLiquiditySyncSnapshot(
+      prev,
+      syncSnapshotFromAutomation(row.automation),
+    );
+    await db
+      .update(positions)
+      .set({ status: "closed", automation })
+      .where(eq(positions.id, row.id));
   }
   for (const tid of tokenIds) {
     const nftTokenId = tid.toString();

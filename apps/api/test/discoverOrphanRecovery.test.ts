@@ -253,12 +253,53 @@ test("shouldIncludeClosedPositionInList when auto-rebalance enabled", () => {
       },
       "closed",
     ),
+    false,
+  );
+  assert.equal(
+    shouldIncludeClosedPositionInList(
+      {
+        autoRebalance: baseAuto,
+        syncSnapshot: {
+          ...poolSync,
+          liquidity: "0",
+          tokensOwed0: "100",
+          tokensOwed1: "0",
+          syncedAt: "2026-06-01T00:00:00.000Z",
+        },
+      },
+      "closed",
+    ),
     true,
   );
   assert.equal(
     shouldIncludeClosedPositionInList(
-      { autoRebalance: baseAuto, syncSnapshot: { ...poolSync, liquidity: "0" } },
+      {
+        autoRebalance: baseAuto,
+        syncSnapshot: {
+          ...poolSync,
+          liquidity: "0",
+          tokensOwed0: "0",
+          tokensOwed1: "0",
+          syncedAt: "2026-06-01T00:00:00.000Z",
+        },
+      },
       "closed",
+    ),
+    false,
+  );
+  assert.equal(
+    shouldIncludeClosedPositionInList(
+      {
+        autoRebalance: baseAuto,
+        syncSnapshot: {
+          ...poolSync,
+          liquidity: "0",
+          tokensOwed0: "0",
+          tokensOwed1: "0",
+          syncedAt: "2026-06-01T00:00:00.000Z",
+        },
+      },
+      "active",
     ),
     false,
   );

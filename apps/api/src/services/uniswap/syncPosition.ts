@@ -16,7 +16,11 @@ import {
   hasPendingRebalanceJob,
   isRebalanceInFlightAutomation,
 } from "../rebalance/rebalanceInFlight.js";
-import { isRecoveryEligible, isPositionLifecycleTerminated } from "../rebalance/rebalanceRecovery.js";
+import {
+  isRecoveryEligible,
+  isPositionLifecycleTerminated,
+  stampZeroLiquiditySyncSnapshot,
+} from "../rebalance/rebalanceRecovery.js";
 
 export type SyncPositionOptions = {
   /** Skip external-collect fee detection (after in-app collect/rebalance/close settlement). */
@@ -65,9 +69,10 @@ export async function syncPositionFromChain(
         }
         return;
       }
+      const automation = stampZeroLiquiditySyncSnapshot(prev, prevSync);
       await db
         .update(positions)
-        .set({ status: "closed" })
+        .set({ status: "closed", automation })
         .where(eq(positions.id, row.id));
       return;
     }

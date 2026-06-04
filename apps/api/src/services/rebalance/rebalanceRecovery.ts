@@ -587,17 +587,80 @@ export function isPositionRecovering(params: {
   return (params.automation as Record<string, unknown>).recoveryPending === true;
 }
 
-/** Show closed rows that still hold on-chain liquidity (open Uniswap position). */
-export function shouldIncludeClosedPositionInList(
+/** Clear stale pool amounts after the NFT is burned or no longer readable on-chain. */
+export function stampZeroLiquiditySyncSnapshot(
+  automation: Record<string, unknown>,
+  prevSync: Record<string, unknown> | null,
+): Record<string, unknown> {
+  const now = new Date().toISOString();
+  const base =
+    prevSync && typeof prevSync === "object"
+      ? { ...prevSync }
+      : ({} as Record<string, unknown>);
+  return {
+    ...automation,
+    syncSnapshot: {
+      ...base,
+      syncedAt: now,
+      liquidity: "0",
+      amount0: "0",
+      amount1: "0",
+      tokensOwed0: "0",
+      tokensOwed1: "0",
+      uncollectedFees0: "0",
+      uncollectedFees1: "0",
+    },
+  };
+}
+
+function owedBigIntFromSync(sync: Record<string, unknown> | null): bigint {
+  if (!sync) return 0n;
+  try {
+    const o0 = sync.tokensOwed0;
+    const o1 = sync.tokensOwed1;
+    const a0 = o0 !== undefined && o0 !== null ? BigInt(String(o0)) : 0n;
+    const a1 = o1 !== undefined && o1 !== null ? BigInt(String(o1)) : 0n;
+    return a0 + a1;
+  } catch {
+    return 0n;
+  }
+}
+
+/** True when the last sync shows pool liquidity or tokens still owed on the NFT. */
+export function positionRowHasListableOnChainValue(automation: unknown): boolean {
+  const sync = syncSnapshotFromAutomation(automation);
+  if (!sync) return false;
+  if (liquidityBigIntFromSyncSnapshot(sync) > 0n) return true;
+  return owedBigIntFromSync(sync) > 0n;
+}
+
+/** Whether a position row should appear in GET /positions (aligned with chain after sync). */
+export function shouldIncludePositionInList(
   automation: unknown,
   status: string,
 ): boolean {
   const st = status.trim().toLowerCase();
   if (st === "archived") return false;
   if (isRecoveryAbandoned(automation)) return false;
-  if (st !== "closed") return true;
-  const sync = syncSnapshotFromAutomation(automation);
-  return liquidityBigIntFromSyncSnapshot(sync) > 0n;
+  if (isChainHistoryHiddenByUser(automation)) return false;
+  if (!automation || typeof automation !== "object") return st !== "closed";
+  const record = automation as Record<string, unknown>;
+  if (isRebalanceInFlightAutomation(automation)) return true;
+  if (record.recoveryPending === true) return true;
+  if (st !== "closed" && st !== "inactive") {
+    const sync = syncSnapshotFromAutomation(automation);
+    if (!sync) return true;
+    return positionRowHasListableOnChainValue(automation);
+  }
+  return positionRowHasListableOnChainValue(automation);
+}
+
+/** @deprecated Use shouldIncludePositionInList */
+export function shouldIncludeClosedPositionInList(
+  automation: unknown,
+  status: string,
+): boolean {
+  return shouldIncludePositionInList(automation, status);
 }
 
 export function buildPositionRecoveryMeta(params: {
