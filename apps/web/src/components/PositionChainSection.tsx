@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { useTranslation } from "react-i18next";
-import { parseUsdRational, pctFromUsdDelta, subUsd, usdRationalToNumber } from "@arus/domain";
+import { parseUsdRational, usdRationalToNumber } from "@arus/domain";
 import {
   formatArpLabel,
   formatSegmentDate,
@@ -23,7 +23,6 @@ type ChainColumnKey =
   | "endDate"
   | "startValue"
   | "endValue"
-  | "valueChange"
   | "volumePct"
   | "feePct"
   | "netPct"
@@ -36,7 +35,6 @@ const CHAIN_COLUMN_ORDER: ChainColumnKey[] = [
   "endDate",
   "startValue",
   "endValue",
-  "valueChange",
   "volumePct",
   "feePct",
   "netPct",
@@ -50,7 +48,6 @@ const DEFAULT_VISIBLE_COLUMNS: Record<ChainColumnKey, boolean> = {
   endDate: true,
   startValue: true,
   endValue: true,
-  valueChange: true,
   volumePct: true,
   feePct: true,
   netPct: true,
@@ -131,20 +128,6 @@ function loadVisibleColumns(): Record<ChainColumnKey, boolean> {
   }
 }
 
-function segmentValueChangePct(
-  seg: ChainSegment,
-  performance: PositionPerformanceDto | null | undefined,
-): number | null {
-  if (seg.valueChangePctAtClose !== null) return seg.valueChangePctAtClose;
-  if (seg.endedAt !== null) {
-    const start = parseUsdRational(seg.startUsd);
-    const end = parseUsdRational(seg.endUsd);
-    if (start && end) return pctFromUsdDelta(subUsd(end, start), start);
-    return null;
-  }
-  return performance?.activeSegmentValueChangePct ?? null;
-}
-
 function ChainGearIcon() {
   return (
     <svg
@@ -202,7 +185,6 @@ export function PositionChainSection({ automation, performance }: Props) {
     endDate: t("positions.detail.chainColEndDate"),
     startValue: t("positions.detail.chainColStartValue"),
     endValue: t("positions.detail.chainColEndValue"),
-    valueChange: t("positions.detail.chainColValueChange"),
     volumePct: t("positions.detail.chainColVolumePct"),
     feePct: t("positions.detail.chainColFeePct"),
     netPct: t("positions.detail.chainColNetPct"),
@@ -222,8 +204,6 @@ export function PositionChainSection({ automation, performance }: Props) {
         return formatUsdRational(seg.startUsd);
       case "endValue":
         return seg.endUsd != null || seg.endedAt !== null ? formatUsdRational(seg.endUsd) : "—";
-      case "valueChange":
-        return formatSignedPct(segmentValueChangePct(seg, performance));
       case "volumePct":
         return isRebalanceCloseReason(seg.closeReason)
           ? formatChainSignedPct(seg.principalChangePctAtClose ?? seg.valueChangePctAtClose)

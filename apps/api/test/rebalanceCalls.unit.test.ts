@@ -3,9 +3,13 @@ import assert from "node:assert/strict";
 import { getAmountsForLiquidity, getSqrtRatioAtTick } from "@arus/domain";
 import {
   buildExitStageCalls,
+  depositUsdFromAutomation,
+  isMintBelowDepositThreshold,
   isRecoveryWalletBalanceLagging,
+  isUsdBelowFraction,
   liquidityBigIntFromSyncSnapshot,
   needsCollectOnly,
+  REBALANCE_MIN_DEPLOY_DEPOSIT_BPS,
   resolveRebalanceTailTotals,
   resolveRecoveryWalletMintBudget,
   isRecoveryMintUnderdeployed,
@@ -130,6 +134,63 @@ test("isRecoveryMintUnderdeployed false when mint liquidity matches close estima
   const proceeds = { amount0: p0, amount1: p1 };
   assert.equal(
     isRecoveryMintUnderdeployed(proceeds, (targetL * 95n) / 100n, sqrtP, tickLower, tickUpper),
+    false,
+  );
+});
+
+test("REBALANCE_MIN_DEPLOY_DEPOSIT_BPS is 10%", () => {
+  assert.equal(REBALANCE_MIN_DEPLOY_DEPOSIT_BPS, 1_000n);
+});
+
+test("isUsdBelowFraction true when deployable is below 10% of deposit", () => {
+  assert.equal(
+    isUsdBelowFraction({ num: 5n, den: 1n }, { num: 100n, den: 1n }),
+    true,
+  );
+});
+
+test("isUsdBelowFraction false when deployable is at or above 10% of deposit", () => {
+  // exactly 10% is not "below"
+  assert.equal(isUsdBelowFraction({ num: 10n, den: 1n }, { num: 100n, den: 1n }), false);
+  assert.equal(isUsdBelowFraction({ num: 80n, den: 1n }, { num: 100n, den: 1n }), false);
+});
+
+test("isUsdBelowFraction skips (false) when deposit or deployable unknown or deposit non-positive", () => {
+  assert.equal(isUsdBelowFraction(null, { num: 100n, den: 1n }), false);
+  assert.equal(isUsdBelowFraction({ num: 5n, den: 1n }, null), false);
+  assert.equal(isUsdBelowFraction({ num: 5n, den: 1n }, { num: 0n, den: 1n }), false);
+});
+
+test("depositUsdFromAutomation prefers chainStartUsd, falls back to baseline", () => {
+  assert.deepEqual(
+    depositUsdFromAutomation({
+      positionChain: { chainStartUsd: { num: "100", den: "1" } },
+      performanceBaseline: { usd: { num: "50", den: "1" } },
+    }),
+    { num: 100n, den: 1n },
+  );
+  assert.deepEqual(
+    depositUsdFromAutomation({ performanceBaseline: { usd: { num: "50", den: "1" } } }),
+    { num: 50n, den: 1n },
+  );
+  assert.equal(depositUsdFromAutomation({}), null);
+  assert.equal(depositUsdFromAutomation(null), null);
+});
+
+test("isMintBelowDepositThreshold safely skips (false) when token meta unavailable", () => {
+  // No registry seeded in unit tests -> token meta is null -> guard must not block (returns false).
+  assert.equal(
+    isMintBelowDepositThreshold({
+      chainId: 8453,
+      automation: { positionChain: { chainStartUsd: { num: "100", den: "1" } } },
+      syncSnapshot: {
+        token0: "0x0000000000000000000000000000000000000002",
+        token1: "0x0000000000000000000000000000000000000003",
+      },
+      amount0Desired: 1n,
+      amount1Desired: 0n,
+      sqrtP: 1n << 96n,
+    }),
     false,
   );
 });

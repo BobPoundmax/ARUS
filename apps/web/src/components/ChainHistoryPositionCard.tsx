@@ -9,26 +9,20 @@ import {
   formatUsdRational,
   segmentFeePctAtClose,
   segmentNetPctAtClose,
-  segmentValueChangePct,
   segmentVolumePctAtClose,
   shortenAddress,
 } from "../lib/chainHistoryDisplay";
 
 function SegmentRow({
   seg,
-  perf,
   busy,
   onDelete,
 }: {
   seg: ChainHistorySegment;
-  perf: PositionChainHistoryGroup["performance"];
   busy: boolean;
   onDelete: () => void;
 }) {
   const { t } = useTranslation();
-  const delta = segmentValueChangePct(seg, perf);
-  const deltaClass =
-    delta !== null && delta >= 0 ? "performance-positive" : delta !== null ? "performance-negative" : "";
   const volumePct = segmentVolumePctAtClose(seg);
   const feePct = segmentFeePctAtClose(seg);
   const netPct = segmentNetPctAtClose(seg);
@@ -46,7 +40,6 @@ function SegmentRow({
       <td className="position-chain-col--endValue">
         {seg.endUsd || seg.endedAt ? formatUsdRational(seg.endUsd) : "—"}
       </td>
-      <td className={`position-chain-col--valueChange ${deltaClass}`}>{formatSignedPct(delta)}</td>
       <td className={`position-chain-col--volumePct ${pctClass(volumePct)}`}>
         {formatSignedPct(volumePct)}
       </td>
@@ -209,7 +202,6 @@ export function ChainHistoryPositionCard({
                 <th>{t("chainHistory.colEnd")}</th>
                 <th>{t("positions.detail.chainColStartValue")}</th>
                 <th>{t("positions.detail.chainColEndValue")}</th>
-                <th>{t("positions.detail.chainColValueChange")}</th>
                 <th>{t("positions.detail.chainColVolumePct")}</th>
                 <th>{t("positions.detail.chainColFeePct")}</th>
                 <th>{t("positions.detail.chainColNetPct")}</th>
@@ -226,7 +218,6 @@ export function ChainHistoryPositionCard({
                   <SegmentRow
                     key={rowKey}
                     seg={seg}
-                    perf={perf}
                     busy={busyKey === rowKey}
                     onDelete={() => onDeleteSegment(seg.positionId, seg.segmentIndex)}
                   />

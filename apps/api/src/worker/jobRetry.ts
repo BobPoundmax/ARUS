@@ -17,6 +17,7 @@ const FATAL_SUBSTRINGS = [
   "rebalance_job_missing_context",
   "position_not_found",
   "sync_job_missing_position_id",
+  "rebalance_mint_below_deposit_threshold",
 ] as const;
 
 export function isFatalWorkerMessage(message: string): boolean {

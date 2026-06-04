@@ -784,13 +784,22 @@ export function mergeAutomationOnPatch(params: {
 }): Record<string, unknown> {
   const prev = params.existing ?? {};
   const prevAuto = parseAutoRebalanceSettings(prev);
+  const mergedAutoRebalance: Record<string, unknown> = {
+    ...(asRecord(prev.autoRebalance) ?? {}),
+    ...(asRecord(params.incoming.autoRebalance) ?? {}),
+  };
+  // Disabling auto-rebalance must also disable fee reinvest (reinvest depends on auto-rebalance),
+  // otherwise the PATCH is rejected by the reinvest guard and the toggle appears stuck "on".
+  if (mergedAutoRebalance.enabled === false) {
+    const reinvest = asRecord(mergedAutoRebalance.reinvest);
+    if (reinvest) {
+      mergedAutoRebalance.reinvest = { ...reinvest, enabled: false };
+    }
+  }
   const merged: Record<string, unknown> = {
     ...prev,
     ...params.incoming,
-    autoRebalance: {
-      ...(asRecord(prev.autoRebalance) ?? {}),
-      ...(asRecord(params.incoming.autoRebalance) ?? {}),
-    },
+    autoRebalance: mergedAutoRebalance,
     syncSnapshot: params.incoming.syncSnapshot ?? prev.syncSnapshot,
   };
 

@@ -13,6 +13,7 @@ import {
 import {
   applyPerformanceAfterSync,
   closeAndOpenSegment,
+  mergeAutomationOnPatch,
   parseChain,
   recomputeCorruptedSegmentFees,
   serializeChain,
@@ -361,4 +362,35 @@ test("recomputeCorruptedSegmentFees repairs principal-scale inflated segment fee
   const feesN = Number(closed.feesEarnedUsd.num) / Number(closed.feesEarnedUsd.den);
   const startN = Number(startUsd.num) / Number(startUsd.den);
   assert.ok(feesN < startN * 0.2);
+});
+
+test("mergeAutomationOnPatch disables reinvest when auto-rebalance is turned off", () => {
+  const merged = mergeAutomationOnPatch({
+    existing: {
+      autoRebalance: { enabled: true, reinvest: { enabled: true, thresholdPct: 20 } },
+    },
+    incoming: { autoRebalance: { enabled: false } },
+    chainId: CHAIN_ID,
+    nftTokenId: "1",
+  });
+  const auto = merged.autoRebalance as { enabled: boolean; reinvest: { enabled: boolean; thresholdPct: number } };
+  assert.equal(auto.enabled, false);
+  assert.equal(auto.reinvest.enabled, false);
+  // threshold preserved (only enabled flips)
+  assert.equal(auto.reinvest.thresholdPct, 20);
+});
+
+test("mergeAutomationOnPatch keeps reinvest enabled when auto-rebalance stays on", () => {
+  const merged = mergeAutomationOnPatch({
+    existing: {
+      autoRebalance: { enabled: true, reinvest: { enabled: true, thresholdPct: 20 } },
+    },
+    incoming: { autoRebalance: { enabled: true, reinvest: { enabled: true, thresholdPct: 30 } } },
+    chainId: CHAIN_ID,
+    nftTokenId: "1",
+  });
+  const auto = merged.autoRebalance as { enabled: boolean; reinvest: { enabled: boolean; thresholdPct: number } };
+  assert.equal(auto.enabled, true);
+  assert.equal(auto.reinvest.enabled, true);
+  assert.equal(auto.reinvest.thresholdPct, 30);
 });

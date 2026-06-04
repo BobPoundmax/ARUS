@@ -32,6 +32,9 @@ export function useTelegramSession(initData: string | undefined) {
                 /* ignore; cookie auth may still work */
               }
               done.current = true;
+              // #region agent log
+              fetch('http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'abe6cc'},body:JSON.stringify({sessionId:'abe6cc',location:'useTelegramSession.ts:notifySessionReady',message:'TG auth success → notifySessionReady',data:{cancelled},timestamp:Date.now(),hypothesisId:'B'})}).catch(()=>{});
+              // #endregion
               if (!cancelled) notifySessionReady();
               return;
             }

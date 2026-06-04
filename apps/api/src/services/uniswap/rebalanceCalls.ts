@@ -1,12 +1,17 @@
-import type { PublicClient } from "viem";
-import { getUniswapV3Addresses } from "../registry.js";
+import { getAddress, type PublicClient } from "viem";
+import { getTokens, getUniswapV3Addresses } from "../registry.js";
 import {
   deriveMintAmountsForBalances,
   getLiquidityForAmounts,
   getSqrtRatioAtTick,
   MAX_TICK,
   MIN_TICK,
+  parseUsdRational,
   planRebalancePreMintSwap,
+  resolveStableSide,
+  stablecoinHumanEquivalent,
+  usdRationalToNumber,
+  type UsdRational,
 } from "@arus/domain";
 import { erc20Abi } from "./abis.js";
 import {
@@ -305,6 +310,136 @@ export function isRecoveryMintUnderdeployedForAutomation(
   );
 }
 
+/** Minimum deployable mint value, as a fraction (basis points) of the original chain deposit. */
+export const REBALANCE_MIN_DEPLOY_DEPOSIT_BPS = 1_000n;
+
+type TokenMetaLite = { symbol0: string; symbol1: string; dec0: number; dec1: number };
+
+function tokenMetaFromSyncSnapshot(
+  chainId: number,
+  syncSnapshot: Record<string, unknown>,
+): TokenMetaLite | null {
+  const token0 = typeof syncSnapshot.token0 === "string" ? syncSnapshot.token0 : null;
+  const token1 = typeof syncSnapshot.token1 === "string" ? syncSnapshot.token1 : null;
+  if (!token0 || !token1) return null;
+  try {
+    const addr0 = getAddress(token0).toLowerCase();
+    const addr1 = getAddress(token1).toLowerCase();
+    const tokens = getTokens(chainId);
+    const row0 = tokens.find((t) => t.address.toLowerCase() === addr0);
+    const row1 = tokens.find((t) => t.address.toLowerCase() === addr1);
+    if (!row0 || !row1) return null;
+    return { symbol0: row0.symbol, symbol1: row1.symbol, dec0: row0.decimals, dec1: row1.decimals };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * True when `value` is below `minBps` (basis points) of `base`. Both rationals are non-negative;
+ * returns false (does not block) when either is missing or `base` is non-positive.
+ */
+export function isUsdBelowFraction(
+  value: UsdRational | null,
+  base: UsdRational | null,
+  minBps: bigint = REBALANCE_MIN_DEPLOY_DEPOSIT_BPS,
+): boolean {
+  if (!value || !base) return false;
+  const baseN = usdRationalToNumber(base);
+  if (baseN === null || baseN <= 0) return false;
+  // value < base * minBps / 10_000  (all values non-negative, dens positive)
+  return value.num * base.den * 10_000n < base.num * value.den * minBps;
+}
+
+/** Original deposit USD for the chain: chain start preferred, baseline as fallback. */
+export function depositUsdFromAutomation(automation: Record<string, unknown> | null): UsdRational | null {
+  if (!automation) return null;
+  const chain =
+    automation.positionChain && typeof automation.positionChain === "object"
+      ? (automation.positionChain as Record<string, unknown>)
+      : null;
+  const chainStart = chain ? parseUsdRational(chain.chainStartUsd) : null;
+  if (chainStart) return chainStart;
+  const baseline =
+    automation.performanceBaseline && typeof automation.performanceBaseline === "object"
+      ? (automation.performanceBaseline as Record<string, unknown>)
+      : null;
+  return baseline ? parseUsdRational(baseline.usd) : null;
+}
+
+/**
+ * USD value of a (amount0, amount1) pair at the snapshot price, in human stablecoin units.
+ * Returns null when token meta / stable side / price are unavailable (caller should skip the guard).
+ */
+export function deployableUsdFromMintAmounts(
+  chainId: number,
+  syncSnapshot: Record<string, unknown>,
+  amount0: bigint,
+  amount1: bigint,
+  sqrtP: bigint | null,
+): UsdRational | null {
+  if (sqrtP === null || sqrtP <= 0n) return null;
+  const meta = tokenMetaFromSyncSnapshot(chainId, syncSnapshot);
+  if (!meta) return null;
+  const side = resolveStableSide(meta.symbol0, meta.symbol1);
+  if (!side) return null;
+  return stablecoinHumanEquivalent(amount0, amount1, meta.dec0, meta.dec1, sqrtP, side);
+}
+
+/**
+ * True when the deployable mint value is below `minBps` of the original deposit.
+ * Skips (returns false) when deposit USD or deployable USD cannot be determined.
+ */
+export function isMintBelowDepositThreshold(params: {
+  chainId: number;
+  automation: Record<string, unknown> | null;
+  syncSnapshot: Record<string, unknown>;
+  amount0Desired: bigint;
+  amount1Desired: bigint;
+  sqrtP: bigint | null;
+  minBps?: bigint;
+}): boolean {
+  const minBps = params.minBps ?? REBALANCE_MIN_DEPLOY_DEPOSIT_BPS;
+  const deposit = depositUsdFromAutomation(params.automation);
+  const deployable = deployableUsdFromMintAmounts(
+    params.chainId,
+    params.syncSnapshot,
+    params.amount0Desired,
+    params.amount1Desired,
+    params.sqrtP,
+  );
+  return isUsdBelowFraction(deployable, deposit, minBps);
+}
+
+/**
+ * True when the position's current principal value is already below the deposit threshold
+ * (an existing dust position). Used to stop already-dust positions from re-triggering rebalance.
+ * Returns false when nothing is deployed (mid-exit) or when value cannot be determined.
+ */
+export function isPositionValueBelowDepositThreshold(
+  chainId: number,
+  automation: Record<string, unknown> | null,
+  minBps?: bigint,
+): boolean {
+  const syncSnapshot =
+    automation?.syncSnapshot && typeof automation.syncSnapshot === "object"
+      ? (automation.syncSnapshot as Record<string, unknown>)
+      : null;
+  if (!syncSnapshot) return false;
+  const amount0 = bigintFromUnknown(syncSnapshot.amount0);
+  const amount1 = bigintFromUnknown(syncSnapshot.amount1);
+  if (amount0 <= 0n && amount1 <= 0n) return false;
+  return isMintBelowDepositThreshold({
+    chainId,
+    automation,
+    syncSnapshot,
+    amount0Desired: amount0,
+    amount1Desired: amount1,
+    sqrtP: sqrtPriceX96FromSnapshot(syncSnapshot),
+    minBps,
+  });
+}
+
 async function buildTailCallsFromTotals(
   publicClient: PublicClient,
   args: {
@@ -433,6 +568,23 @@ async function buildTailCallsFromTotals(
     amount0Desired = mintPlan.amount0Desired;
     amount1Desired = mintPlan.amount1Desired;
   }
+
+  if (
+    isMintBelowDepositThreshold({
+      chainId: args.chainId,
+      automation: automationObj,
+      syncSnapshot,
+      amount0Desired,
+      amount1Desired,
+      sqrtP,
+    })
+  ) {
+    return {
+      error: "rebalance_mint_below_deposit_threshold",
+      detail: "deployable_usd_below_10pct_of_deposit",
+    };
+  }
+
   const amount0Min = computeAmountMin(amount0Desired, REBALANCE_MINT_SLIPPAGE_BPS);
   const amount1Min = computeAmountMin(amount1Desired, REBALANCE_MINT_SLIPPAGE_BPS);
 

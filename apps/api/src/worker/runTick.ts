@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, lte, or, type SQL } from "drizzle-orm";
+import { and, desc, eq, isNull, lte, or, type InferSelectModel, type SQL } from "drizzle-orm";
 import { privateKeyToAccount } from "viem/accounts";
 import { jobs, positionDelegations, positions, wallets } from "../db/schema.js";
 import type { Db } from "../db/client.js";
@@ -7,6 +7,7 @@ import { decryptPrivateKey } from "../lib/pkCrypto.js";
 import { getChain, getPublicClient, getWalletClient } from "../lib/rpc.js";
 import {
   buildRebalancePipelineCalls,
+  isPositionValueBelowDepositThreshold,
   isRecoveryMintUnderdeployedForAutomation,
   liquidityBigIntFromSyncSnapshot,
   needsCollectOnly,
@@ -167,6 +168,65 @@ function syncSnapshotFromPosition(automation: unknown): Record<string, unknown> 
   return s && typeof s === "object" ? (s as Record<string, unknown>) : null;
 }
 
+/**
+ * Handle a rebalance job that aborted before minting because the deployable value was below the
+ * deposit threshold. Funds stay safely in the wallet; we count it as a recovery attempt and abandon
+ * the position after the max number of failures instead of churning into dust positions.
+ */
+async function handleRebalanceMintBelowThreshold(
+  db: Db,
+  env: Env,
+  job: InferSelectModel<typeof jobs>,
+): Promise<void> {
+  await db
+    .update(jobs)
+    .set({
+      status: "failed",
+      attempts: job.maxAttempts,
+      lastError: "rebalance_mint_below_deposit_threshold",
+      updatedAt: new Date(),
+    })
+    .where(eq(jobs.id, job.id));
+  if (!job.positionId) return;
+  await finalizeRebalanceInFlightFlags(db, job.positionId);
+  const [pRow] = await db
+    .select()
+    .from(positions)
+    .where(eq(positions.id, job.positionId))
+    .limit(1);
+  if (!pRow) return;
+  const base =
+    pRow.automation && typeof pRow.automation === "object"
+      ? (pRow.automation as Record<string, unknown>)
+      : {};
+  const nextAttempts = readRecoveryTailAttempts(base) + 1;
+  if (nextAttempts >= RECOVERY_MAX_TAIL_ATTEMPTS) {
+    const abandoned = abandonRecoveryAfterMaxFailures(base, pRow.chainId);
+    await db
+      .update(positions)
+      .set({ status: "closed", automation: abandoned })
+      .where(eq(positions.id, job.positionId));
+    if (job.userId) {
+      await notifyRecoveryFailure(env, db, {
+        userId: job.userId,
+        positionId: job.positionId,
+        label: pRow.label,
+        chainId: pRow.chainId,
+        reason: "max_attempts",
+        automation: abandoned,
+      });
+    }
+  } else {
+    const bumped = incrementRecoveryTailAttempt(
+      setRecoveryLastFailureReason(base, "mint_underdeployed"),
+    );
+    await db
+      .update(positions)
+      .set({ automation: bumped })
+      .where(eq(positions.id, job.positionId));
+  }
+}
+
 async function processOnePendingBatch(
   db: Db,
   env: Env,
@@ -221,7 +281,29 @@ async function processOnePendingBatch(
               ? (syncRecordForLiq as Record<string, unknown>)
               : null;
           const zeroLiquidity = liquidityBigIntFromSyncSnapshot(syncRecordObj) === 0n;
-          if (!creditPaused && shouldTriggerAutoRebalance(auto, sync) && !zeroLiquidity) {
+          const freshAutomationRecord =
+            fresh.automation && typeof fresh.automation === "object"
+              ? (fresh.automation as Record<string, unknown>)
+              : null;
+          const positionIsDust = isPositionValueBelowDepositThreshold(
+            fresh.chainId,
+            freshAutomationRecord,
+          );
+          if (positionIsDust) {
+            console.info(
+              JSON.stringify({
+                event: "auto_rebalance_skip_dust_position",
+                positionId: fresh.id,
+                chainId: fresh.chainId,
+              }),
+            );
+          }
+          if (
+            !creditPaused &&
+            shouldTriggerAutoRebalance(auto, sync) &&
+            !zeroLiquidity &&
+            !positionIsDust
+          ) {
             const automationRecord =
               fresh.automation && typeof fresh.automation === "object"
                 ? (fresh.automation as Record<string, unknown>)
@@ -1173,7 +1255,9 @@ async function processOnePendingBatch(
       }
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e);
-      if (isFatalWorkerMessage(msg)) {
+      if (job.type === "rebalance" && job.positionId && msg.includes("rebalance_mint_below_deposit_threshold")) {
+        await handleRebalanceMintBelowThreshold(db, env, job);
+      } else if (isFatalWorkerMessage(msg)) {
         await db
           .update(jobs)
           .set({

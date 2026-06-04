@@ -24,6 +24,7 @@ import {
   type SettlePlatformFeeOperation,
 } from "../lib/platformFeeSettle";
 import { syncPositionWithRetry } from "../lib/positionSync";
+import { fetchRebalanceJobStatus } from "../lib/rebalanceStatus";
 import { sendWcTransaction } from "../lib/walletconnect";
 
 type ApiPosition = {
@@ -243,12 +244,8 @@ export function PositionDetailPage() {
 
   const pollRebalanceJobStatus = useCallback(async (): Promise<boolean> => {
     if (!id) return false;
-    const res = await apiFetch(`/positions/${encodeURIComponent(id)}/rebalance/status`);
-    if (!res.ok) return false;
-    const data = (await res.json()) as {
-      inFlight: boolean;
-      job: { status: string; lastError: string | null; sagaStage: string | null } | null;
-    };
+    const data = await fetchRebalanceJobStatus(id);
+    if (!data) return false;
     if (data.inFlight) return true;
     if (data.job?.status === "failed" || data.job?.status === "dead") {
       setActionMsg(data.job.lastError ?? t("positions.detail.actionError"));
