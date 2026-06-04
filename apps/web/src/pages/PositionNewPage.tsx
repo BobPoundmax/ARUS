@@ -864,7 +864,7 @@ export function PositionNewPage() {
         const swapBaseline = balancesApi;
         const swapped = await submitSwap(preview.swapPlan, { manageBusy: false, skipApplyMint: true });
         if (!swapped) return;
-        const finalized = await finalizeFullWalletAfterSwap(preview, swapBaseline);
+        await finalizeFullWalletAfterSwap(preview, swapBaseline);
         return;
       }
 
