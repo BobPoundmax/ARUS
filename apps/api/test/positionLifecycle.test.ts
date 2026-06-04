@@ -154,3 +154,36 @@ test("archivePosition hides chain history but keeps position row visible", async
     assert.equal(job.status, "dead");
   }
 });
+
+test("archivePosition serializes archived chain segments for JSON storage", async () => {
+  const db = createLifecycleDb({
+    status: "closed",
+    automation: {
+      ...baseAutomation,
+      positionChain: {
+        chainStartedAt: "2025-01-01T00:00:00.000Z",
+        chainStartUsd: { num: "11447", den: "100" },
+        chainFeesCollectedUsd: { num: "0", den: "1" },
+        segments: [
+          {
+            nftTokenId: "100",
+            startedAt: "2025-01-01T00:00:00.000Z",
+            endedAt: "2025-01-02T00:00:00.000Z",
+            startUsd: { num: "11447", den: "100" },
+            endUsd: { num: "11000", den: "100" },
+            feesEarnedUsd: { num: "175", den: "100" },
+            closeReason: "rebalance",
+          },
+        ],
+      },
+    },
+  });
+
+  await archivePosition(db, positionId, userId);
+
+  assert.doesNotThrow(() => JSON.stringify(db._state.position.automation));
+  const archived = (db._state.position.automation as Record<string, unknown>)
+    .archivedChainSegments as unknown[];
+  const seg = archived[0] as Record<string, unknown>;
+  assert.equal((seg.startUsd as { num: string }).num, "11447");
+});

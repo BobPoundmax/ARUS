@@ -3,7 +3,7 @@ import type { Db } from "../../db/client.js";
 import { jobs, positions } from "../../db/schema.js";
 import type { Env } from "../../lib/env.js";
 import { assertAutoRebalanceSlotAvailable } from "../../billing/subscriptionSlots.js";
-import { parseChain } from "../positionPerformanceService.js";
+import { parseChain, serializeChain } from "../positionPerformanceService.js";
 import {
   clearRebalanceInFlight,
   hasPendingRebalanceJob,
@@ -68,7 +68,7 @@ function movePositionChainToArchived(automation: Record<string, unknown>): Recor
   const archived = Array.isArray(automation.archivedChainSegments)
     ? [...(automation.archivedChainSegments as unknown[])]
     : [];
-  archived.push(...chain.segments);
+  archived.push(...(serializeChain(chain).segments as unknown[]));
   const next: Record<string, unknown> = { ...automation, archivedChainSegments: archived };
   delete next.positionChain;
   return next;
