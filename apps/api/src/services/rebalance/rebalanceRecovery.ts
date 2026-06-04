@@ -368,19 +368,17 @@ export function isPositionRecovering(params: {
   });
 }
 
+/** Show closed rows that still hold on-chain liquidity (open Uniswap position). */
 export function shouldIncludeClosedPositionInList(
   automation: unknown,
   status: string,
 ): boolean {
   const st = status.trim().toLowerCase();
   if (st === "archived") return false;
-  if (isRecoveryAbandoned(automation)) {
-    return false;
-  }
-  if (!automation || typeof automation !== "object") return false;
-  const record = automation as Record<string, unknown>;
-  if (isRecoveryEligible(record, status)) return true;
-  return positionHasAutoRebalanceEnabled(automation);
+  if (isRecoveryAbandoned(automation)) return false;
+  if (st !== "closed") return true;
+  const sync = syncSnapshotFromAutomation(automation);
+  return liquidityBigIntFromSyncSnapshot(sync) > 0n;
 }
 
 export { clearRebalanceInFlight };

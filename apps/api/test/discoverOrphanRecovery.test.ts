@@ -178,7 +178,13 @@ test("isDiscoverProtectedOrphan false for old closed auto row without recoveryPe
 });
 
 test("shouldIncludeClosedPositionInList when auto-rebalance enabled", () => {
-  assert.equal(shouldIncludeClosedPositionInList({ autoRebalance: baseAuto }, "closed"), true);
+  assert.equal(
+    shouldIncludeClosedPositionInList(
+      { autoRebalance: baseAuto, syncSnapshot: { ...poolSync, liquidity: "1000" } },
+      "closed",
+    ),
+    true,
+  );
   assert.equal(
     shouldIncludeClosedPositionInList({ autoRebalance: { ...baseAuto, enabled: false } }, "closed"),
     false,
@@ -189,10 +195,21 @@ test("shouldIncludeClosedPositionInList when auto-rebalance enabled", () => {
   );
   assert.equal(
     shouldIncludeClosedPositionInList(
-      { autoRebalance: baseAuto, recoveryArchivedAt: "2026-06-03" },
+      {
+        autoRebalance: baseAuto,
+        recoveryArchivedAt: "2026-06-03",
+        syncSnapshot: { ...poolSync, liquidity: "1000" },
+      },
       "closed",
     ),
     true,
+  );
+  assert.equal(
+    shouldIncludeClosedPositionInList(
+      { autoRebalance: baseAuto, syncSnapshot: { ...poolSync, liquidity: "0" } },
+      "closed",
+    ),
+    false,
   );
 });
 

@@ -122,8 +122,8 @@ import { markRebalanceInFlight } from "./services/rebalance/rebalanceInFlight.js
 import {
   isPositionLifecycleTerminated,
   isPositionRecovering,
+  isRecoveryAbandoned,
   markAutomationAfterManualClose,
-  shouldDiscoverReopenClosedRow,
   shouldIncludeClosedPositionInList,
 } from "./services/rebalance/rebalanceRecovery.js";
 import {
@@ -134,7 +134,10 @@ import { parseAutoRebalanceSettings } from "./services/uniswap/autoRebalance.js"
 import { registerRebalanceRoutes, enrichPositionsWithRebalanceInFlight } from "./routes/rebalanceRoutes.js";
 import { readPositionSnapshot, type PositionOnchainSnapshot } from "./services/uniswap/readPosition.js";
 import { syncPositionFromChain } from "./services/uniswap/syncPosition.js";
-import { buildRebalanceTxCalls, type RebalanceEncodedCall } from "./services/uniswap/rebalanceCalls.js";
+import {
+  buildRebalanceTxCalls,
+  type RebalanceEncodedCall,
+} from "./services/uniswap/rebalanceCalls.js";
 import { validateMintExecuteCalls } from "./services/uniswap/validateMintExecuteCalls.js";
 import { planPreMintSwapForBalances } from "./services/uniswap/preMintSwapPlan.js";
 import { prepareExactInSwapForMint } from "./services/uniswap/swapPrepare.js";
@@ -912,23 +915,14 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
     const row = existing[0];
     if (row) {
       const st = row.status.trim().toLowerCase();
-      if (st === "archived") {
-        await db
-          .update(positions)
-          .set({ status: "active" })
-          .where(eq(positions.id, row.id));
-        reopened += 1;
-        continue;
-      }
-      if (
-        (st === "closed" || st === "inactive") &&
-        shouldDiscoverReopenClosedRow(row.status, row.automation)
-      ) {
-        await db
-          .update(positions)
-          .set({ status: "active" })
-          .where(eq(positions.id, row.id));
-        reopened += 1;
+      if (st === "archived" || st === "closed" || st === "inactive") {
+        if (!isRecoveryAbandoned(row.automation)) {
+          await db
+            .update(positions)
+            .set({ status: "active" })
+            .where(eq(positions.id, row.id));
+          reopened += 1;
+        }
       }
       continue;
     }
@@ -980,18 +974,21 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
       continue;
     }
 
-    // Leftover NFTs that already belong to a tracked position chain (prior
-    // rebalance / recovery segments) must not be re-imported as new positions.
-    if (knownChainNftIds.has(nftTokenId)) {
-      continue;
-    }
-
     const isFreshMint = mintedTokenIdStr !== null && nftTokenId === mintedTokenIdStr;
     let snapshot: PositionOnchainSnapshot | null = null;
     try {
       snapshot = await readPositionSnapshot(client, body.data.chainId, tid);
     } catch {
       snapshot = null;
+    }
+
+    const hasVisibleRowForNft = existingRows.some(
+      (r) =>
+        r.nftTokenId === nftTokenId &&
+        r.status.trim().toLowerCase() !== "archived",
+    );
+    if (knownChainNftIds.has(nftTokenId) && hasVisibleRowForNft) {
+      continue;
     }
 
     // A zero-liquidity NFT we are not explicitly importing from a fresh mint is a
