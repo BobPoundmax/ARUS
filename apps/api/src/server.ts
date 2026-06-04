@@ -912,8 +912,14 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
     const row = existing[0];
     if (row) {
       const st = row.status.trim().toLowerCase();
-      // Archived / abandoned rows were intentionally removed by the user — never
-      // reactivate them from discover even if the NFT is still owned on-chain.
+      if (st === "archived") {
+        await db
+          .update(positions)
+          .set({ status: "active" })
+          .where(eq(positions.id, row.id));
+        reopened += 1;
+        continue;
+      }
       if (
         (st === "closed" || st === "inactive") &&
         shouldDiscoverReopenClosedRow(row.status, row.automation)
@@ -1054,9 +1060,6 @@ app.get("/positions/:id", { preHandler: requireUser }, async (req, reply) => {
     .where(and(eq(positions.id, id), eq(positions.userId, req.userId!)))
     .limit(1);
   if (!p) return reply.status(404).send({ error: "not_found" });
-  if (p.status.trim().toLowerCase() === "archived") {
-    return reply.status(404).send({ error: "archived" });
-  }
   const inFlightMap = await enrichPositionsWithRebalanceInFlight(db, req.userId!, [p.id]);
   return {
     position: {

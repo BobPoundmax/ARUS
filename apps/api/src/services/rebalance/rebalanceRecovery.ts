@@ -34,10 +34,20 @@ export function syncSnapshotFromAutomation(automation: unknown): Record<string, 
   return sync && typeof sync === "object" ? (sync as Record<string, unknown>) : null;
 }
 
-export function isRecoveryAbandonedOrArchived(automation: unknown): boolean {
+export function isRecoveryAbandoned(automation: unknown): boolean {
   if (!automation || typeof automation !== "object") return false;
-  const record = automation as Record<string, unknown>;
-  return Boolean(record.recoveryAbandonedAt || record.recoveryArchivedAt);
+  return Boolean((automation as Record<string, unknown>).recoveryAbandonedAt);
+}
+
+/** User hid chain history from the UI; position row may stay active/closed on-chain. */
+export function isChainHistoryHiddenByUser(automation: unknown): boolean {
+  if (!automation || typeof automation !== "object") return false;
+  return Boolean((automation as Record<string, unknown>).recoveryArchivedAt);
+}
+
+/** @deprecated Use isRecoveryAbandoned or isChainHistoryHiddenByUser */
+export function isRecoveryAbandonedOrArchived(automation: unknown): boolean {
+  return isRecoveryAbandoned(automation) || isChainHistoryHiddenByUser(automation);
 }
 
 /** Position row excluded from automation, discover protection, and sync enqueue. */
@@ -47,7 +57,7 @@ export function isPositionLifecycleTerminated(
 ): boolean {
   const st = status.trim().toLowerCase();
   if (st === "archived") return true;
-  return isRecoveryAbandonedOrArchived(automation);
+  return isRecoveryAbandoned(automation);
 }
 
 export function markRecoveryPending(automation: Record<string, unknown>): Record<string, unknown> {
@@ -123,7 +133,7 @@ export function isRecoveryEligible(
   status: string,
   syncSnapshot?: Record<string, unknown> | null,
 ): boolean {
-  if (isRecoveryAbandonedOrArchived(automation)) return false;
+  if (isRecoveryAbandoned(automation)) return false;
   const auto = parseAutoRebalanceSettings(automation);
   if (!isAutoRebalanceConfigValid(auto)) return false;
 
@@ -144,7 +154,7 @@ export function shouldEnqueueClosedPositionForSync(
 ): boolean {
   if (!automation || typeof automation !== "object") return false;
   const record = automation as Record<string, unknown>;
-  if (isRecoveryAbandonedOrArchived(record)) return false;
+  if (isRecoveryAbandoned(record)) return false;
   if (!parseAutoRebalanceSettings(record).enabled) return false;
   if (isRebalanceInFlightAutomation(record)) return true;
   return record.recoveryPending === true;
@@ -364,7 +374,7 @@ export function shouldIncludeClosedPositionInList(
 ): boolean {
   const st = status.trim().toLowerCase();
   if (st === "archived") return false;
-  if (isRecoveryAbandonedOrArchived(automation)) {
+  if (isRecoveryAbandoned(automation)) {
     return false;
   }
   if (!automation || typeof automation !== "object") return false;

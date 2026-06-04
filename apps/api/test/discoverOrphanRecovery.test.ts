@@ -187,6 +187,13 @@ test("shouldIncludeClosedPositionInList when auto-rebalance enabled", () => {
     shouldIncludeClosedPositionInList({ autoRebalance: baseAuto, recoveryAbandonedAt: "x" }, "closed"),
     false,
   );
+  assert.equal(
+    shouldIncludeClosedPositionInList(
+      { autoRebalance: baseAuto, recoveryArchivedAt: "2026-06-03" },
+      "closed",
+    ),
+    true,
+  );
 });
 
 test("isPositionRecovering for closed auto-rebalance orphan with recoveryPending", () => {
@@ -265,7 +272,7 @@ test("isPositionLifecycleTerminated blocks discover from un-archiving / un-aband
   assert.equal(isPositionLifecycleTerminated("archived", {}), true);
   // Stopped (abandoned) recovery also sticks.
   assert.equal(isPositionLifecycleTerminated("closed", { recoveryAbandonedAt: "2025-01-01" }), true);
-  assert.equal(isPositionLifecycleTerminated("closed", { recoveryArchivedAt: "2025-01-01" }), true);
+  assert.equal(isPositionLifecycleTerminated("closed", { recoveryArchivedAt: "2025-01-01" }), false);
   assert.equal(isPositionLifecycleTerminated("closed", {}), false);
   assert.equal(isPositionLifecycleTerminated("inactive", {}), false);
 });

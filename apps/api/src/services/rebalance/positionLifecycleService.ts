@@ -145,10 +145,14 @@ export async function archivePosition(
     recoveryArchivedAt: now,
   };
 
+  const statusLower = p.status.trim().toLowerCase();
+  const nextStatus =
+    statusLower === "archived" || statusLower === "inactive" ? "active" : p.status;
+
   await db
     .update(positions)
     .set({
-      status: "archived",
+      status: nextStatus,
       automation,
     })
     .where(eq(positions.id, positionId));

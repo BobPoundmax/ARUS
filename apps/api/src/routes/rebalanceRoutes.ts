@@ -32,8 +32,8 @@ import {
   markRebalanceInFlight,
 } from "../services/rebalance/rebalanceInFlight.js";
 import {
+  isChainHistoryHiddenByUser,
   isPositionRecovering,
-  isRecoveryAbandonedOrArchived,
 } from "../services/rebalance/rebalanceRecovery.js";
 import { mergeRebalanceSagaPayload, parseRebalanceSaga } from "../worker/rebalanceSaga.js";
 
@@ -296,7 +296,7 @@ export function registerRebalanceRoutes(
     const visibleRows = list.filter((p) => {
       const st = p.status.trim().toLowerCase();
       if (st === "archived") return false;
-      if (isRecoveryAbandonedOrArchived(p.automation)) return false;
+      if (isChainHistoryHiddenByUser(p.automation)) return false;
       return true;
     });
     const segments = flattenChainHistoryForUser(visibleRows);

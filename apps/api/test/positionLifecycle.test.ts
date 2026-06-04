@@ -114,7 +114,7 @@ test("stopPositionRecovery disables auto-rebalance and cancels jobs", async () =
   }
 });
 
-test("archivePosition sets archived status and cancels jobs", async () => {
+test("archivePosition hides chain history but keeps position row visible", async () => {
   const db = createLifecycleDb({
     status: "closed",
     automation: {
@@ -145,7 +145,7 @@ test("archivePosition sets archived status and cancels jobs", async () => {
   await archivePosition(db, positionId, userId);
 
   const pos = db._state.position;
-  assert.equal(pos.status, "archived");
+  assert.equal(pos.status, "closed");
   assert.ok((pos.automation as Record<string, unknown>).recoveryArchivedAt);
   assert.equal((pos.automation as Record<string, unknown>).positionChain, undefined);
   assert.ok(Array.isArray((pos.automation as Record<string, unknown>).archivedChainSegments));
