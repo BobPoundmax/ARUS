@@ -134,8 +134,14 @@ export function shouldTriggerAutoRebalance(auto: AutoRebalanceSettings, sync: Sy
   if (!isAutoRebalanceConfigValid(auto)) return false;
   const distanceOutside = computeDistanceOutsideRange(sync);
   if (distanceOutside === null) return false;
-  if (distanceOutside > 0 && distanceOutside >= auto.bufferTicks) return true;
-  return shouldTriggerInsideBuffer(auto.bufferInsideEnabled, auto.bufferTicks, sync);
+  if (auto.bufferInsideEnabled) {
+    // Aggressive mode: rebalance as soon as price leaves the range at all,
+    // or while still inside but within bufferTicks of the boundary.
+    if (distanceOutside > 0) return true;
+    return shouldTriggerInsideBuffer(true, auto.bufferTicks, sync);
+  }
+  // Default hysteresis: only rebalance once price is past the range by >= bufferTicks.
+  return distanceOutside > 0 && distanceOutside >= auto.bufferTicks;
 }
 
 export function alignToTickSpacing(rawTick: number, tickSpacing: number): number {

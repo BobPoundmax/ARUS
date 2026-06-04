@@ -56,6 +56,34 @@ test("shouldTriggerAutoRebalance triggers inside buffer near in-range boundary",
   assert.equal(shouldTriggerAutoRebalance(auto, inRangeCenter), false);
 });
 
+test("shouldTriggerAutoRebalance with inside buffer triggers on any out-of-range price", () => {
+  const auto = {
+    enabled: true,
+    bufferTicks: 10,
+    bufferInsideEnabled: true,
+    ticksBelowPrice: 60,
+    ticksAbovePrice: 60,
+    preMintSwapMode: "heuristic" as const,
+    reinvest: { enabled: false, thresholdPct: 1 },
+  };
+  assert.equal(
+    shouldTriggerAutoRebalance(auto, { tickLower: 100, tickUpper: 200, poolTick: 201, tickSpacing: 5 }),
+    true,
+  );
+  assert.equal(
+    shouldTriggerAutoRebalance(auto, { tickLower: 100, tickUpper: 200, poolTick: 205, tickSpacing: 5 }),
+    true,
+  );
+  assert.equal(
+    shouldTriggerAutoRebalance(auto, { tickLower: 100, tickUpper: 200, poolTick: 210, tickSpacing: 5 }),
+    true,
+  );
+  assert.equal(
+    shouldTriggerAutoRebalance(auto, { tickLower: 100, tickUpper: 200, poolTick: 95, tickSpacing: 5 }),
+    true,
+  );
+});
+
 test("shouldTriggerAutoRebalance respects buffer and out-of-range distance", () => {
   const auto = {
     enabled: true,
