@@ -138,6 +138,11 @@ import {
 import { parseAutoRebalanceSettings } from "./services/uniswap/autoRebalance.js";
 import { registerRebalanceRoutes, enrichPositionsWithRebalanceInFlight } from "./routes/rebalanceRoutes.js";
 import { readPositionSnapshot, type PositionOnchainSnapshot } from "./services/uniswap/readPosition.js";
+import {
+  buildNextCloseExitCall,
+  buildPositionCloseCalls,
+  isPositionClearedForBurn,
+} from "./services/uniswap/closePositionCalls.js";
 import { syncPositionFromChain } from "./services/uniswap/syncPosition.js";
 import {
   buildRebalanceTxCalls,
@@ -1400,39 +1405,22 @@ app.post("/positions/:id/prepare", { preHandler: requireUser }, async (req, repl
       return { mode: "pk" as const, operation: "close" as const, chainId: p.chainId };
     }
 
-    let chainLiquidityForClose: bigint;
+    let onchain: PositionOnchainSnapshot;
     try {
       const pc = getPublicClient(p.chainId, env);
-      const onchain = await readPositionSnapshot(pc, p.chainId, tokenId);
-      chainLiquidityForClose = BigInt(onchain.liquidity);
+      onchain = await readPositionSnapshot(pc, p.chainId, tokenId);
     } catch (e) {
       return reply.status(400).send({
         error: "position_read_failed",
         detail: e instanceof Error ? e.message : String(e),
       });
     }
-    const collect = encodeCollectCalldata(p.chainId, tokenId, recipient);
-    const burn = encodeBurnCalldata(p.chainId, tokenId);
-    const calls: { chainId: number; to: `0x${string}`; data: `0x${string}`; value: string }[] = [];
-    if (chainLiquidityForClose > 0n) {
-      const decrease = encodeDecreaseLiquidityCalldata(
-        p.chainId,
-        tokenId,
-        chainLiquidityForClose,
-        0n,
-        0n,
-      );
-      calls.push({
-        chainId: decrease.chainId,
-        to: decrease.to,
-        data: decrease.data,
-        value: decrease.value.toString(),
-      });
-    }
-    calls.push(
-      { chainId: collect.chainId, to: collect.to, data: collect.data, value: collect.value.toString() },
-      { chainId: burn.chainId, to: burn.to, data: burn.data, value: burn.value.toString() },
-    );
+    const calls = buildPositionCloseCalls(p.chainId, tokenId, recipient, onchain).map((c) => ({
+      chainId: c.chainId,
+      to: c.to,
+      data: c.data,
+      value: c.value.toString(),
+    }));
 
     return {
       mode: "wc" as const,
@@ -1646,28 +1634,9 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
       return { txHashes: [hash], chainId: p.chainId, operation: body.data.operation };
     }
 
-    let txCalls: RebalanceEncodedCall[];
+    let txCalls: RebalanceEncodedCall[] | null = null;
     if (body.data.operation === "close") {
-      let chainLiquidityForClose: bigint;
-      try {
-        const onchain = await readPositionSnapshot(publicClient, p.chainId, tokenId);
-        chainLiquidityForClose = BigInt(onchain.liquidity);
-      } catch (e) {
-        return reply.status(400).send({
-          error: "position_read_failed",
-          detail: e instanceof Error ? e.message : String(e),
-        });
-      }
-      txCalls = [];
-      if (chainLiquidityForClose > 0n) {
-        txCalls.push(
-          encodeDecreaseLiquidityCalldata(p.chainId, tokenId, chainLiquidityForClose, 0n, 0n),
-        );
-      }
-      txCalls.push(
-        encodeCollectCalldata(p.chainId, tokenId, recipient),
-        encodeBurnCalldata(p.chainId, tokenId),
-      );
+      /* Dynamic exit loop — built below after nonce init. */
     } else if (body.data.operation === "rebalance") {
       try {
         await enforceRebalanceSolvency(db, req.userId!);
@@ -1720,10 +1689,12 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
       address: derived.address,
       blockTag: "latest",
     });
-    for (let call of txCalls) {
-      if (body.data.operation === "rebalance" && call.data.startsWith("0x88316456")) {
+
+    const broadcastPkCall = async (call: RebalanceEncodedCall): Promise<void> => {
+      let activeCall = call;
+      if (body.data.operation === "rebalance" && activeCall.data.startsWith("0x88316456")) {
         try {
-          const decoded = decodeFunctionData({ abi: npmAbi, data: call.data });
+          const decoded = decodeFunctionData({ abi: npmAbi, data: activeCall.data });
           if (decoded.functionName === "mint") {
             const m = decoded.args[0] as {
               token0: `0x${string}`;
@@ -1754,10 +1725,7 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
             const capped0 = bal0 < m.amount0Desired ? bal0 : m.amount0Desired;
             const capped1 = bal1 < m.amount1Desired ? bal1 : m.amount1Desired;
             if (capped0 === 0n && capped1 === 0n) {
-              return reply.status(400).send({
-                error: "rebalance_mint_no_tokens",
-                detail: "No token0/token1 balance left for mint after exit and swap; sync the position and retry.",
-              });
+              throw new Error("rebalance_mint_no_tokens");
             }
             if (capped0 !== m.amount0Desired || capped1 !== m.amount1Desired) {
               const remint = encodeMintCalldata(
@@ -1773,7 +1741,7 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
                 0n,
                 m.recipient,
               );
-              call = {
+              activeCall = {
                 chainId: remint.chainId,
                 to: remint.to,
                 data: remint.data,
@@ -1781,24 +1749,27 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
               };
             }
           }
-        } catch {
+        } catch (e) {
+          if (e instanceof Error && e.message === "rebalance_mint_no_tokens") {
+            throw e;
+          }
           /* ignore decode/read errors */
         }
       }
       const fees = await publicClient.estimateFeesPerGas();
       const gas = await publicClient.estimateGas({
         account: derived.address,
-        to: call.to,
-        data: call.data,
-        value: call.value,
+        to: activeCall.to,
+        data: activeCall.data,
+        value: activeCall.value,
         nonce,
       });
       const gasBuffered = gas + (gas * EXECUTE_GAS_BUFFER_BPS) / 10_000n + EXECUTE_GAS_BUFFER_FLOOR;
 
       const hash = await sendPkTxWithExplicitNonce(walletClient, derived, chain, {
-        to: call.to,
-        data: call.data,
-        value: call.value,
+        to: activeCall.to,
+        data: activeCall.data,
+        value: activeCall.value,
         nonce,
         gas: gasBuffered,
         maxFeePerGas: fees.maxFeePerGas ?? 0n,
@@ -1815,6 +1786,57 @@ app.post("/positions/:id/execute", { preHandler: requireUser }, async (req, repl
       }
       lastReceipt = receipt;
       nonce += 1;
+    };
+
+    if (body.data.operation === "close") {
+      const maxExitSteps = 8;
+      for (let step = 0; step < maxExitSteps; step += 1) {
+        let snap: PositionOnchainSnapshot;
+        try {
+          snap = await readPositionSnapshot(publicClient, p.chainId, tokenId);
+        } catch (e) {
+          return reply.status(400).send({
+            error: "position_read_failed",
+            detail: e instanceof Error ? e.message : String(e),
+          });
+        }
+        const next = buildNextCloseExitCall(p.chainId, tokenId, recipient, snap);
+        if (next === null) break;
+        await broadcastPkCall(next);
+      }
+      let preBurn: PositionOnchainSnapshot;
+      try {
+        preBurn = await readPositionSnapshot(publicClient, p.chainId, tokenId);
+      } catch (e) {
+        return reply.status(400).send({
+          error: "position_read_failed",
+          detail: e instanceof Error ? e.message : String(e),
+        });
+      }
+      if (!isPositionClearedForBurn(preBurn)) {
+        return reply.status(400).send({
+          error: "close_not_cleared",
+          detail: `Position still has liquidity=${preBurn.liquidity} tokensOwed0=${preBurn.tokensOwed0} tokensOwed1=${preBurn.tokensOwed1}. Refresh sync and retry close.`,
+        });
+      }
+      await broadcastPkCall(encodeBurnCalldata(p.chainId, tokenId));
+    } else {
+      if (!txCalls) {
+        return reply.status(400).send({ error: "unsupported_operation" });
+      }
+      for (const call of txCalls) {
+        try {
+          await broadcastPkCall(call);
+        } catch (e) {
+          if (e instanceof Error && e.message === "rebalance_mint_no_tokens") {
+            return reply.status(400).send({
+              error: "rebalance_mint_no_tokens",
+              detail: "No token0/token1 balance left for mint after exit and swap; sync the position and retry.",
+            });
+          }
+          throw e;
+        }
+      }
     }
 
     const manualOp: ManualFeeOperation | null =

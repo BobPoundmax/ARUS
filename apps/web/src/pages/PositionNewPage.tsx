@@ -161,7 +161,15 @@ type FullWalletPreview = {
   mintWeiA: bigint;
   mintWeiB: bigint;
   swapPlan: PreMintSwapPlan | null;
+  postSwapBalances?: { balance0: string; balance1: string };
 };
+
+function postSwapBalancesToApi(
+  post: { balance0: string; balance1: string },
+  current: BalancesApi,
+): BalancesApi {
+  return { token0: current.token0, token1: current.token1, balance0: post.balance0, balance1: post.balance1 };
+}
 
 const Q192_SPOT = 1n << 192n;
 
@@ -602,6 +610,7 @@ export function PositionNewPage() {
     if (side === "A") {
       const bWei = computeCounterpartyWeiForRange("A", balanceAWei, tokenAInfo, tokenBInfo, tickLower, tickUpper, sqrtP);
       if (bWei === null) return;
+      amountSyncIgnoreRef.current = true;
       setAmountLead("A");
       amountA = formatWeiToDecimal(balanceAWei, tokenAInfo.decimals);
       amountB = formatWeiToDecimal(bWei, tokenBInfo.decimals);
@@ -610,6 +619,7 @@ export function PositionNewPage() {
     } else {
       const aWei = computeCounterpartyWeiForRange("B", balanceBWei, tokenAInfo, tokenBInfo, tickLower, tickUpper, sqrtP);
       if (aWei === null) return;
+      amountSyncIgnoreRef.current = true;
       setAmountLead("B");
       amountB = formatWeiToDecimal(balanceBWei, tokenBInfo.decimals);
       amountA = formatWeiToDecimal(aWei, tokenAInfo.decimals);
@@ -714,7 +724,7 @@ export function PositionNewPage() {
   function applyMintWeiToForm(weiA: bigint, weiB: bigint) {
     if (!tokenAInfo || !tokenBInfo) return;
     amountSyncIgnoreRef.current = true;
-    setAmountLead("A");
+    setAmountLead(null);
     setAmountADesired(formatWeiToDecimal(weiA, tokenAInfo.decimals));
     setAmountBDesired(formatWeiToDecimal(weiB, tokenBInfo.decimals));
   }
@@ -744,7 +754,45 @@ export function PositionNewPage() {
       };
     }
 
-    return { mintWeiA, mintWeiB, swapPlan };
+    return { mintWeiA, mintWeiB, swapPlan, postSwapBalances: api.postSwapBalances };
+  }
+
+  /** After a full-wallet swap: refresh balances, re-plan if possible, always update mint form fields. */
+  async function finalizeFullWalletAfterSwap(
+    preview: FullWalletPreview,
+    balanceBaseline: BalancesApi | null,
+  ): Promise<{ mintWeiA: bigint; mintWeiB: bigint }> {
+    let projectedBalances: BalancesApi | null = null;
+    if (preview.postSwapBalances && balancesApi) {
+      projectedBalances = postSwapBalancesToApi(preview.postSwapBalances, balancesApi);
+      setBalancesApi(projectedBalances);
+    }
+
+    const freshBalances = await refreshPairBalances({
+      untilChangedFrom: balanceBaseline,
+      maxAttempts: 20,
+      intervalMs: 1_500,
+    });
+
+    const balancesForPlan =
+      freshBalances ??
+      projectedBalances ??
+      (preview.postSwapBalances && balancesApi
+        ? postSwapBalancesToApi(preview.postSwapBalances, balancesApi)
+        : balancesApi);
+
+    const after = balancesForPlan ? await fetchFullWalletPlan(balancesForPlan) : null;
+    const mintWeiA = after?.mintWeiA ?? preview.mintWeiA;
+    const mintWeiB = after?.mintWeiB ?? preview.mintWeiB;
+
+    setFullWalletPreview({
+      mintWeiA,
+      mintWeiB,
+      swapPlan: null,
+      postSwapBalances: after?.postSwapBalances ?? preview.postSwapBalances,
+    });
+    applyMintWeiToForm(mintWeiA, mintWeiB);
+    return { mintWeiA, mintWeiB };
   }
 
   async function fetchFullWalletPlan(balancesOverride?: BalancesApi): Promise<FullWalletPreview | null> {
@@ -813,18 +861,10 @@ export function PositionNewPage() {
       setFullWalletPreview(preview);
 
       if (preview.swapPlan !== null) {
+        const swapBaseline = balancesApi;
         const swapped = await submitSwap(preview.swapPlan, { manageBusy: false, skipApplyMint: true });
         if (!swapped) return;
-        const freshBalances = await refreshPairBalances({
-          untilChangedFrom: balancesApi,
-          maxAttempts: 20,
-          intervalMs: 1_500,
-        });
-        const after = await fetchFullWalletPlan(freshBalances ?? undefined);
-        if (after !== null) {
-          setFullWalletPreview(after);
-          applyMintWeiToForm(after.mintWeiA, after.mintWeiB);
-        }
+        const finalized = await finalizeFullWalletAfterSwap(preview, swapBaseline);
         return;
       }
 
@@ -948,11 +988,31 @@ export function PositionNewPage() {
         return;
       }
 
-      const weiA = parseDecimalToWei(amountADesired, tokenAInfo.decimals);
-      const weiB = parseDecimalToWei(amountBDesired, tokenBInfo.decimals);
-      if (weiA === null || weiB === null) {
-        setActionMsg(t("positions.new.amountInvalid"));
-        return;
+      let weiA: bigint;
+      let weiB: bigint;
+
+      if (fullWalletPreview?.swapPlan) {
+        const swapBaseline = balancesApi;
+        const swapped = await submitSwap(fullWalletPreview.swapPlan, { manageBusy: false, skipApplyMint: true });
+        if (!swapped) return;
+        const finalized = await finalizeFullWalletAfterSwap(fullWalletPreview, swapBaseline);
+        weiA = finalized.mintWeiA;
+        weiB = finalized.mintWeiB;
+      } else if (autoSwap) {
+        const swapped = await submitSwap(autoSwap, { manageBusy: false });
+        if (!swapped) return;
+        weiA = autoSwap.plannedWeiA;
+        weiB = autoSwap.plannedWeiB;
+      } else {
+        await refreshPairBalances({ maxAttempts: 3, intervalMs: 500 });
+        const parsedA = parseDecimalToWei(amountADesired, tokenAInfo.decimals);
+        const parsedB = parseDecimalToWei(amountBDesired, tokenBInfo.decimals);
+        if (parsedA === null || parsedB === null) {
+          setActionMsg(t("positions.new.amountInvalid"));
+          return;
+        }
+        weiA = parsedA;
+        weiB = parsedB;
       }
 
       const [token0, token1] = sortTokensLowercase(tokenAInfo.address, tokenBInfo.address);
@@ -979,7 +1039,8 @@ export function PositionNewPage() {
         }),
       });
       if (!prep.ok) {
-        setActionMsg(await readApiErrorBody(prep));
+        const prepErr = await readApiErrorBody(prep);
+        setActionMsg(prepErr);
         return;
       }
       const plan = (await prep.json()) as
