@@ -278,6 +278,19 @@ export function shouldDiscoverReopenClosedRow(
   return false;
 }
 
+/** Reopen a closed row when the executor still owns the NFT and it holds on-chain liquidity. */
+export function shouldDiscoverReopenClosedRowWithOnchainLiquidity(
+  status: string,
+  automation: unknown,
+  onchainLiquidity: bigint,
+): boolean {
+  if (onchainLiquidity <= 0n) return false;
+  if (isRecoveryAbandoned(automation)) return false;
+  const st = status.trim().toLowerCase();
+  if (st !== "closed" && st !== "inactive") return false;
+  return true;
+}
+
 /**
  * Whether automatic recovery / worker tail mint should run for this row.
  * Closed rows recover only when explicitly flagged (mid-rebalance or user retry).
@@ -303,6 +316,14 @@ export function isRecoveryEligible(
   return activeSegmentHasCloseSyncSnapshot(automation);
 }
 
+/** Closed row whose sync snapshot still shows pool liquidity (needs on-chain refresh). */
+export function closedRowShowsStaleLiquidity(automation: unknown, status: string): boolean {
+  const st = status.trim().toLowerCase();
+  if (st !== "closed") return false;
+  if (isRecoveryAbandoned(automation)) return false;
+  return liquidityBigIntFromSyncSnapshot(syncSnapshotFromAutomation(automation)) > 0n;
+}
+
 /** Whether a closed row should receive periodic auto-rebalance sync jobs. */
 export function shouldEnqueueClosedPositionForSync(
   automation: unknown,
@@ -311,6 +332,7 @@ export function shouldEnqueueClosedPositionForSync(
   if (!automation || typeof automation !== "object") return false;
   const record = automation as Record<string, unknown>;
   if (isRecoveryAbandoned(record)) return false;
+  if (closedRowShowsStaleLiquidity(record, status)) return true;
   if (!parseAutoRebalanceSettings(record).enabled) return false;
   if (isRebalanceInFlightAutomation(record)) return true;
   return record.recoveryPending === true;

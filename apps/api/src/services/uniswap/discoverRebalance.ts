@@ -11,6 +11,7 @@ import {
 import {
   isDiscoverProtectedOrphan,
   isPositionLifecycleTerminated,
+  isRecoveryAbandoned,
   positionHasAutoRebalanceEnabled,
 } from "../rebalance/rebalanceRecovery.js";
 import { parseChain } from "../positionPerformanceService.js";
@@ -143,9 +144,42 @@ export function pickOrphanRebalanceRowForPool(
     });
   }
 
-  if (scored.length === 0) return null;
+  if (scored.length === 0) {
+    return pickAbandonedOrphanRebalanceRowForPool(newPoolKey, newNftTokenId, existingRows);
+  }
   scored.sort((a, b) => {
     if (b.score !== a.score) return b.score - a.score;
+    if (b.segmentCount !== a.segmentCount) return b.segmentCount - a.segmentCount;
+    return a.createdAtMs - b.createdAtMs;
+  });
+  const best = scored[0]!.row;
+  return { positionId: best.id, oldNftTokenId: best.nftTokenId };
+}
+
+/** Last resort: link a new owned NFT to an abandoned auto-rebalance row in the same pool. */
+function pickAbandonedOrphanRebalanceRowForPool(
+  newPoolKey: string,
+  newNftTokenId: string,
+  existingRows: DiscoverExistingRow[],
+): { positionId: string; oldNftTokenId: string } | null {
+  type Scored = { row: DiscoverExistingRow; segmentCount: number; createdAtMs: number };
+  const scored: Scored[] = [];
+  for (const row of existingRows) {
+    if (row.nftTokenId === newNftTokenId) continue;
+    const st = row.status.trim().toLowerCase();
+    if (st === "archived") continue;
+    if (!isRecoveryAbandoned(row.automation)) continue;
+    if (!positionHasAutoRebalanceEnabled(row.automation)) continue;
+    const sync = syncSnapshotFromAutomation(row.automation);
+    if (poolKeyFromSync(sync) !== newPoolKey) continue;
+    scored.push({
+      row,
+      segmentCount: chainSegmentCount(row),
+      createdAtMs: rowCreatedAtMs(row),
+    });
+  }
+  if (scored.length === 0) return null;
+  scored.sort((a, b) => {
     if (b.segmentCount !== a.segmentCount) return b.segmentCount - a.segmentCount;
     return a.createdAtMs - b.createdAtMs;
   });
@@ -231,8 +265,22 @@ export async function reassignNftToPosition(
   positionId: string,
   newNftTokenId: string,
 ): Promise<void> {
+  const [row] = await db
+    .select({ automation: positions.automation })
+    .from(positions)
+    .where(eq(positions.id, positionId))
+    .limit(1);
+  const prev =
+    row?.automation && typeof row.automation === "object"
+      ? (row.automation as Record<string, unknown>)
+      : {};
+  const automation: Record<string, unknown> = { ...prev };
+  delete automation.recoveryAbandonedAt;
+  delete automation.recoveryLastFailureReason;
+  delete automation.recoveryArchivedAt;
+
   await db
     .update(positions)
-    .set({ nftTokenId: newNftTokenId, status: "active" })
+    .set({ nftTokenId: newNftTokenId, status: "active", automation })
     .where(eq(positions.id, positionId));
 }

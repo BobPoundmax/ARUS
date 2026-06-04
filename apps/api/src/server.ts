@@ -125,6 +125,8 @@ import {
   isRecoveryAbandoned,
   markAutomationAfterManualClose,
   shouldIncludeClosedPositionInList,
+  shouldDiscoverReopenClosedRow,
+  shouldDiscoverReopenClosedRowWithOnchainLiquidity,
 } from "./services/rebalance/rebalanceRecovery.js";
 import {
   hasPendingReinvestJob,
@@ -915,10 +917,28 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
     if (row) {
       const st = row.status.trim().toLowerCase();
       if (st === "archived" || st === "closed" || st === "inactive") {
-        if (!isRecoveryAbandoned(row.automation)) {
+        let onchainLiquidity = 0n;
+        try {
+          const snap = await readPositionSnapshot(client, body.data.chainId, tid);
+          onchainLiquidity = BigInt(snap.liquidity);
+        } catch {
+          onchainLiquidity = 0n;
+        }
+        const shouldReopen =
+          shouldDiscoverReopenClosedRow(st, row.automation) ||
+          shouldDiscoverReopenClosedRowWithOnchainLiquidity(st, row.automation, onchainLiquidity);
+        if (shouldReopen) {
+          let automation =
+            row.automation && typeof row.automation === "object"
+              ? { ...(row.automation as Record<string, unknown>) }
+              : {};
+          if (isRecoveryAbandoned(automation) && onchainLiquidity > 0n) {
+            delete automation.recoveryAbandonedAt;
+            delete automation.recoveryLastFailureReason;
+          }
           await db
             .update(positions)
-            .set({ status: "active" })
+            .set({ status: "active", automation })
             .where(eq(positions.id, row.id));
           reopened += 1;
         }

@@ -127,26 +127,77 @@ test("pickOrphanRebalanceRowForPool prefers position-chain parent over newer aut
   assert.deepEqual(match, { positionId: "parent", oldNftTokenId: "5201053" });
 });
 
-test("pickOrphanRebalanceRowForPool skips abandoned rows", () => {
+test("pickOrphanRebalanceRowForPool falls back to abandoned row in same pool", () => {
+  const poolKey = poolKeyFromSync(poolSync)!;
+  const match = pickOrphanRebalanceRowForPool(
+    poolKey,
+    "5249999",
+    [
+      {
+        id: "abandoned-parent",
+        nftTokenId: "5238783",
+        status: "closed",
+        automation: {
+          autoRebalance: baseAuto,
+          syncSnapshot: poolSync,
+          recoveryAbandonedAt: "2026-06-02T22:46:16.027Z",
+          positionChain: {
+            chainStartedAt: "2025-01-01T00:00:00.000Z",
+            chainStartUsd: null,
+            segments: [
+              {
+                nftTokenId: "5180587",
+                startedAt: "2025-01-01T00:00:00.000Z",
+                endedAt: "2026-05-27T22:01:22.094Z",
+                startUsd: null,
+                endUsd: null,
+                feesEarnedUsd: null,
+                ilPctAtClose: null,
+                valueChangePctAtClose: null,
+                closeSyncSnapshot: null,
+                feeReturnPct: null,
+                feeApr: null,
+                closeReason: null,
+              },
+            ],
+          },
+        },
+        createdAt: new Date("2025-01-01"),
+      },
+    ],
+    new Set(),
+  );
+  assert.deepEqual(match, { positionId: "abandoned-parent", oldNftTokenId: "5238783" });
+});
+
+test("pickOrphanRebalanceRowForPool prefers live row over abandoned in same pool", () => {
   const poolKey = poolKeyFromSync(poolSync)!;
   const match = pickOrphanRebalanceRowForPool(
     poolKey,
     "42",
     [
       {
-        id: "abandoned",
+        id: "live",
         nftTokenId: "1",
+        status: "active",
+        automation: { autoRebalance: baseAuto, syncSnapshot: poolSync },
+        createdAt: new Date("2025-06-01"),
+      },
+      {
+        id: "abandoned",
+        nftTokenId: "2",
         status: "closed",
         automation: {
           autoRebalance: baseAuto,
           syncSnapshot: poolSync,
           recoveryAbandonedAt: "2025-01-01",
         },
+        createdAt: new Date("2025-01-01"),
       },
     ],
     new Set(),
   );
-  assert.equal(match, null);
+  assert.deepEqual(match, { positionId: "live", oldNftTokenId: "1" });
 });
 
 test("isDiscoverProtectedOrphan true for closed row with recoveryPending", () => {

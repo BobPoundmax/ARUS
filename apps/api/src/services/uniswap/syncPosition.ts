@@ -133,11 +133,23 @@ export async function syncPositionFromChain(
       nowIso: syncedAt,
     });
   }
+  const chainLiquidity = BigInt(snap.liquidity);
+  const statusLower = row.status.trim().toLowerCase();
+  const statusPatch: { status?: string } = {};
+  if (
+    !isPositionLifecycleTerminated(row.status, automation) &&
+    chainLiquidity > 0n &&
+    (statusLower === "closed" || statusLower === "inactive")
+  ) {
+    statusPatch.status = "active";
+  }
+
   await db
     .update(positions)
     .set({
       poolAddress: snap.poolAddress ?? null,
       automation,
+      ...statusPatch,
     })
     .where(eq(positions.id, row.id));
 }

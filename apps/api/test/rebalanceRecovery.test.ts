@@ -211,6 +211,16 @@ test("shouldEnqueueClosedPositionForSync false without recoveryPending", () => {
   assert.equal(shouldEnqueueClosedPositionForSync(baseAutomation, "closed"), false);
 });
 
+test("shouldEnqueueClosedPositionForSync true when closed snapshot still shows liquidity", () => {
+  assert.equal(
+    shouldEnqueueClosedPositionForSync(
+      { ...baseAutomation, syncSnapshot: { liquidity: "1000" } },
+      "closed",
+    ),
+    true,
+  );
+});
+
 test("shouldEnqueueClosedPositionForSync true with recoveryPending", () => {
   assert.equal(
     shouldEnqueueClosedPositionForSync({ ...baseAutomation, recoveryPending: true }, "closed"),

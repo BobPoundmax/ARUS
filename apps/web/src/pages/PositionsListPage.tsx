@@ -351,15 +351,20 @@ function isClosedStatus(status: string): boolean {
   return normalized === "closed" || normalized === "archived" || normalized === "inactive";
 }
 
+function hasPoolLiquidity(position: ApiPosition): boolean {
+  const sync = parseSyncSnapshot(position.automation);
+  return sync.liquidity !== null && sync.liquidity > 0n;
+}
+
 function isOpenInPool(
   position: ApiPosition,
   opts?: { minSyncedAtMs?: number },
 ): boolean {
-  if (isClosedStatus(position.status)) return false;
   const sync = parseSyncSnapshot(position.automation);
   if (sync.liquidity === null || sync.liquidity <= 0n) return false;
   if (sync.syncedAtMs === null) return false;
   if (opts?.minSyncedAtMs !== undefined && sync.syncedAtMs < opts.minSyncedAtMs) return false;
+  if (isClosedStatus(position.status) && !hasPoolLiquidity(position)) return false;
   return true;
 }
 
@@ -368,8 +373,9 @@ function isOpenInPool(
  * executor on the selected chain, and label what it actually is on-chain.
  */
 function derivePositionKind(position: ApiPosition): PositionKind {
-  if (isClosedStatus(position.status)) return "closed";
   const sync = parseSyncSnapshot(position.automation);
+  if (hasPoolLiquidity(position)) return "active";
+  if (isClosedStatus(position.status)) return "closed";
   if (sync.syncedAtMs === null) return "unsynced";
   if (sync.liquidity === null || sync.liquidity <= 0n) return "empty";
   return "active";
@@ -439,8 +445,12 @@ function snapshotFeeOrOwed1(sync: SyncSnapshot): bigint {
 }
 
 function isStalePosition(position: ApiPosition, nowMs: number): boolean {
-  if (isClosedStatus(position.status)) return false;
   const sync = parseSyncSnapshot(position.automation);
+  if (isClosedStatus(position.status)) {
+    if (!hasPoolLiquidity(position)) return false;
+    if (sync.syncedAtMs === null) return true;
+    return nowMs - sync.syncedAtMs > SYNC_STALE_TTL_MS;
+  }
   if (sync.syncedAtMs === null) return true;
   return nowMs - sync.syncedAtMs > SYNC_STALE_TTL_MS;
 }
@@ -882,7 +892,7 @@ export function PositionsListPage() {
   }, [loading, loadError, chainId, initData, fetchPositions, queueSyncForSelectedNetwork, t]);
 
   const runPrepareSingleTx = useCallback(
-    async (position: ApiPosition, operation: "collect" | "burn") => {
+    async (position: ApiPosition, operation: "collect" | "burn" | "close") => {
       const positionId = position.id;
       setRowBusy((prev) => ({ ...prev, [positionId]: true }));
       setRowMessages((prev) => ({ ...prev, [positionId]: null }));
@@ -918,14 +928,19 @@ export function PositionsListPage() {
             setRowMessages((prev) => ({ ...prev, [positionId]: t("positions.detail.actionError") }));
             return;
           }
-          const call = plan.calls[0];
-          const txHash = await sendWcTransaction(call);
-          await apiFetch("/tx/notify", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ txHash, chainId: call.chainId }),
-          });
-          const settled = await settlePlatformFeeAfterTx(positionId, "collect", txHash);
+          const txHashes: string[] = [];
+          for (const call of plan.calls) {
+            const txHash = await sendWcTransaction(call);
+            txHashes.push(txHash);
+            await apiFetch("/tx/notify", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ txHash, chainId: call.chainId }),
+            });
+          }
+          const lastHash = txHashes[txHashes.length - 1] ?? "unknown";
+          const feeOp = operation === "close" ? "close" : "collect";
+          const settled = await settlePlatformFeeAfterTx(positionId, feeOp, lastHash);
           if (!settled.ok) {
             setRowMessages((prev) => ({
               ...prev,
@@ -937,7 +952,7 @@ export function PositionsListPage() {
             return;
           }
           window.dispatchEvent(new Event(ME_SYNCED_EVENT));
-          await afterTxSuccess(false, `${t("positions.detail.txSent")}: ${txHash}`);
+          await afterTxSuccess(operation === "burn", `${t("positions.detail.txSent")}: ${lastHash}`);
           return;
         }
         const exec = await apiFetch(`/positions/${positionId}/execute`, {
@@ -955,7 +970,10 @@ export function PositionsListPage() {
           Array.isArray(out.txHashes) && out.txHashes.length > 0
             ? out.txHashes[out.txHashes.length - 1]
             : out.txHash ?? "unknown";
-        await afterTxSuccess(operation === "burn", `${t("positions.detail.txSent")}: ${lastHash}`);
+        await afterTxSuccess(
+          operation === "burn" || operation === "close",
+          `${t("positions.detail.txSent")}: ${lastHash}`,
+        );
       } catch (error) {
         const message = error instanceof Error && error.message ? error.message : t("errors.generic");
         setRowMessages((prev) => ({ ...prev, [positionId]: message }));
@@ -1422,6 +1440,7 @@ export function PositionsListPage() {
               (feeLike0 > 0n || feeLike1 > 0n) &&
               !auto.reinvest.enabled;
             const canCollectOwed = liq === 0n && (owed0 > 0n || owed1 > 0n);
+            const canWithdrawLiquidity = isClosedRow && liq > 0n;
             const canBurn = liq === 0n && owed0 === 0n && owed1 === 0n;
             const closedExpanded = Boolean(expandedClosedIds[p.id]);
 
@@ -1626,6 +1645,18 @@ export function PositionsListPage() {
 
                 {isClosedRow && closedExpanded ? (
                   <div className="position-closed-actions">
+                    <button
+                      type="button"
+                      disabled={isBusy || !canWithdrawLiquidity}
+                      title={
+                        canWithdrawLiquidity
+                          ? t("positions.list.withdrawLiquidityHint")
+                          : t("positions.list.withdrawLiquidityDisabledHint")
+                      }
+                      onClick={() => void runPrepareSingleTx(p, "close")}
+                    >
+                      {t("positions.list.withdrawLiquidityButton")}
+                    </button>
                     <button
                       type="button"
                       disabled={isBusy || !canCollectFees}
