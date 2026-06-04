@@ -36,7 +36,7 @@ export type PositionChainSegment = {
   closeSyncSnapshot: Record<string, unknown> | null;
   feeReturnPct: number | null;
   feeApr: number | null;
-  closeReason: "rebalance" | "manual_rebalance" | "closed" | null;
+  closeReason: "rebalance" | "manual_rebalance" | "closed" | "recovery_abandoned" | null;
   /** Set when user hides this segment from their chain history UI. */
   hiddenByUserAt?: string | null;
 };

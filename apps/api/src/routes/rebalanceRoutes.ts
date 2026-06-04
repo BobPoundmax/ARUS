@@ -32,8 +32,8 @@ import {
   markRebalanceInFlight,
 } from "../services/rebalance/rebalanceInFlight.js";
 import {
+  buildPositionRecoveryMeta,
   isChainHistoryHiddenByUser,
-  isPositionRecovering,
 } from "../services/rebalance/rebalanceRecovery.js";
 import { mergeRebalanceSagaPayload, parseRebalanceSaga } from "../worker/rebalanceSaga.js";
 
@@ -309,17 +309,21 @@ export function registerRebalanceRoutes(
       positions: groups.map((group) => {
         const p = rowById.get(group.positionId);
         const rebalanceInFlight = inFlightIds.has(group.positionId);
+        const recoveryMeta = p
+          ? buildPositionRecoveryMeta({
+              automation: p.automation,
+              status: p.status,
+              rebalanceInFlight,
+            })
+          : {
+              recovering: false,
+              recoveryActionable: false,
+              recoveryLastFailureReason: null,
+            };
         return {
           ...group,
           positionStatus: p?.status ?? null,
-          recovering: p
-            ? isPositionRecovering({
-                automation: p.automation,
-                status: p.status,
-                rebalanceInFlight,
-                hasPendingRebalanceJob: rebalanceInFlight,
-              })
-            : false,
+          ...recoveryMeta,
         };
       }),
     };
@@ -405,13 +409,16 @@ export function registerRebalanceRoutes(
       throw e;
     }
     try {
-      const enqueued = await retryPositionRecovery(db, id, req.userId!);
+      const enqueued = await retryPositionRecovery(db, env, id, req.userId!);
       return { ok: true, enqueued };
     } catch (e) {
       if (e instanceof Error) {
         if (e.message === "not_found") return reply.status(404).send({ error: "not_found" });
         if (e.message === "position_archived") {
           return reply.status(400).send({ error: "position_archived" });
+        }
+        if (e.message === "recovery_insufficient_wallet") {
+          return reply.status(400).send({ error: "recovery_insufficient_wallet" });
         }
         if (e.message === "recovery_not_eligible") {
           return reply.status(400).send({ error: "recovery_not_eligible" });

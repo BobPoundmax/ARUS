@@ -2,12 +2,16 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   isRecoveryEligible,
+  isPositionRecovering,
   needsRebalanceRecovery,
+  assessRecoveryTailPreflight,
+  RECOVERY_MAX_TAIL_ATTEMPTS,
   shouldCancelStaleAutoRebalanceJob,
   enqueueRebalanceRecoveryIfNeeded,
   shouldEnqueueClosedPositionForSync,
   stampRecoveryCloseSnapshotIfNeeded,
   stampRecoveryInterimMetricsIfNeeded,
+  activeSegmentHasCloseSyncSnapshot,
 } from "../src/services/rebalance/rebalanceRecovery.ts";
 import { isRebalanceInFlightAutomation } from "../src/services/rebalance/rebalanceInFlight.ts";
 import { parseChain, serializeChain } from "../src/services/positionPerformanceService.ts";
@@ -40,6 +44,8 @@ const baseAutomation = {
   },
   syncSnapshot: {
     liquidity: "0",
+    amount0: "1000000",
+    amount1: "2000000",
     tickLower: 100,
     tickUpper: 200,
     poolTick: 150,
@@ -51,6 +57,32 @@ const baseAutomation = {
       "14614467034852101032872730522039888223787239703017855885183993609478489105909673545",
   },
 };
+
+function automationWithMidRebalanceCloseSnapshot(): Record<string, unknown> {
+  const sync = baseAutomation.syncSnapshot as Record<string, unknown>;
+  return {
+    ...baseAutomation,
+    positionChain: {
+      chainStartedAt: "2025-01-01T00:00:00.000Z",
+      chainStartUsd: { num: "100", den: "1" },
+      chainFeesCollectedUsd: { num: "0", den: "1" },
+      segments: [
+        {
+          nftTokenId: "42",
+          startedAt: "2025-01-01T00:00:00.000Z",
+          endedAt: null,
+          startUsd: { num: "100", den: "1" },
+          endUsd: null,
+          closeSyncSnapshot: sync,
+        },
+      ],
+    },
+  };
+}
+
+test("RECOVERY_MAX_TAIL_ATTEMPTS is 3", () => {
+  assert.equal(RECOVERY_MAX_TAIL_ATTEMPTS, 3);
+});
 
 test("needsRebalanceRecovery false for closed position without recoveryPending", () => {
   assert.equal(
@@ -78,7 +110,7 @@ test("needsRebalanceRecovery true for closed position with recoveryPending", () 
   );
 });
 
-test("needsRebalanceRecovery true for active zero liquidity", () => {
+test("needsRebalanceRecovery false for active zero liquidity without closeSyncSnapshot", () => {
   assert.equal(
     needsRebalanceRecovery({
       auto: validAuto,
@@ -87,8 +119,53 @@ test("needsRebalanceRecovery true for active zero liquidity", () => {
       positionStatus: "active",
       hasPendingRebalanceJob: false,
     }),
+    false,
+  );
+  assert.equal(activeSegmentHasCloseSyncSnapshot(baseAutomation as Record<string, unknown>), false);
+});
+
+test("needsRebalanceRecovery true for active zero liquidity with closeSyncSnapshot", () => {
+  const automation = automationWithMidRebalanceCloseSnapshot();
+  assert.equal(
+    needsRebalanceRecovery({
+      auto: validAuto,
+      automation,
+      syncSnapshot: { liquidity: "0" },
+      positionStatus: "active",
+      hasPendingRebalanceJob: false,
+    }),
     true,
   );
+});
+
+test("isPositionRecovering only for recoveryPending or in-flight", () => {
+  assert.equal(
+    isPositionRecovering({
+      automation: baseAutomation,
+      status: "active",
+      rebalanceInFlight: false,
+      hasPendingRebalanceJob: false,
+    }),
+    false,
+  );
+  assert.equal(
+    isPositionRecovering({
+      automation: { ...baseAutomation, recoveryPending: true },
+      status: "active",
+      rebalanceInFlight: false,
+      hasPendingRebalanceJob: false,
+    }),
+    true,
+  );
+});
+
+test("assessRecoveryTailPreflight insufficient_wallet when proceeds empty", () => {
+  const result = assessRecoveryTailPreflight({
+    automation: { autoRebalance: baseAutomation.autoRebalance },
+    syncSnapshot: { liquidity: "0", amount0: "0", amount1: "0" },
+  });
+  assert.equal(result.ok, false);
+  if (!result.ok) assert.equal(result.reason, "insufficient_wallet");
 });
 
 test("needsRebalanceRecovery false when liquidity positive", () => {

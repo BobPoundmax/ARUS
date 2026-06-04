@@ -41,6 +41,8 @@ type ApiPosition = {
   performance?: PositionPerformanceDto | null;
   rebalanceInFlight?: boolean;
   recovering?: boolean;
+  recoveryActionable?: boolean;
+  recoveryLastFailureReason?: string | null;
 };
 
 type PositionKind = "active" | "empty" | "closed" | "unsynced";
@@ -1588,7 +1590,7 @@ export function PositionsListPage() {
                   </p>
                 ) : null}
 
-                {p.recovering || isClosedRow ? (
+                {p.recovering || p.recoveryActionable ? (
                   <div className="position-lifecycle-actions">
                     <button
                       type="button"
@@ -1607,6 +1609,11 @@ export function PositionsListPage() {
                         ? t("positions.list.stopRecovery")
                         : t("positions.list.startRecovery")}
                     </button>
+                    {p.recoveryLastFailureReason === "insufficient_wallet" ? (
+                      <p className="muted" style={{ margin: "0.25rem 0 0", fontSize: "0.85rem" }}>
+                        {t("positions.list.recoveryInsufficientWallet")}
+                      </p>
+                    ) : null}
                     <button
                       type="button"
                       disabled={isBusy}

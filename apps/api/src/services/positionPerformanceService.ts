@@ -129,8 +129,9 @@ function parseChain(raw: unknown): PositionChain | null {
         closeReason:
           s.closeReason === "rebalance" ||
           s.closeReason === "manual_rebalance" ||
-          s.closeReason === "closed"
-            ? (s.closeReason as "rebalance" | "manual_rebalance" | "closed")
+          s.closeReason === "closed" ||
+          s.closeReason === "recovery_abandoned"
+            ? (s.closeReason as "rebalance" | "manual_rebalance" | "closed" | "recovery_abandoned")
             : null,
         hiddenByUserAt: typeof s.hiddenByUserAt === "string" ? s.hiddenByUserAt : null,
       };
@@ -424,6 +425,36 @@ export function stampActiveSegmentExitInterimMetrics(
 
   return {
     ...automation,
+    positionChain: serializeChain({ ...chain, segments }),
+  };
+}
+
+/** End the active segment after recovery is abandoned (no new NFT segment). */
+export function closeActiveSegmentForRecoveryAbandon(
+  automation: Record<string, unknown>,
+  chainId: number,
+  nowIso?: string,
+): Record<string, unknown> {
+  let next = stampActiveSegmentExitInterimMetrics(automation, { chainId, nowIso });
+  const chain = parseChain(next.positionChain);
+  if (!chain) return next;
+
+  const activeIdx = chain.segments.findIndex((s) => s.endedAt === null);
+  if (activeIdx < 0) return next;
+
+  const active = chain.segments[activeIdx]!;
+  if (active.endedAt !== null) return next;
+
+  const endedAt = nowIso ?? new Date().toISOString();
+  const segments = [...chain.segments];
+  segments[activeIdx] = {
+    ...active,
+    endedAt,
+    closeReason: "recovery_abandoned",
+  };
+
+  return {
+    ...next,
     positionChain: serializeChain({ ...chain, segments }),
   };
 }

@@ -90,11 +90,15 @@ export function ChainHistoryPositionCard({
       : "—";
   const feeLabel = formatPoolFee(position.poolFee);
   const perf = position.performance;
-  const isClosedStatus =
-    position.positionStatus?.trim().toLowerCase() === "closed" ||
-    (!position.hasActiveSegment && !position.recovering);
   const showRecoveryToggle =
-    Boolean(onToggleRecovery) && (position.recovering || isClosedStatus);
+    Boolean(onToggleRecovery) &&
+    (position.recovering === true || position.recoveryActionable === true);
+  const recoveryHintKey =
+    position.recoveryLastFailureReason === "insufficient_wallet"
+      ? "chainHistory.recoveryInsufficientWallet"
+      : position.recoveryLastFailureReason === "max_attempts"
+        ? "chainHistory.recoveryMaxAttempts"
+        : null;
 
   return (
     <details className="chain-history-card">
@@ -132,25 +136,32 @@ export function ChainHistoryPositionCard({
         {showRecoveryToggle || onDeletePosition ? (
           <div className="chain-history-lifecycle-actions" onClick={(e) => e.preventDefault()}>
             {showRecoveryToggle ? (
-              <button
-                type="button"
-                className={
-                  position.recovering ? "rebalance-toggle-enabled" : "rebalance-toggle-disabled"
-                }
-                disabled={Boolean(busyKey)}
-                title={
-                  position.recovering
+              <>
+                <button
+                  type="button"
+                  className={
+                    position.recovering ? "rebalance-toggle-enabled" : "rebalance-toggle-disabled"
+                  }
+                  disabled={Boolean(busyKey)}
+                  title={
+                    position.recovering
+                      ? t("chainHistory.stopRecovery")
+                      : t("chainHistory.startRecovery")
+                  }
+                  onClick={() =>
+                    onToggleRecovery!(position.positionId, position.recovering === true)
+                  }
+                >
+                  {position.recovering
                     ? t("chainHistory.stopRecovery")
-                    : t("chainHistory.startRecovery")
-                }
-                onClick={() =>
-                  onToggleRecovery!(position.positionId, position.recovering === true)
-                }
-              >
-                {position.recovering
-                  ? t("chainHistory.stopRecovery")
-                  : t("chainHistory.startRecovery")}
-              </button>
+                    : t("chainHistory.startRecovery")}
+                </button>
+                {recoveryHintKey ? (
+                  <span className="muted" style={{ fontSize: "0.85rem" }}>
+                    {t(recoveryHintKey)}
+                  </span>
+                ) : null}
+              </>
             ) : null}
             {onDeletePosition ? (
               <button

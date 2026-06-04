@@ -6,13 +6,19 @@ import {
   parseAutoRebalanceSettings,
   parseSyncSnapshot,
   shouldTriggerAutoRebalance,
+  computeAutoRebalanceTickRange,
   type AutoRebalanceSettings,
 } from "../uniswap/autoRebalance.js";
 import { syncAmountsFromRecord } from "@arus/domain";
-import { liquidityBigIntFromSyncSnapshot } from "../uniswap/rebalanceCalls.js";
+import {
+  isRecoveryWalletBalanceLagging,
+  liquidityBigIntFromSyncSnapshot,
+  resolveRecoveryWalletMintBudget,
+} from "../uniswap/rebalanceCalls.js";
 import {
   stampSegmentCloseFromAutomation,
   stampActiveSegmentExitInterimMetrics,
+  closeActiveSegmentForRecoveryAbandon,
   parseChain,
 } from "../positionPerformanceService.js";
 import {
@@ -27,6 +33,18 @@ import {
   mergeRebalanceSagaPayload,
 } from "../../worker/rebalanceSaga.js";
 import type { RebalanceSagaV1 } from "../../worker/rebalanceSaga.js";
+
+export type RecoveryFailureReason =
+  | "insufficient_wallet"
+  | "wallet_balance_lagging"
+  | "mint_underdeployed"
+  | "job_dead"
+  | "user_stopped"
+  | "max_attempts";
+
+export type RecoveryPreflightResult =
+  | { ok: true }
+  | { ok: false; reason: RecoveryFailureReason; transient?: boolean };
 
 export function syncSnapshotFromAutomation(automation: unknown): Record<string, unknown> | null {
   if (!automation || typeof automation !== "object") return null;
@@ -60,6 +78,36 @@ export function isPositionLifecycleTerminated(
   return isRecoveryAbandoned(automation);
 }
 
+export function activeSegmentHasCloseSyncSnapshot(automation: Record<string, unknown>): boolean {
+  const active = parseChain(automation.positionChain)?.segments.find((s) => s.endedAt === null);
+  return Boolean(active?.closeSyncSnapshot);
+}
+
+export function readRecoveryLastFailureReason(
+  automation: unknown,
+): RecoveryFailureReason | null {
+  if (!automation || typeof automation !== "object") return null;
+  const v = (automation as Record<string, unknown>).recoveryLastFailureReason;
+  if (
+    v === "insufficient_wallet" ||
+    v === "wallet_balance_lagging" ||
+    v === "mint_underdeployed" ||
+    v === "job_dead" ||
+    v === "user_stopped" ||
+    v === "max_attempts"
+  ) {
+    return v;
+  }
+  return null;
+}
+
+export function readRecoveryTailAttempts(automation: Record<string, unknown>): number {
+  const v =
+    automation.recoveryTailAttempts ?? automation.recoveryFailedAttempts;
+  if (typeof v === "number" && Number.isFinite(v) && v >= 0) return Math.trunc(v);
+  return 0;
+}
+
 export function markRecoveryPending(automation: Record<string, unknown>): Record<string, unknown> {
   return { ...automation, recoveryPending: true };
 }
@@ -67,26 +115,47 @@ export function markRecoveryPending(automation: Record<string, unknown>): Record
 export function clearRecoveryPending(automation: Record<string, unknown>): Record<string, unknown> {
   const next = { ...automation };
   delete next.recoveryPending;
+  delete next.recoveryTailAttempts;
+  delete next.recoveryFailedAttempts;
+  delete next.recoveryLastFailureReason;
+  return next;
+}
+
+/** Max completed recovery tail cycles that still leave NFT empty before auto-abandon. */
+export const RECOVERY_MAX_TAIL_ATTEMPTS = 3;
+
+/** @deprecated Use RECOVERY_MAX_TAIL_ATTEMPTS */
+export const RECOVERY_MAX_TAIL_FAILURES = RECOVERY_MAX_TAIL_ATTEMPTS;
+
+export function setRecoveryLastFailureReason(
+  automation: Record<string, unknown>,
+  reason: RecoveryFailureReason,
+): Record<string, unknown> {
+  return { ...automation, recoveryLastFailureReason: reason };
+}
+
+export function incrementRecoveryTailAttempt(
+  automation: Record<string, unknown>,
+): Record<string, unknown> {
+  const prev = readRecoveryTailAttempts(automation);
+  const next: Record<string, unknown> = {
+    ...markRecoveryPending(automation),
+    recoveryTailAttempts: prev + 1,
+  };
   delete next.recoveryFailedAttempts;
   return next;
 }
 
-/** Max completed recovery rebalance jobs that still leave NFT empty before auto-abandon. */
-export const RECOVERY_MAX_TAIL_FAILURES = 5;
-
+/** @deprecated Use incrementRecoveryTailAttempt */
 export function incrementRecoveryFailure(
   automation: Record<string, unknown>,
 ): Record<string, unknown> {
-  const prev =
-    typeof automation.recoveryFailedAttempts === "number" &&
-    Number.isFinite(automation.recoveryFailedAttempts)
-      ? automation.recoveryFailedAttempts
-      : 0;
-  return { ...markRecoveryPending(automation), recoveryFailedAttempts: prev + 1 };
+  return incrementRecoveryTailAttempt(automation);
 }
 
 export function markAutomationAfterManualClose(
   automation: Record<string, unknown>,
+  reason: RecoveryFailureReason = "user_stopped",
 ): Record<string, unknown> {
   const now = new Date().toISOString();
   let next = clearRecoveryPending(automation);
@@ -98,15 +167,100 @@ export function markAutomationAfterManualClose(
       autoRebalance: { ...(ar as Record<string, unknown>), enabled: false },
     };
   }
-  return { ...next, recoveryAbandonedAt: now };
+  return { ...next, recoveryAbandonedAt: now, recoveryLastFailureReason: reason };
 }
 
 export function abandonRecoveryAfterMaxFailures(
   automation: Record<string, unknown>,
+  chainId: number,
 ): Record<string, unknown> {
   const now = new Date().toISOString();
-  let next = markAutomationAfterManualClose(automation);
+  let next = markAutomationAfterManualClose(automation, "max_attempts");
+  next = closeActiveSegmentForRecoveryAbandon(next, chainId);
   return { ...next, recoveryAbandonedAt: now };
+}
+
+export function shouldNotifyRecoveryFailure(automation: Record<string, unknown>): boolean {
+  return !automation.recoveryNotifiedAt;
+}
+
+export function markRecoveryNotified(automation: Record<string, unknown>): Record<string, unknown> {
+  return { ...automation, recoveryNotifiedAt: new Date().toISOString() };
+}
+
+/**
+ * Assess whether tail mint can proceed. Without wallet, only checks frozen exit proceeds.
+ * With wallet, detects empty wallet and settlement lag.
+ */
+export function assessRecoveryTailPreflight(params: {
+  automation: Record<string, unknown>;
+  syncSnapshot: Record<string, unknown> | null;
+  wallet?: { balance0: bigint; balance1: bigint };
+}): RecoveryPreflightResult {
+  const syncRecord = params.syncSnapshot;
+  if (syncRecord && liquidityBigIntFromSyncSnapshot(syncRecord) > 0n) {
+    return { ok: true };
+  }
+
+  const proceeds = computeExitProceedsFromAutomation(params.automation);
+  if (!proceeds || (proceeds.amount0 <= 0n && proceeds.amount1 <= 0n)) {
+    return { ok: false, reason: "insufficient_wallet" };
+  }
+
+  if (!params.wallet) {
+    return { ok: true };
+  }
+
+  if (params.wallet.balance0 <= 0n && params.wallet.balance1 <= 0n) {
+    return { ok: false, reason: "insufficient_wallet" };
+  }
+
+  if (!syncRecord) {
+    return { ok: true };
+  }
+
+  const syncLike = parseSyncSnapshot({ syncSnapshot: syncRecord });
+  const auto = parseAutoRebalanceSettings(params.automation);
+  const tickRange = computeAutoRebalanceTickRange(syncLike, auto);
+  const sqrtRaw = syncRecord.sqrtPriceX96;
+  let sqrtP: bigint | null = null;
+  if (typeof sqrtRaw === "bigint") sqrtP = sqrtRaw;
+  else if (typeof sqrtRaw === "string" && sqrtRaw.trim().length > 0) {
+    try {
+      sqrtP = BigInt(sqrtRaw.trim());
+    } catch {
+      sqrtP = null;
+    }
+  }
+
+  if (!tickRange || sqrtP === null) {
+    return { ok: true };
+  }
+
+  if (
+    isRecoveryWalletBalanceLagging(
+      proceeds,
+      params.wallet,
+      sqrtP,
+      tickRange.tickLower,
+      tickRange.tickUpper,
+    )
+  ) {
+    return { ok: false, reason: "wallet_balance_lagging", transient: true };
+  }
+
+  const budget = resolveRecoveryWalletMintBudget(
+    proceeds,
+    params.wallet,
+    sqrtP,
+    tickRange.tickLower,
+    tickRange.tickUpper,
+  );
+  if (budget.total0 <= 0n && budget.total1 <= 0n) {
+    return { ok: false, reason: "insufficient_wallet" };
+  }
+
+  return { ok: true };
 }
 
 /**
@@ -144,7 +298,9 @@ export function isRecoveryEligible(
   if (st === "closed" || st === "archived") return false;
 
   const sync = syncSnapshot ?? syncSnapshotFromAutomation(automation);
-  return liquidityBigIntFromSyncSnapshot(sync) === 0n;
+  if (liquidityBigIntFromSyncSnapshot(sync) !== 0n) return false;
+
+  return activeSegmentHasCloseSyncSnapshot(automation);
 }
 
 /** Whether a closed row should receive periodic auto-rebalance sync jobs. */
@@ -169,6 +325,44 @@ export function needsRebalanceRecovery(params: {
 }): boolean {
   if (params.hasPendingRebalanceJob) return false;
   return isRecoveryEligible(params.automation, params.positionStatus, params.syncSnapshot);
+}
+
+/** Manual retry or UI "Start recovery" when preflight passes (wallet optional). */
+export function isRecoveryActionable(params: {
+  automation: unknown;
+  status: string;
+  hasPendingRebalanceJob: boolean;
+  wallet?: { balance0: bigint; balance1: bigint };
+}): boolean {
+  if (params.hasPendingRebalanceJob) return false;
+  const automationRecord =
+    params.automation && typeof params.automation === "object"
+      ? (params.automation as Record<string, unknown>)
+      : {};
+  if (isRecoveryAbandoned(automationRecord)) return false;
+  const auto = parseAutoRebalanceSettings(automationRecord);
+  if (!isAutoRebalanceConfigValid(auto)) return false;
+
+  const midRebalance =
+    automationRecord.recoveryPending === true ||
+    isRebalanceInFlightAutomation(automationRecord) ||
+    activeSegmentHasCloseSyncSnapshot(automationRecord);
+
+  const st = params.status.trim().toLowerCase();
+  const statusOk =
+    st !== "archived" &&
+    (st !== "closed" ||
+      automationRecord.recoveryPending === true ||
+      isRebalanceInFlightAutomation(automationRecord));
+
+  if (!statusOk || !midRebalance) return false;
+
+  const preflight = assessRecoveryTailPreflight({
+    automation: automationRecord,
+    syncSnapshot: syncSnapshotFromAutomation(automationRecord),
+    wallet: params.wallet,
+  });
+  return preflight.ok;
 }
 
 /**
@@ -221,6 +415,7 @@ export async function enqueueRebalanceRecoveryIfNeeded(
     status: string;
     chainId: number;
     automation: Record<string, unknown> | null;
+    wallet?: { balance0: bigint; balance1: bigint };
   },
 ): Promise<boolean> {
   const automationRecord = params.automation ?? {};
@@ -246,6 +441,21 @@ export async function enqueueRebalanceRecoveryIfNeeded(
       hasPendingRebalanceJob: pendingJob,
     })
   ) {
+    return false;
+  }
+
+  const preflight = assessRecoveryTailPreflight({
+    automation: automationRecord,
+    syncSnapshot: syncRecord,
+    wallet: params.wallet,
+  });
+  if (!preflight.ok && !preflight.transient) {
+    await db
+      .update(positions)
+      .set({
+        automation: setRecoveryLastFailureReason(automationRecord, preflight.reason),
+      })
+      .where(eq(positions.id, params.positionId));
     return false;
   }
 
@@ -283,9 +493,6 @@ export async function enqueueRebalanceRecoveryIfNeeded(
     .limit(1);
   if (existing[0]) return true;
 
-  // If the NFT still holds liquidity on-chain, recovery must run a full exit
-  // before minting (worker resolves the real stage from a fresh chain read).
-  // Only genuinely-exited positions (liquidity == 0) take the tail-only path.
   const stillOpenOnChain = liquidityBigIntFromSyncSnapshot(syncRecord) > 0n;
   const exitProceeds = stillOpenOnChain
     ? null
@@ -345,7 +552,7 @@ export function isDiscoverProtectedOrphan(
   return false;
 }
 
-/** Position is actively being recovered (worker or orphan awaiting mint link). */
+/** Worker/UI: recovery actively running. */
 export function isPositionRecovering(params: {
   automation: unknown;
   status: string;
@@ -354,18 +561,8 @@ export function isPositionRecovering(params: {
 }): boolean {
   if (isPositionLifecycleTerminated(params.status, params.automation)) return false;
   if (params.rebalanceInFlight || params.hasPendingRebalanceJob) return true;
-  const automationRecord =
-    params.automation && typeof params.automation === "object"
-      ? (params.automation as Record<string, unknown>)
-      : {};
-  const auto = parseAutoRebalanceSettings(automationRecord);
-  return needsRebalanceRecovery({
-    auto,
-    automation: automationRecord,
-    syncSnapshot: syncSnapshotFromAutomation(automationRecord),
-    positionStatus: params.status,
-    hasPendingRebalanceJob: false,
-  });
+  if (!params.automation || typeof params.automation !== "object") return false;
+  return (params.automation as Record<string, unknown>).recoveryPending === true;
 }
 
 /** Show closed rows that still hold on-chain liquidity (open Uniswap position). */
@@ -379,6 +576,35 @@ export function shouldIncludeClosedPositionInList(
   if (st !== "closed") return true;
   const sync = syncSnapshotFromAutomation(automation);
   return liquidityBigIntFromSyncSnapshot(sync) > 0n;
+}
+
+export function buildPositionRecoveryMeta(params: {
+  automation: unknown;
+  status: string;
+  rebalanceInFlight: boolean;
+}): {
+  recovering: boolean;
+  recoveryActionable: boolean;
+  recoveryLastFailureReason: RecoveryFailureReason | null;
+} {
+  const automationRecord =
+    params.automation && typeof params.automation === "object"
+      ? (params.automation as Record<string, unknown>)
+      : {};
+  return {
+    recovering: isPositionRecovering({
+      automation: params.automation,
+      status: params.status,
+      rebalanceInFlight: params.rebalanceInFlight,
+      hasPendingRebalanceJob: params.rebalanceInFlight,
+    }),
+    recoveryActionable: isRecoveryActionable({
+      automation: params.automation,
+      status: params.status,
+      hasPendingRebalanceJob: params.rebalanceInFlight,
+    }),
+    recoveryLastFailureReason: readRecoveryLastFailureReason(automationRecord),
+  };
 }
 
 export { clearRebalanceInFlight };

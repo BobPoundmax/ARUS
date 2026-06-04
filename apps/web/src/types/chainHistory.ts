@@ -33,6 +33,8 @@ export type PositionChainHistoryGroup = {
   hasActiveSegment: boolean;
   positionStatus?: string | null;
   recovering?: boolean;
+  recoveryActionable?: boolean;
+  recoveryLastFailureReason?: string | null;
   performance: {
     hasUsd: boolean;
     feePct: number | null;

@@ -55,6 +55,7 @@ import {
   notifyInsufficientCredit,
   notifyInsufficientCreditForGas,
   notifyRebalanceSuccess,
+  notifyRecoveryFailure,
 } from "../lib/telegramNotify.js";
 import { planDelegateExecution } from "../services/delegation/planDelegateExecution.js";
 import { syncPositionFromChain } from "../services/uniswap/syncPosition.js";
@@ -65,14 +66,17 @@ import {
   abandonRecoveryAfterMaxFailures,
   clearRecoveryPending,
   enqueueRebalanceRecoveryIfNeeded,
-  incrementRecoveryFailure,
-  RECOVERY_MAX_TAIL_FAILURES,
+  incrementRecoveryTailAttempt,
+  readRecoveryTailAttempts,
+  RECOVERY_MAX_TAIL_ATTEMPTS,
   isPositionLifecycleTerminated,
   markRecoveryPending,
   positionHasAutoRebalanceEnabled,
+  setRecoveryLastFailureReason,
   shouldCancelStaleAutoRebalanceJob,
   shouldEnqueueClosedPositionForSync,
 } from "../services/rebalance/rebalanceRecovery.js";
+import { fetchRecoveryWalletBalances } from "../services/rebalance/recoveryWallet.js";
 import { classifyWorkerError, computeRunAfterFromBackoff, isFatalWorkerMessage } from "./jobRetry.js";
 import {
   computeExitProceedsFromAutomation,
@@ -271,12 +275,22 @@ async function processOnePendingBatch(
               fresh.automation && typeof fresh.automation === "object"
                 ? (fresh.automation as Record<string, unknown>)
                 : null;
+            const syncRecordForRecovery =
+              automationRecord?.syncSnapshot && typeof automationRecord.syncSnapshot === "object"
+                ? (automationRecord.syncSnapshot as Record<string, unknown>)
+                : null;
+            const recoveryWallet = await fetchRecoveryWalletBalances(db, env, {
+              userId: fresh.userId,
+              chainId: fresh.chainId,
+              syncSnapshot: syncRecordForRecovery,
+            });
             const recovered = await enqueueRebalanceRecoveryIfNeeded(db, {
               positionId: fresh.id,
               userId: fresh.userId,
               status: fresh.status,
               chainId: fresh.chainId,
               automation: automationRecord,
+              wallet: recoveryWallet,
             });
             if (!recovered && auto.reinvest.enabled) {
               const syncRecord =
@@ -895,26 +909,35 @@ async function processOnePendingBatch(
           const nftUnchanged = pDone.nftTokenId === oldNftTokenIdAtStart;
           const syncAfter = syncSnapshotFromPosition(pDone.automation);
           const stillEmpty = liquidityBigIntFromSyncSnapshot(syncAfter) === 0n;
+          let recoveryFailedThisPass = false;
           if (recoveryWasPending && (nftUnchanged || stillEmpty)) {
             const base = automationRecord ?? {};
-            const attempts =
-              typeof base.recoveryFailedAttempts === "number" &&
-              Number.isFinite(base.recoveryFailedAttempts)
-                ? base.recoveryFailedAttempts
-                : 0;
-            const nextAttempts = attempts + 1;
-            if (nextAttempts >= RECOVERY_MAX_TAIL_FAILURES) {
+            const nextAttempts = readRecoveryTailAttempts(base) + 1;
+            recoveryFailedThisPass = true;
+            if (nextAttempts >= RECOVERY_MAX_TAIL_ATTEMPTS) {
+              const abandoned = abandonRecoveryAfterMaxFailures(base, p.chainId);
               await db
                 .update(positions)
                 .set({
                   status: "closed",
-                  automation: abandonRecoveryAfterMaxFailures(base),
+                  automation: abandoned,
                 })
                 .where(eq(positions.id, job.positionId));
+              await notifyRecoveryFailure(env, db, {
+                userId: job.userId,
+                positionId: job.positionId,
+                label: p.label,
+                chainId: p.chainId,
+                reason: "max_attempts",
+                automation: abandoned,
+              });
             } else {
+              const bumped = incrementRecoveryTailAttempt(
+                setRecoveryLastFailureReason(base, "mint_underdeployed"),
+              );
               await db
                 .update(positions)
-                .set({ automation: incrementRecoveryFailure(base) })
+                .set({ automation: bumped })
                 .where(eq(positions.id, job.positionId));
             }
           } else if (recoveryWasPending) {
@@ -923,17 +946,17 @@ async function processOnePendingBatch(
               .set({ automation: clearRecoveryPending(automationRecord!) })
               .where(eq(positions.id, job.positionId));
           }
-        }
-        if (pDone) {
-          await notifyRebalanceSuccess(env, db, {
-            userId: job.userId,
-            label: pDone.label,
-            chainId: pDone.chainId,
-            nftTokenId: pDone.nftTokenId,
-            txHash: lastTxHash,
-            automation: pDone.automation,
-            closedSegmentNftTokenId: isRecoveryJob ? oldNftTokenIdAtStart : undefined,
-          });
+          if (!recoveryFailedThisPass) {
+            await notifyRebalanceSuccess(env, db, {
+              userId: job.userId,
+              label: pDone.label,
+              chainId: pDone.chainId,
+              nftTokenId: pDone.nftTokenId,
+              txHash: lastTxHash,
+              automation: pDone.automation,
+              closedSegmentNftTokenId: isRecoveryJob ? oldNftTokenIdAtStart : undefined,
+            });
+          }
         }
         const pauseAfter = await refreshBillingCreditPaused(db, job.userId);
         if (pauseAfter.becamePaused) {

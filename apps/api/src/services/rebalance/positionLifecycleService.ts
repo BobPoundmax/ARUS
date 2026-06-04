@@ -1,6 +1,7 @@
 import { and, eq, inArray, or } from "drizzle-orm";
 import type { Db } from "../../db/client.js";
 import { jobs, positions } from "../../db/schema.js";
+import type { Env } from "../../lib/env.js";
 import { assertAutoRebalanceSlotAvailable } from "../../billing/subscriptionSlots.js";
 import { parseChain } from "../positionPerformanceService.js";
 import {
@@ -9,14 +10,24 @@ import {
   markRebalanceInFlight,
 } from "./rebalanceInFlight.js";
 import {
+  assessRecoveryTailPreflight,
   clearRecoveryPending,
+  markAutomationAfterManualClose,
   markRecoveryPending,
   syncSnapshotFromAutomation,
   stampRecoveryCloseSnapshotIfNeeded,
   stampRecoveryInterimMetricsIfNeeded,
 } from "./rebalanceRecovery.js";
-import { mergeRebalanceSagaPayload, computeExitProceedsFromAutomation, exitProceedsToSagaStrings } from "../../worker/rebalanceSaga.js";
-import { isAutoRebalanceConfigValid, parseAutoRebalanceSettings } from "../uniswap/autoRebalance.js";
+import { fetchRecoveryWalletBalances } from "./recoveryWallet.js";
+import {
+  mergeRebalanceSagaPayload,
+  computeExitProceedsFromAutomation,
+  exitProceedsToSagaStrings,
+} from "../../worker/rebalanceSaga.js";
+import {
+  isAutoRebalanceConfigValid,
+  parseAutoRebalanceSettings,
+} from "../uniswap/autoRebalance.js";
 import { liquidityBigIntFromSyncSnapshot } from "../uniswap/rebalanceCalls.js";
 
 function asAutomationRecord(value: unknown): Record<string, unknown> {
@@ -105,15 +116,8 @@ export async function stopPositionRecovery(
   const p = await loadOwnedPosition(db, userId, positionId);
   if (!p) throw new Error("not_found");
 
-  const now = new Date().toISOString();
-  let automation = asAutomationRecord(p.automation);
-  automation = disableAutoRebalance(automation);
-  automation = clearRecoveryPending(automation);
+  let automation = markAutomationAfterManualClose(asAutomationRecord(p.automation), "user_stopped");
   automation = clearRebalanceInFlight(automation);
-  automation = {
-    ...automation,
-    recoveryAbandonedAt: now,
-  };
 
   await db
     .update(positions)
@@ -162,6 +166,7 @@ export async function archivePosition(
 
 export async function retryPositionRecovery(
   db: Db,
+  env: Env,
   positionId: string,
   userId: string,
 ): Promise<boolean> {
@@ -178,6 +183,10 @@ export async function retryPositionRecovery(
 
   delete automation.recoveryAbandonedAt;
   delete automation.recoveryArchivedAt;
+  delete automation.recoveryNotifiedAt;
+  delete automation.recoveryTailAttempts;
+  delete automation.recoveryFailedAttempts;
+  delete automation.recoveryLastFailureReason;
 
   const auto = parseAutoRebalanceSettings(automation);
   if (!auto.enabled) {
@@ -187,6 +196,24 @@ export async function retryPositionRecovery(
 
   if (!isAutoRebalanceConfigValid(parseAutoRebalanceSettings(automation))) {
     throw new Error("recovery_not_eligible");
+  }
+
+  const wallet = await fetchRecoveryWalletBalances(db, env, {
+    userId,
+    chainId: p.chainId,
+    syncSnapshot: syncRecord,
+  });
+  const preflight = assessRecoveryTailPreflight({
+    automation,
+    syncSnapshot: syncRecord,
+    wallet,
+  });
+  if (!preflight.ok) {
+    throw new Error(
+      preflight.reason === "insufficient_wallet"
+        ? "recovery_insufficient_wallet"
+        : "recovery_not_eligible",
+    );
   }
 
   let nextAutomation = stampRecoveryCloseSnapshotIfNeeded(automation, p.chainId, syncRecord);
@@ -206,9 +233,6 @@ export async function retryPositionRecovery(
       .where(eq(positions.id, positionId));
   }
 
-  // If the NFT still holds liquidity on-chain, recovery must run a full exit
-  // before minting (worker resolves the real stage from a fresh chain read).
-  // Only genuinely-exited positions (liquidity == 0) take the tail-only path.
   const stillOpenOnChain = liquidityBigIntFromSyncSnapshot(syncRecord) > 0n;
   const exitProceeds = stillOpenOnChain
     ? null

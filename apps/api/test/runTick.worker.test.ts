@@ -33,6 +33,25 @@ const JOB_REBAL = "55555555-5555-5555-5555-555555555555";
 const JOB_SYNC = "66666666-6666-6666-6666-666666666666";
 const WID1 = "77777777-7777-7777-7777-777777777777";
 
+/** Post-mint sync must report non-zero liquidity for worker mint verification. */
+function syncMockWithMintedLiquidity(db: ReturnType<typeof createTickMemoryDb>) {
+  return async (_db: unknown, _env: unknown, p: MemPos) => {
+    const row = db._state.positions.find((x) => x.id === p.id);
+    if (!row) return;
+    const auto = (row.automation ?? {}) as Record<string, unknown>;
+    const sync = (auto.syncSnapshot ?? {}) as Record<string, unknown>;
+    row.automation = {
+      ...auto,
+      syncSnapshot: {
+        ...sync,
+        liquidity: "1000",
+        amount0: sync.amount0 ?? "100",
+        amount1: sync.amount1 ?? "200",
+      },
+    };
+  };
+}
+
 test("hasPendingSyncForPosition reflects pending sync jobs", async () => {
   const db = {
     select() {
@@ -701,6 +720,14 @@ test("runWorkerTick: two batches — sync enqueues rebalance then rebalance comp
           tickUpper: 200,
           poolTick: 220,
           tickSpacing: 5,
+          liquidity: "1000",
+          amount0: "1000000",
+          amount1: "2000000",
+          token0: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+          token1: "0x4200000000000000000000000000000000000006",
+          fee: 500,
+          sqrtPriceX96:
+            "14614467034852101032872730522039888223787239703017855885183993609478489105909673545",
         },
       };
     }
@@ -710,7 +737,12 @@ test("runWorkerTick: two batches — sync enqueues rebalance then rebalance comp
     ({
       address: "0x0000000000000000000000000000000000000001",
     }) as ReturnType<(typeof workerTickDeps)["privateKeyToAccount"]>;
-  workerTickDeps.buildRebalancePipelineCalls = async () => ({ calls: [], endsWithMint: false });
+  workerTickDeps.buildRebalancePipelineCalls = async (_client, args) => {
+    if (args.stage === "exit") {
+      return { error: "exit_stage_nothing_pending" };
+    }
+    return { calls: [], endsWithMint: false };
+  };
   workerTickDeps.readWalletTokenBalances = async () => ({ balance0: 1n, balance1: 1n });
   workerTickDeps.parseMintedNpmTokenIdFromReceipt = () => null;
   workerTickDeps.resolveTxFees = async () => ({});
@@ -797,7 +829,7 @@ test("runWorkerTick: tail-stage rebalance not cancelled when trigger zone cleare
   const db = createTickMemoryDb({ positions: [position], jobs: [rebalanceJob], wallets: [wallet] });
   const prev = { ...workerTickDeps };
   let pipelineCalled = false;
-  workerTickDeps.syncPositionFromChain = async () => {};
+  workerTickDeps.syncPositionFromChain = syncMockWithMintedLiquidity(db);
   workerTickDeps.decryptPrivateKey = () => "0x" + "11".repeat(32) as `0x${string}`;
   workerTickDeps.privateKeyToAccount = () =>
     ({
@@ -966,7 +998,7 @@ test("runWorkerTick: tail mint uses postRebalanceMint fallback when receipt pars
   };
   const db = createTickMemoryDb({ positions: [position], jobs: [rebalanceJob], wallets: [wallet] });
   const prev = { ...workerTickDeps };
-  workerTickDeps.syncPositionFromChain = async () => {};
+  workerTickDeps.syncPositionFromChain = syncMockWithMintedLiquidity(db);
   workerTickDeps.decryptPrivateKey = () => "0x" + "11".repeat(32) as `0x${string}`;
   workerTickDeps.privateKeyToAccount = () =>
     ({

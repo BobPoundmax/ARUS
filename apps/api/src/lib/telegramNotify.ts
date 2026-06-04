@@ -1,14 +1,20 @@
 import { eq } from "drizzle-orm";
 import type { Db } from "../db/client.js";
-import { profiles, users } from "../db/schema.js";
+import { positions, profiles, users } from "../db/schema.js";
 import type { Env } from "./env.js";
 import {
   insufficientCreditForGasMessage,
   insufficientCreditMessage,
   normalizeBotLocale,
   rebalanceSuccessMessage,
+  recoveryFailureMessage,
   type BotLocale,
 } from "./telegramBotCopy.js";
+import type { RecoveryFailureReason } from "../services/rebalance/rebalanceRecovery.js";
+import {
+  markRecoveryNotified,
+  shouldNotifyRecoveryFailure,
+} from "../services/rebalance/rebalanceRecovery.js";
 import { extractClosedSegmentForNft, extractLastClosedSegment } from "./telegramRebalanceDisplay.js";
 import { resolveTmaPublicUrl, sendTelegramMessage, webAppOpenKeyboard } from "./telegramBot.js";
 
@@ -99,6 +105,35 @@ export async function notifyInsufficientCreditForGas(
   const ctx = await getTelegramNotifyContext(db, userId);
   if (!ctx) return;
   await sendToUser(env, ctx, userId, insufficientCreditForGasMessage(ctx.locale));
+}
+
+export async function notifyRecoveryFailure(
+  env: Env,
+  db: Db,
+  params: {
+    userId: string;
+    positionId: string;
+    label: string | null;
+    chainId: number;
+    reason: RecoveryFailureReason;
+    automation: Record<string, unknown>;
+  },
+): Promise<boolean> {
+  if (!shouldNotifyRecoveryFailure(params.automation)) return false;
+  const ctx = await getTelegramNotifyContext(db, params.userId);
+  if (!ctx) return false;
+  const label = params.label?.trim() || params.positionId.slice(0, 8);
+  const text = recoveryFailureMessage(ctx.locale, {
+    label,
+    chainId: params.chainId,
+    reason: params.reason,
+  });
+  await sendToUser(env, ctx, params.userId, text);
+  await db
+    .update(positions)
+    .set({ automation: markRecoveryNotified(params.automation) })
+    .where(eq(positions.id, params.positionId));
+  return true;
 }
 
 export async function saveTelegramChatIdForTelegramUser(

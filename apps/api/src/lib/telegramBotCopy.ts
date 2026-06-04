@@ -105,3 +105,58 @@ export function insufficientCreditForGasMessage(locale: BotLocale): string {
 export function openAppButtonLabel(locale: BotLocale): string {
   return locale === "ru" ? "Открыть ARUS" : "Open ARUS";
 }
+
+export function recoveryFailureMessage(
+  locale: BotLocale,
+  params: {
+    label: string;
+    chainId: number;
+    reason: string;
+  },
+): string {
+  const label = params.label;
+  const chain = chainDisplayName(params.chainId);
+  const reasonKey = params.reason;
+  if (locale === "ru") {
+    const reasons: Record<string, string> = {
+      insufficient_wallet:
+        "В кошельке недостаточно токенов для повторного mint (возможно, вы вывели средства или потратили их на gas).",
+      wallet_balance_lagging:
+        "Токены после exit ещё не зачислились на кошелёк — попробуйте позже или запустите восстановление вручную.",
+      mint_underdeployed: "Mint выполнен с слишком малым объёмом ликвидности.",
+      max_attempts:
+        "Исчерпаны автоматические попытки восстановления. Запустите «Запустить восстановление» в приложении, когда баланс будет готов.",
+      job_dead: "Фоновая задача rebalance завершилась с ошибкой.",
+      user_stopped: "Восстановление остановлено вручную.",
+    };
+    const detail = reasons[reasonKey] ?? reasonKey;
+    return [
+      "Не удалось пересоздать позицию после авторебаланса.",
+      `Позиция: ${label}`,
+      `Сеть: ${chain}`,
+      detail,
+      "",
+      "Откройте приложение → Позиции или История цепочки.",
+    ].join("\n");
+  }
+  const reasons: Record<string, string> = {
+    insufficient_wallet:
+      "Wallet balance is too low to mint again (tokens may have been withdrawn or spent on gas).",
+    wallet_balance_lagging:
+      "Tokens from exit have not settled in the wallet yet — retry later or use Start recovery in the app.",
+    mint_underdeployed: "Mint deployed far less liquidity than expected at close.",
+    max_attempts:
+      "Automatic recovery attempts are exhausted. Use Start recovery in the app when your wallet is ready.",
+    job_dead: "Background rebalance job failed.",
+    user_stopped: "Recovery was stopped manually.",
+  };
+  const detail = reasons[reasonKey] ?? reasonKey;
+  return [
+    "Could not recreate the position after auto-rebalance.",
+    `Position: ${label}`,
+    `Chain: ${chain}`,
+    detail,
+    "",
+    "Open the app → Positions or Chain history.",
+  ].join("\n");
+}

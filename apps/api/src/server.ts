@@ -120,8 +120,8 @@ import { applyRebalanceMintTokenIdUpdate } from "./services/uniswap/postRebalanc
 import { getInFlightRebalancePositionIds } from "./services/rebalance/rebalanceInFlight.js";
 import { markRebalanceInFlight } from "./services/rebalance/rebalanceInFlight.js";
 import {
+  buildPositionRecoveryMeta,
   isPositionLifecycleTerminated,
-  isPositionRecovering,
   isRecoveryAbandoned,
   markAutomationAfterManualClose,
   shouldIncludeClosedPositionInList,
@@ -806,11 +806,10 @@ app.get("/positions", { preHandler: requireUser }, async (req, reply) => {
       lastSyncJob: lastSyncJobByPositionId[p.id] ?? null,
       performance: computePositionPerformance(p.automation, p.chainId),
       rebalanceInFlight: rebalanceInFlightById[p.id] ?? false,
-      recovering: isPositionRecovering({
+      ...buildPositionRecoveryMeta({
         automation: p.automation,
         status: p.status,
         rebalanceInFlight: rebalanceInFlightById[p.id] ?? false,
-        hasPendingRebalanceJob: rebalanceInFlightById[p.id] ?? false,
       }),
     })),
   };
