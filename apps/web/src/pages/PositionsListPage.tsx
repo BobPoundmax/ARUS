@@ -544,9 +544,6 @@ async function runPositionsRefreshPipeline(args: PositionsRefreshPipelineArgs): 
 
     const refreshStartedAtMs = Date.now();
     const latestPositions = await fetchPositions();
-    // #region agent log
-    fetch('http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'abe6cc'},body:JSON.stringify({sessionId:'abe6cc',location:'PositionsListPage.tsx:pipeline-initial',message:'pipeline setPositions (initial)',data:{count:latestPositions.length,silent},timestamp:Date.now(),hypothesisId:'D'})}).catch(()=>{});
-    // #endregion
     setPositions(latestPositions);
 
     const selected = latestPositions.filter((position) => position.chainId === chainId);
@@ -570,9 +567,6 @@ async function runPositionsRefreshPipeline(args: PositionsRefreshPipelineArgs): 
         try {
           const polled = await fetchPositions();
           monitoredPositions = polled;
-          // #region agent log
-          fetch('http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'abe6cc'},body:JSON.stringify({sessionId:'abe6cc',location:'PositionsListPage.tsx:pipeline-poll',message:'pipeline setPositions (poll)',data:{count:polled.length,synced,queued,silent},timestamp:Date.now(),hypothesisId:'D'})}).catch(()=>{});
-          // #endregion
           setPositions(polled);
           synced = countFreshSyncedPositions(polled, queuedIdSet, refreshStartedAtMs);
           if (!silent) {
@@ -634,11 +628,6 @@ export function PositionsListPage() {
   const navigate = useNavigate();
   const [positions, setPositions] = useState<ApiPosition[]>([]);
   const [loading, setLoading] = useState(true);
-  // #region agent log
-  const _dbgRenderCount = useRef(0);
-  _dbgRenderCount.current += 1;
-  const _dbgSetPositions = useCallback((list: ApiPosition[], source: string) => { fetch('http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'abe6cc'},body:JSON.stringify({sessionId:'abe6cc',location:'PositionsListPage.tsx:setPositions',message:'setPositions called',data:{source,count:list.length,renderN:_dbgRenderCount.current},timestamp:Date.now()})}).catch(()=>{}); setPositions(list); }, []);
-  // #endregion
   const [loadError, setLoadError] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
   const [listMessage, setListMessage] = useState<string | null>(null);
@@ -722,10 +711,7 @@ export function PositionsListPage() {
     [chainId, registryNetworks],
   );
 
-  const reloadList = useCallback(async (source?: string) => {
-    // #region agent log
-    fetch('http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'abe6cc'},body:JSON.stringify({sessionId:'abe6cc',location:'PositionsListPage.tsx:reloadList',message:'reloadList START',data:{source:source??'unknown'},timestamp:Date.now(),hypothesisId:'A'})}).catch(()=>{});
-    // #endregion
+  const reloadList = useCallback(async () => {
     setLoading(true);
     setLoadError(null);
     try {
@@ -737,22 +723,16 @@ export function PositionsListPage() {
       setPositions([]);
     } finally {
       setLoading(false);
-      // #region agent log
-      fetch('http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'abe6cc'},body:JSON.stringify({sessionId:'abe6cc',location:'PositionsListPage.tsx:reloadList',message:'reloadList END',data:{source:source??'unknown'},timestamp:Date.now(),hypothesisId:'A'})}).catch(()=>{});
-      // #endregion
     }
   }, [fetchPositions, t]);
 
   useEffect(() => {
-    void reloadList('mount-effect');
+    void reloadList();
   }, [reloadList]);
 
   useEffect(() => {
     const handler = () => {
-      // #region agent log
-      fetch('http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'abe6cc'},body:JSON.stringify({sessionId:'abe6cc',location:'PositionsListPage.tsx:SESSION_READY handler',message:'SESSION_READY_EVENT received',data:{},timestamp:Date.now(),hypothesisId:'B'})}).catch(()=>{});
-      // #endregion
-      void reloadList('SESSION_READY_EVENT');
+      void reloadList();
     };
     window.addEventListener(SESSION_READY_EVENT, handler);
     return () => window.removeEventListener(SESSION_READY_EVENT, handler);
@@ -761,10 +741,7 @@ export function PositionsListPage() {
   useEffect(() => {
     const handler = () => {
       if (isAnyRebalanceInFlight()) return;
-      // #region agent log
-      fetch('http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'abe6cc'},body:JSON.stringify({sessionId:'abe6cc',location:'PositionsListPage.tsx:ME_SYNCED handler',message:'ME_SYNCED_EVENT received',data:{},timestamp:Date.now(),hypothesisId:'B'})}).catch(()=>{});
-      // #endregion
-      void reloadList('ME_SYNCED_EVENT');
+      void reloadList();
     };
     window.addEventListener(ME_SYNCED_EVENT, handler);
     return () => window.removeEventListener(ME_SYNCED_EVENT, handler);
@@ -816,9 +793,6 @@ export function PositionsListPage() {
     if (staleRows.length === 0) return;
     autoSyncStateRef.current = { chainId, at: now };
     let cancelled = false;
-    // #region agent log
-    fetch('http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'abe6cc'},body:JSON.stringify({sessionId:'abe6cc',location:'PositionsListPage.tsx:auto-sync',message:'auto-sync triggered',data:{staleCount:staleRows.length,chainId},timestamp:Date.now(),hypothesisId:'C'})}).catch(()=>{});
-    // #endregion
     void (async () => {
       await Promise.all(
         staleRows.map(async (row) => {
@@ -831,9 +805,6 @@ export function PositionsListPage() {
       );
       setTimeout(() => {
         if (cancelled) return;
-        // #region agent log
-        fetch('http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'abe6cc'},body:JSON.stringify({sessionId:'abe6cc',location:'PositionsListPage.tsx:auto-sync-refresh',message:'auto-sync delayed refresh',data:{chainId},timestamp:Date.now(),hypothesisId:'C'})}).catch(()=>{});
-        // #endregion
         void fetchPositions()
           .then((list) => {
             if (!cancelled) setPositions(list);
@@ -907,9 +878,6 @@ export function PositionsListPage() {
     }
     tgBootstrapStartedRef.current = true;
     sessionStorage.setItem(TG_POSITIONS_BOOTSTRAP_KEY, "1");
-    // #region agent log
-    fetch('http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'abe6cc'},body:JSON.stringify({sessionId:'abe6cc',location:'PositionsListPage.tsx:tg-bootstrap',message:'TG bootstrap pipeline started',data:{chainId},timestamp:Date.now(),hypothesisId:'D'})}).catch(()=>{});
-    // #endregion
     void runPositionsRefreshPipeline({
       chainId,
       silent: true,

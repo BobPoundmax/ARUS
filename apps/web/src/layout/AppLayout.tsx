@@ -135,18 +135,12 @@ export function AppLayout() {
         const selectedChainId = isSupportedChainId(selectedChainIdRaw, supportedChainIds)
           ? selectedChainIdRaw
           : DEFAULT_CHAIN_ID;
-        // #region agent log
-        fetch('http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'abe6cc'},body:JSON.stringify({sessionId:'abe6cc',location:'AppLayout.tsx:setChainId',message:'setChainId in loadBalance',data:{selectedChainId,selectedChainIdRaw,DEFAULT_CHAIN_ID},timestamp:Date.now(),hypothesisId:'E'})}).catch(()=>{});
-        // #endregion
         setChainId(selectedChainId);
         if (!me.wallet) {
           writeCachedPkWallet(null);
           clearNativeWei();
           setExecutorAddress(null);
           setBalanceState("no_wallet");
-          // #region agent log
-          fetch('http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'abe6cc'},body:JSON.stringify({sessionId:'abe6cc',location:'AppLayout.tsx:loadBalance-noWallet',message:'notifyMeSynced from loadBalance (no wallet)',data:{},timestamp:Date.now(),hypothesisId:'B'})}).catch(()=>{});
-          // #endregion
           notifyMeSynced();
           return;
         }
@@ -156,9 +150,6 @@ export function AppLayout() {
           writeCachedPkWallet(null);
         }
         setExecutorAddress(me.wallet.executorAddress);
-        // #region agent log
-        fetch('http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'abe6cc'},body:JSON.stringify({sessionId:'abe6cc',location:'AppLayout.tsx:loadBalance-wallet',message:'notifyMeSynced from loadBalance (wallet present)',data:{executorAddress:me.wallet.executorAddress.slice(0,10)},timestamp:Date.now(),hypothesisId:'B'})}).catch(()=>{});
-        // #endregion
         notifyMeSynced();
 
         try {
@@ -240,9 +231,6 @@ export function AppLayout() {
   );
 
   useEffect(() => {
-    // #region agent log
-    fetch('http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'abe6cc'},body:JSON.stringify({sessionId:'abe6cc',location:'AppLayout.tsx:mount-loadBalance',message:'loadBalance called from mount effect',data:{},timestamp:Date.now(),hypothesisId:'E'})}).catch(()=>{});
-    // #endregion
     void loadBalance();
   }, [loadBalance]);
 
@@ -256,9 +244,6 @@ export function AppLayout() {
 
   useEffect(() => {
     const handler = () => {
-      // #region agent log
-      fetch('http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a',{method:'POST',headers:{'Content-Type':'application/json','X-Debug-Session-Id':'abe6cc'},body:JSON.stringify({sessionId:'abe6cc',location:'AppLayout.tsx:SESSION_READY handler',message:'SESSION_READY received in AppLayout → loadBalance',data:{},timestamp:Date.now(),hypothesisId:'B'})}).catch(()=>{});
-      // #endregion
       void loadBalance({ forceRefresh: true });
     };
     window.addEventListener(SESSION_READY_EVENT, handler);
