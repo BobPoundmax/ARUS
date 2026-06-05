@@ -1,5 +1,6 @@
 import { and, asc, desc, eq, isNull, lte, or, type InferSelectModel, type SQL } from "drizzle-orm";
 import { privateKeyToAccount } from "viem/accounts";
+import type { Hex } from "viem";
 import { jobs, positionDelegations, positions, wallets } from "../db/schema.js";
 import type { Db } from "../db/client.js";
 import type { Env } from "../lib/env.js";
@@ -16,6 +17,8 @@ import {
   type TailTotalsSource,
 } from "../services/uniswap/rebalanceCalls.js";
 import { parseMintedNpmTokenIdFromReceipt } from "../services/uniswap/mintReceipt.js";
+import { extractMintedNpmTokenId } from "../services/uniswap/mintFromReceipt.js";
+import { readPositionSnapshot } from "../services/uniswap/readPosition.js";
 import {
   computeDistanceOutsideRange,
   parseAutoRebalanceSettings,
@@ -115,6 +118,7 @@ export const workerTickDeps = {
   rotateDelegateTokenId,
   getActiveDelegationForPosition,
   applyRebalanceMintTokenIdUpdate,
+  readPositionSnapshot,
 };
 
 export type RunWorkerTickOptions = {
@@ -839,69 +843,90 @@ async function processOnePendingBatch(
           const lastMintTxHash = batchHashes.length > 0 ? batchHashes[batchHashes.length - 1] : undefined;
           let newTok = workerTickDeps.parseMintedNpmTokenIdFromReceipt(p.chainId, lastReceipt);
           if (newTok === null && lastMintTxHash) {
-            const fallback = await workerTickDeps.applyRebalanceMintTokenIdUpdate(db, env, {
-              positionId: p.id,
-              chainId: p.chainId,
-              oldNftTokenId: oldNftTokenIdAtStart,
-              lastTxHash: lastMintTxHash,
-              executorAddress: recipient,
-            });
-            if (fallback.updated && fallback.newNftTokenId) {
-              newTok = BigInt(fallback.newNftTokenId);
+            try {
+              newTok = await extractMintedNpmTokenId(
+                publicClient,
+                p.chainId,
+                lastMintTxHash as Hex,
+                recipient,
+              );
+            } catch {
+              newTok = null;
             }
           }
-          if (newTok !== null) {
-            mintTokenIdLinked = true;
-            await db
-              .update(positions)
-              .set({ nftTokenId: newTok.toString() })
-              .where(eq(positions.id, p.id));
-            if (useDelegate && delegationRow) {
-              const rot = await workerTickDeps.rotateDelegateTokenId(env, {
-                chainId: p.chainId,
-                delegateAddress: delegationRow.delegateAddress as `0x${string}`,
-                onChainDelegationId: BigInt(delegationRow.onChainDelegationId),
-                newTokenId: newTok,
-              });
-              for (let i = 0; i < rot.txHashes.length; i += 1) {
-                const hash = rot.txHashes[i]!;
-                const receipt = rot.receipts[i];
-                if (receipt) delegateGasReceipts.push({ hash, receipt });
-              }
-              await db
-                .update(positionDelegations)
-                .set({ nftTokenId: newTok.toString() })
-                .where(eq(positionDelegations.id, delegationRow.id));
+          if (newTok === null) {
+            throw new Error("rebalance_mint_token_id_unparsed");
+          }
+
+          const mintSnap = await workerTickDeps.readPositionSnapshot(publicClient, p.chainId, newTok);
+          const mintLiquidityOnChain = BigInt(mintSnap.liquidity);
+          if (mintLiquidityOnChain === 0n) {
+            throw new Error("rebalance_mint_zero_liquidity");
+          }
+
+          mintTokenIdLinked = true;
+          await db
+            .update(positions)
+            .set({ nftTokenId: newTok.toString() })
+            .where(eq(positions.id, p.id));
+          if (useDelegate && delegationRow) {
+            const rot = await workerTickDeps.rotateDelegateTokenId(env, {
+              chainId: p.chainId,
+              delegateAddress: delegationRow.delegateAddress as `0x${string}`,
+              onChainDelegationId: BigInt(delegationRow.onChainDelegationId),
+              newTokenId: newTok,
+            });
+            for (let i = 0; i < rot.txHashes.length; i += 1) {
+              const hash = rot.txHashes[i]!;
+              const receipt = rot.receipts[i];
+              if (receipt) delegateGasReceipts.push({ hash, receipt });
             }
-            const [pAfterMint] = await db
+            await db
+              .update(positionDelegations)
+              .set({ nftTokenId: newTok.toString() })
+              .where(eq(positionDelegations.id, delegationRow.id));
+          }
+          const [pAfterMint] = await db
+            .select()
+            .from(positions)
+            .where(eq(positions.id, p.id))
+            .limit(1);
+          if (pAfterMint) {
+            await workerTickDeps.syncPositionFromChain(db, env, pAfterMint, {
+              skipExternalFeeCheck: true,
+            });
+            const [pSynced] = await db
               .select()
               .from(positions)
               .where(eq(positions.id, p.id))
               .limit(1);
-            if (pAfterMint) {
-              await workerTickDeps.syncPositionFromChain(db, env, pAfterMint);
-              const [pSynced] = await db
-                .select()
-                .from(positions)
-                .where(eq(positions.id, p.id))
-                .limit(1);
-              if (pSynced && pSynced.nftTokenId !== oldNftTokenIdAtStart) {
-                const autoRecord =
-                  pSynced.automation && typeof pSynced.automation === "object"
-                    ? (pSynced.automation as Record<string, unknown>)
-                    : {};
-                const rolled = ensureSegmentRolloverAfterRecoveryMint({
-                  automation: autoRecord,
-                  chainId: p.chainId,
-                  oldNftTokenId: oldNftTokenIdAtStart,
-                  newNftTokenId: pSynced.nftTokenId,
-                });
-                if (rolled !== autoRecord) {
-                  await db
-                    .update(positions)
-                    .set({ automation: rolled })
-                    .where(eq(positions.id, p.id));
-                }
+            if (pSynced && pSynced.nftTokenId !== oldNftTokenIdAtStart) {
+              const autoRecord =
+                pSynced.automation && typeof pSynced.automation === "object"
+                  ? (pSynced.automation as Record<string, unknown>)
+                  : {};
+              const rolled = ensureSegmentRolloverAfterRecoveryMint({
+                automation: autoRecord,
+                chainId: p.chainId,
+                oldNftTokenId: oldNftTokenIdAtStart,
+                newNftTokenId: pSynced.nftTokenId,
+              });
+              if (rolled !== autoRecord) {
+                await db
+                  .update(positions)
+                  .set({ automation: rolled })
+                  .where(eq(positions.id, p.id));
+              }
+              if (
+                isRecoveryJob &&
+                exitProceeds &&
+                isRecoveryMintUnderdeployedForAutomation(
+                  pSynced.automation,
+                  exitProceeds,
+                  mintLiquidityOnChain,
+                )
+              ) {
+                throw new Error("recovery_mint_underdeployed");
               }
             }
           }
@@ -909,37 +934,6 @@ async function processOnePendingBatch(
 
         if (built.endsWithMint && !mintTokenIdLinked) {
           throw new Error("rebalance_mint_token_id_unparsed");
-        }
-
-        if (built.endsWithMint) {
-          let [pMintVerify] = await db
-            .select()
-            .from(positions)
-            .where(eq(positions.id, p.id))
-            .limit(1);
-          if (pMintVerify) {
-            await workerTickDeps.syncPositionFromChain(db, env, pMintVerify, { skipExternalFeeCheck: true });
-            [pMintVerify] = await db
-              .select()
-              .from(positions)
-              .where(eq(positions.id, p.id))
-              .limit(1);
-          }
-          if (pMintVerify?.nftTokenId === oldNftTokenIdAtStart) {
-            throw new Error("rebalance_mint_token_id_unlinked");
-          }
-          const verifySync = syncSnapshotFromPosition(pMintVerify?.automation);
-          const mintLiquidity = liquidityBigIntFromSyncSnapshot(verifySync);
-          if (mintLiquidity === 0n) {
-            throw new Error("rebalance_mint_zero_liquidity");
-          }
-          if (
-            isRecoveryJob &&
-            exitProceeds &&
-            isRecoveryMintUnderdeployedForAutomation(pMintVerify?.automation, exitProceeds, mintLiquidity)
-          ) {
-            throw new Error("recovery_mint_underdeployed");
-          }
         }
 
         if (useDelegate && delegationRow && delegateGasReceipts.length > 0 && delegateGasRate) {

@@ -15,6 +15,7 @@ import {
   closeAndOpenSegment,
   mergeAutomationOnPatch,
   parseChain,
+  pruneFailedRebalanceZeroSegments,
   recomputeCorruptedSegmentFees,
   serializeChain,
   stampActiveSegmentExitInterimMetrics,
@@ -412,4 +413,98 @@ test("mergeAutomationOnPatch clamps bufferTicks when inside-buffer enabled", () 
   });
   const auto = merged.autoRebalance as { bufferTicks: number };
   assert.equal(auto.bufferTicks, 12);
+});
+
+test("applyPerformanceAfterSync: zero-liquidity mint must not append chain segment (debug repro)", () => {
+  const { previousSyncSnapshot } = makeCloseOpenSnapshots();
+  const zeroMintSync = {
+    ...previousSyncSnapshot,
+    amount0: "0",
+    amount1: "0",
+    liquidity: "0",
+    uncollectedFees0: "0",
+    uncollectedFees1: "0",
+  };
+  const automation = {
+    ...baseAutomation(previousSyncSnapshot),
+    syncSnapshot: zeroMintSync,
+    rebalanceInFlight: true,
+    recoveryPending: true,
+  };
+  const beforeCount = parseChain(automation.positionChain)?.segments.length ?? 0;
+
+  const out = applyPerformanceAfterSync({
+    automation,
+    chainId: CHAIN_ID,
+    nftTokenId: "200",
+    syncedAt: "2025-01-02T00:00:00.000Z",
+    previousSyncSnapshot,
+    tokenMeta: meta,
+  });
+
+  const afterCount = parseChain(out.positionChain)?.segments.length ?? 0;
+  assert.equal(
+    afterCount,
+    beforeCount,
+    "zero-liquidity mint sync must not create fake chain history segments",
+  );
+});
+
+test("pruneFailedRebalanceZeroSegments removes closed $0 rebalance segments", () => {
+  const { previousSyncSnapshot } = makeCloseOpenSnapshots();
+  const automation = baseAutomation(previousSyncSnapshot);
+  const chain = parseChain(automation.positionChain)!;
+  const segments = [
+    ...chain.segments.map((s) => ({
+      ...s,
+      endedAt: "2025-01-02T00:00:00.000Z",
+      endUsd: { num: "9903", den: "100" },
+      closeReason: "rebalance" as const,
+    })),
+    {
+      nftTokenId: "201",
+      startedAt: "2025-01-02T00:00:01.000Z",
+      endedAt: "2025-01-02T00:00:02.000Z",
+      startUsd: { num: "0", den: "1" },
+      endUsd: { num: "0", den: "1" },
+      feesEarnedUsd: null,
+      ilPctAtClose: null,
+      valueChangePctAtClose: null,
+      principalChangePctAtClose: null,
+      netBalanceChangePctAtClose: null,
+      closeSyncSnapshot: null,
+      feeReturnPct: null,
+      feeApr: null,
+      closeReason: "rebalance" as const,
+      hiddenByUserAt: null,
+    },
+    {
+      nftTokenId: "202",
+      startedAt: "2025-01-02T00:00:02.000Z",
+      endedAt: null,
+      startUsd: { num: "0", den: "1" },
+      endUsd: null,
+      feesEarnedUsd: null,
+      ilPctAtClose: null,
+      valueChangePctAtClose: null,
+      principalChangePctAtClose: null,
+      netBalanceChangePctAtClose: null,
+      closeSyncSnapshot: null,
+      feeReturnPct: null,
+      feeApr: null,
+      closeReason: null,
+      hiddenByUserAt: null,
+    },
+  ];
+  const withJunk = {
+    ...automation,
+    positionChain: serializeChain({ ...chain, segments }),
+  };
+  const pruned = pruneFailedRebalanceZeroSegments(withJunk);
+  const prunedChain = parseChain(pruned.positionChain);
+  assert.ok(prunedChain);
+  assert.equal(prunedChain.segments.length, 2);
+  assert.ok(prunedChain.segments.some((s) => s.nftTokenId === "100"));
+  assert.ok(prunedChain.segments.some((s) => s.nftTokenId === "202"));
+  assert.ok(!prunedChain.segments.some((s) => s.nftTokenId === "201"));
 });

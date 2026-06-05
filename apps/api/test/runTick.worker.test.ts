@@ -52,6 +52,28 @@ function syncMockWithMintedLiquidity(db: ReturnType<typeof createTickMemoryDb>) 
   };
 }
 
+function mockFundedMintPositionSnapshot() {
+  return async (_client: unknown, _chainId: number, _tokenId: bigint) => ({
+    token0: "0x4200000000000000000000000000000000000006",
+    token1: "0x833589fCD6eDb6E08f4c7C32D4f71b54bdA02913",
+    fee: 3000,
+    tickLower: -887220,
+    tickUpper: 887220,
+    liquidity: "1000",
+    tokensOwed0: "0",
+    tokensOwed1: "0",
+    uncollectedFees0: "0",
+    uncollectedFees1: "0",
+    sqrtPriceX96: "79228162514264337593543950336",
+    poolTick: 0,
+    tickSpacing: 60,
+    poolLiquidity: "1000000",
+    amount0: "100",
+    amount1: "200",
+    poolAddress: "0x0000000000000000000000000000000000000003",
+  });
+}
+
 test("hasPendingSyncForPosition reflects pending sync jobs", async () => {
   const db = {
     select() {
@@ -851,6 +873,7 @@ test("runWorkerTick: tail-stage rebalance not cancelled when trigger zone cleare
   };
   workerTickDeps.readWalletTokenBalances = async () => ({ balance0: 100n, balance1: 200n });
   workerTickDeps.parseMintedNpmTokenIdFromReceipt = () => 42n;
+  workerTickDeps.readPositionSnapshot = mockFundedMintPositionSnapshot();
   workerTickDeps.resolveTxFees = async () => ({});
   workerTickDeps.getPublicClient = () =>
     ({
@@ -942,7 +965,7 @@ test("runWorkerTick: sync auto-rebalance enqueue marks rebalanceInFlight", async
   }
 });
 
-test("runWorkerTick: tail mint uses postRebalanceMint fallback when receipt parse fails", async () => {
+test("runWorkerTick: tail mint verifies on-chain liquidity before linking nftTokenId", async () => {
   const automation = {
     autoRebalance: { ...baseAuto, bufferInsideEnabled: true },
     syncSnapshot: {
@@ -1016,11 +1039,8 @@ test("runWorkerTick: tail mint uses postRebalanceMint fallback when receipt pars
     endsWithMint: true,
   });
   workerTickDeps.readWalletTokenBalances = async () => ({ balance0: 100n, balance1: 200n });
-  workerTickDeps.parseMintedNpmTokenIdFromReceipt = () => null;
-  workerTickDeps.applyRebalanceMintTokenIdUpdate = async () => ({
-    updated: true,
-    newNftTokenId: "42",
-  });
+  workerTickDeps.parseMintedNpmTokenIdFromReceipt = () => 42n;
+  workerTickDeps.readPositionSnapshot = mockFundedMintPositionSnapshot();
   workerTickDeps.resolveTxFees = async () => ({});
   workerTickDeps.getPublicClient = () =>
     ({
@@ -1038,6 +1058,8 @@ test("runWorkerTick: tail mint uses postRebalanceMint fallback when receipt pars
     });
     const j = db._state.jobs.find((x) => x.id === JOB_REBAL);
     assert.equal(j!.status, "completed");
+    const pos = db._state.positions.find((x) => x.id === PID1);
+    assert.equal(pos!.nftTokenId, "42");
   } finally {
     Object.assign(workerTickDeps, prev);
   }

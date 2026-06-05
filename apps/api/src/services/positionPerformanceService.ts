@@ -29,6 +29,7 @@ import { getAddress } from "viem";
 import { getTokens } from "./registry.js";
 import { isRebalanceInFlightAutomation } from "./rebalance/rebalanceInFlight.js";
 import { parseAutoRebalanceSettings } from "./uniswap/autoRebalance.js";
+import { liquidityBigIntFromSyncSnapshot } from "./uniswap/rebalanceCalls.js";
 
 export type PerformanceDto = ComputedPerformance;
 
@@ -261,6 +262,27 @@ function hasPositiveSegmentStartUsd(startUsd: UsdRational | null): boolean {
   return n !== null && n > 0;
 }
 
+/** True when sync snapshot reflects a funded position (not a failed empty mint). */
+function syncSnapshotRepresentsFundedPosition(
+  syncRecord: Record<string, unknown>,
+  tokenMeta?: TokenMeta | null,
+  chainId?: number,
+): boolean {
+  if (liquidityBigIntFromSyncSnapshot(syncRecord) > 0n) return true;
+  const meta =
+    tokenMeta ?? (chainId != null ? getTokenMetaForSync(chainId, syncRecord) : null);
+  if (meta) {
+    const principal = principalUsdFromSync(syncAmountsFromRecord(syncRecord), meta);
+    const n = usdRationalToNumber(principal);
+    if (n !== null && n >= 0.01) return true;
+  }
+  const amount0 = syncRecord.amount0;
+  const amount1 = syncRecord.amount1;
+  if (typeof amount0 === "string" && amount0 !== "0" && amount0.length > 0) return true;
+  if (typeof amount1 === "string" && amount1 !== "0" && amount1.length > 0) return true;
+  return false;
+}
+
 function segmentMetricsAtClose(params: {
   sync: ReturnType<typeof syncAmountsFromRecord>;
   meta: TokenMeta;
@@ -469,6 +491,10 @@ export function ensureSegmentRolloverAfterRecoveryMint(params: {
   nowIso?: string;
 }): Record<string, unknown> {
   if (params.oldNftTokenId === params.newNftTokenId) return params.automation;
+  const openSync = asRecord(params.automation.syncSnapshot);
+  if (openSync && !syncSnapshotRepresentsFundedPosition(openSync, undefined, params.chainId)) {
+    return params.automation;
+  }
   const chain = parseChain(params.automation.positionChain);
   if (!chain) return params.automation;
   const active = chain.segments.find((s) => s.endedAt === null);
@@ -610,10 +636,12 @@ export function applyPerformanceAfterSync(params: {
 
   const chain = parseChain(automation.positionChain);
   const prevNft = chain?.segments.find((s) => s.endedAt === null)?.nftTokenId;
+  const openFunded = syncSnapshotRepresentsFundedPosition(syncRecord, meta);
   if (
     chain &&
     prevNft &&
     prevNft !== params.nftTokenId &&
+    openFunded &&
     parseBaseline(automation.performanceBaseline)
   ) {
     const pendingReason = params.automation.pendingRebalanceCloseReason;
@@ -774,6 +802,30 @@ export function recomputeCorruptedSegmentFees(
       }),
     },
     fixedCount,
+  };
+}
+
+/** Drop closed rebalance segments with ~$0 start/end (failed empty mint retries). */
+export function pruneFailedRebalanceZeroSegments(
+  automation: Record<string, unknown>,
+): Record<string, unknown> {
+  const chain = parseChain(automation.positionChain);
+  if (!chain) return automation;
+
+  const segments = chain.segments.filter((seg) => {
+    if (seg.endedAt === null) return true;
+    if (seg.closeReason !== "rebalance" && seg.closeReason !== "manual_rebalance") return true;
+    const startN = usdRationalToNumber(seg.startUsd);
+    const endN = usdRationalToNumber(seg.endUsd);
+    const zeroStart = startN === null || startN < 0.01;
+    const zeroEnd = endN === null || endN < 0.01;
+    return !(zeroStart && zeroEnd);
+  });
+
+  if (segments.length === chain.segments.length) return automation;
+  return {
+    ...automation,
+    positionChain: serializeChain({ ...chain, segments }),
   };
 }
 

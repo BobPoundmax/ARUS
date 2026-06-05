@@ -7,7 +7,7 @@ import {
   applyExternalCollectFeeIfNeeded,
   applyFeeBillingWatermarkOnly,
 } from "../../billing/platformFee.js";
-import { applyPerformanceAfterSync, stampActiveSegmentExitInterimMetrics } from "../positionPerformanceService.js";
+import { applyPerformanceAfterSync, stampActiveSegmentExitInterimMetrics, pruneFailedRebalanceZeroSegments } from "../positionPerformanceService.js";
 import { isAutoRebalanceConfigValid, parseAutoRebalanceSettings } from "./autoRebalance.js";
 import { isBurnedPositionReadError } from "./positionStatus.js";
 import { readPositionSnapshot } from "./readPosition.js";
@@ -137,6 +137,7 @@ export async function syncPositionFromChain(
       chainId: row.chainId,
       nowIso: syncedAt,
     });
+    automation = pruneFailedRebalanceZeroSegments(automation);
   }
   const chainLiquidity = BigInt(snap.liquidity);
   const statusLower = row.status.trim().toLowerCase();
