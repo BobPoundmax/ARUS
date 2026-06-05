@@ -91,6 +91,54 @@ type MintedPositionRow = {
   automation?: Record<string, unknown> | null;
 };
 
+type DiscoverMintResponse = {
+  mintedNftTokenId?: string | null;
+  importedPositionId?: string | null;
+  positionsInserted?: number;
+  positionsReopened?: number;
+};
+
+const MINT_DISCOVER_RETRY_DELAYS_MS = [1000, 1500, 2000, 2500, 3000, 3000, 3000, 3000, 3000, 3000, 3000, 3000];
+
+async function fetchPositionById(positionId: string): Promise<MintedPositionRow | null> {
+  const res = await apiFetch(`/positions/${positionId}`);
+  if (!res.ok) return null;
+  const data = (await res.json()) as { position?: MintedPositionRow };
+  return data.position ?? null;
+}
+
+async function importMintedPositionWithRetry(params: {
+  chainId: number;
+  address: string;
+  lastMintTxHash: string;
+  nftTokenIdsBefore: Set<string>;
+}): Promise<MintedPositionRow | null> {
+  for (let attempt = 0; attempt < MINT_DISCOVER_RETRY_DELAYS_MS.length; attempt += 1) {
+    if (attempt > 0) {
+      await new Promise((resolve) => setTimeout(resolve, MINT_DISCOVER_RETRY_DELAYS_MS[attempt]));
+    }
+    const disc = await apiFetch("/positions/discover", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        chainId: params.chainId,
+        address: params.address,
+        lastMintTxHash: params.lastMintTxHash,
+        fastMintImport: true,
+      }),
+    });
+    if (!disc.ok) continue;
+    const data = (await disc.json()) as DiscoverMintResponse;
+    if (data.importedPositionId) {
+      const imported = await fetchPositionById(data.importedPositionId);
+      if (imported) return imported;
+    }
+    const fallback = await findNewlyDiscoveredPosition(params.chainId, params.nftTokenIdsBefore);
+    if (fallback) return fallback;
+  }
+  return null;
+}
+
 function parseAutomationSettingsDraft(
   bufferTicksRaw: string,
   reinvestThresholdRaw: string,
@@ -296,6 +344,7 @@ export function PositionNewPage() {
   const navigate = useNavigate();
 
   const [busy, setBusy] = useState(false);
+  const [submitPhase, setSubmitPhase] = useState<"confirming" | "importing" | "saving" | null>(null);
   const [actionMsg, setActionMsg] = useState<string | null>(null);
 
   const [meChainId, setMeChainId] = useState<number>(8453);
@@ -1058,8 +1107,17 @@ export function PositionNewPage() {
     [bufferTicks, reinvestThresholdPct],
   );
 
+  const mintButtonLabel = useMemo(() => {
+    if (!busy) return "Mint";
+    if (submitPhase === "confirming") return t("positions.new.submitConfirming");
+    if (submitPhase === "importing") return t("positions.new.submitImporting");
+    if (submitPhase === "saving") return t("positions.new.submitSaving");
+    return t("positions.new.submitWorking");
+  }, [busy, submitPhase, t]);
+
   async function submit() {
     setBusy(true);
+    setSubmitPhase(null);
     setActionMsg(null);
     try {
       if (!executorAddress) {
@@ -1101,7 +1159,7 @@ export function PositionNewPage() {
         weiA = autoSwap.plannedWeiA;
         weiB = autoSwap.plannedWeiB;
       } else {
-        await refreshPairBalances({ maxAttempts: 3, intervalMs: 500 });
+        await refreshPairBalances({ maxAttempts: 2, intervalMs: 300 });
         const parsedA = parseDecimalToWei(amountADesired, tokenAInfo.decimals);
         const parsedB = parseDecimalToWei(amountBDesired, tokenBInfo.decimals);
         if (parsedA === null || parsedB === null) {
@@ -1152,36 +1210,35 @@ export function PositionNewPage() {
             calls: Array<{ chainId: number; to: string; data: string; value: string }>;
           };
 
+      setSubmitPhase("confirming");
+      setActionMsg(t("positions.new.submitConfirming"));
       const txHashes = await runPlanCalls(plan);
 
-      await new Promise((r) => setTimeout(r, 10_000));
-
       const lastMintTxHash = txHashes.length > 0 ? txHashes[txHashes.length - 1] : undefined;
-      const disc = await apiFetch("/positions/discover", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          chainId: meChainId,
-          address: executorAddress,
-          ...(lastMintTxHash ? { lastMintTxHash } : {}),
-        }),
-      });
-      if (!disc.ok) {
-        setActionMsg(
-          `${txHashes[txHashes.length - 1] ?? ""} — minted, but discover failed: ${await readApiErrorBody(disc)}`,
-        );
+      if (!lastMintTxHash) {
+        setActionMsg(t("positions.new.importPositionFailed"));
+        navigate("/positions");
         return;
       }
 
-      const newPosition = await findNewlyDiscoveredPosition(meChainId, nftTokenIdsBefore);
+      setSubmitPhase("importing");
+      setActionMsg(t("positions.new.submitImporting"));
+      const newPosition = await importMintedPositionWithRetry({
+        chainId: meChainId,
+        address: executorAddress,
+        lastMintTxHash,
+        nftTokenIdsBefore,
+      });
       if (!newPosition) {
         setActionMsg(
-          `${t("positions.detail.txSent")}: ${txHashes[txHashes.length - 1] ?? "unknown"} — ${t("positions.new.automationSettingsSaveFailed")}`,
+          `${t("positions.detail.txSent")}: ${lastMintTxHash} — ${t("positions.new.importPositionFailed")}`,
         );
         navigate("/positions");
         return;
       }
 
+      setSubmitPhase("saving");
+      setActionMsg(t("positions.new.submitSaving"));
       const suggested = resolveSuggestedAutoRebalanceTicks(newPosition.automation);
       try {
         await persistMintAutomationSettings(newPosition, {
@@ -1200,9 +1257,10 @@ export function PositionNewPage() {
         return;
       }
 
-      setActionMsg(`${t("positions.detail.txSent")}: ${txHashes[txHashes.length - 1] ?? "unknown"}`);
+      setActionMsg(`${t("positions.detail.txSent")}: ${lastMintTxHash}`);
       navigate("/positions");
     } finally {
+      setSubmitPhase(null);
       setBusy(false);
     }
   }
@@ -1565,7 +1623,7 @@ export function PositionNewPage() {
           disabled={!canSubmit}
           onClick={() => void submit()}
         >
-          {busy ? "Working..." : "Mint"}
+          {mintButtonLabel}
         </button>
         {actionMsg ? <p className="muted">{actionMsg}</p> : null}
       </div>

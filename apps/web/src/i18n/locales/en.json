@@ -288,7 +288,12 @@
       "bufferInsideEnabled": "Buffer inside",
       "reinvestEnabled": "Reinvest fees into position",
       "reinvestThresholdPct": "Reinvest threshold (% of position)",
-      "automationSettingsSaveFailed": "mint succeeded, but automation settings could not be saved"
+      "automationSettingsSaveFailed": "mint succeeded, but automation settings could not be saved",
+      "submitWorking": "Working...",
+      "submitConfirming": "Confirming transaction...",
+      "submitImporting": "Importing position...",
+      "submitSaving": "Saving automation settings...",
+      "importPositionFailed": "mint succeeded, but the position could not be imported yet — check the positions list"
     },
     "detail": {
       "title": "Position",

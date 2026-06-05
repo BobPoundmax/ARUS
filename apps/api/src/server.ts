@@ -109,6 +109,7 @@ import {
   encodeMintCalldata,
 } from "./services/uniswap/calldata.js";
 import { discoverNpmTokenIds } from "./services/uniswap/discover.js";
+import { importFreshMintPosition } from "./services/uniswap/importFreshMint.js";
 import { extractMintedNpmTokenId } from "./services/uniswap/mintFromReceipt.js";
 import {
   collectKnownChainNftTokenIds,
@@ -831,6 +832,7 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
       chainId: z.number(),
       address: z.string(),
       lastMintTxHash: z.string().regex(/^0x[a-fA-F0-9]{64}$/).optional(),
+      fastMintImport: z.boolean().optional(),
     })
     .safeParse(req.body);
   if (!body.success) return reply.status(400).send({ error: "invalid_body" });
@@ -849,6 +851,37 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
   }
   const client = getPublicClient(body.data.chainId, env);
   const addr = body.data.address as `0x${string}`;
+
+  if (body.data.fastMintImport && body.data.lastMintTxHash) {
+    try {
+      const fast = await importFreshMintPosition({
+        db,
+        client,
+        userId: req.userId!,
+        chainId: body.data.chainId,
+        executorAddress: addr,
+        lastMintTxHash: body.data.lastMintTxHash as Hex,
+      });
+      const balance = await client.getBalance({ address: addr });
+      return {
+        address: body.data.address,
+        nativeWei: balance.toString(),
+        positionsFound: fast.mintedNftTokenId ? 1 : 0,
+        positionsInserted: fast.positionsInserted,
+        positionsReopened: fast.positionsReopened,
+        positionsReassigned: 0,
+        positionsReconciled: 0,
+        nftTokenIds: fast.mintedNftTokenId ? [fast.mintedNftTokenId] : [],
+        mintedNftTokenId: fast.mintedNftTokenId,
+        importedPositionId: fast.importedPositionId,
+        fastMintImport: true,
+      };
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      return reply.status(502).send({ error: "fast_mint_import_failed", detail: msg });
+    }
+  }
+
   const balance = await client.getBalance({ address: addr });
   let mintedTokenId: bigint | null = null;
   if (body.data.lastMintTxHash) {
@@ -875,6 +908,7 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
   let reopened = 0;
   let reassigned = 0;
   let reconciled = 0;
+  let importedPositionId: string | null = null;
   const ownedTokenIds = new Set(tokenIds.map((t) => t.toString()));
   const existingRows = await db
     .select({
@@ -971,6 +1005,7 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
   }
   for (const tid of tokenIds) {
     const nftTokenId = tid.toString();
+    const isFreshMint = mintedTokenIdStr !== null && nftTokenId === mintedTokenIdStr;
     const existing = await db
       .select({ id: positions.id, status: positions.status, automation: positions.automation })
       .from(positions)
@@ -1010,7 +1045,11 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
             .set({ status: "active", automation })
             .where(eq(positions.id, row.id));
           reopened += 1;
+          if (isFreshMint) importedPositionId = row.id;
         }
+      }
+      if (isFreshMint && importedPositionId === null && st !== "archived" && st !== "closed" && st !== "inactive") {
+        importedPositionId = row.id;
       }
       continue;
     }
@@ -1062,7 +1101,6 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
       continue;
     }
 
-    const isFreshMint = mintedTokenIdStr !== null && nftTokenId === mintedTokenIdStr;
     let snapshot: PositionOnchainSnapshot | null = null;
     try {
       snapshot = await readPositionSnapshot(client, body.data.chainId, tid);
@@ -1096,14 +1134,18 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
         },
       };
     }
-    await db.insert(positions).values({
-      userId: req.userId!,
-      chainId: body.data.chainId,
-      nftTokenId,
-      label: "",
-      ...(automation ? { automation } : {}),
-    });
+    const [insertedRow] = await db
+      .insert(positions)
+      .values({
+        userId: req.userId!,
+        chainId: body.data.chainId,
+        nftTokenId,
+        label: "",
+        ...(automation ? { automation } : {}),
+      })
+      .returning({ id: positions.id });
     inserted += 1;
+    if (isFreshMint && insertedRow) importedPositionId = insertedRow.id;
   }
   return {
     address: body.data.address,
@@ -1114,6 +1156,8 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
     positionsReassigned: reassigned,
     positionsReconciled: reconciled,
     nftTokenIds: tokenIds.map((t) => t.toString()),
+    mintedNftTokenId: mintedTokenIdStr,
+    importedPositionId,
   };
 });
 

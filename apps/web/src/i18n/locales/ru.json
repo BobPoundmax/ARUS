@@ -288,7 +288,12 @@
       "bufferInsideEnabled": "Буфер инсайд",
       "reinvestEnabled": "Реинвест комиссий в позицию",
       "reinvestThresholdPct": "Порог реинвеста (% от позиции)",
-      "automationSettingsSaveFailed": "mint выполнен, но не удалось сохранить настройки автоматизации"
+      "automationSettingsSaveFailed": "mint выполнен, но не удалось сохранить настройки автоматизации",
+      "submitWorking": "Выполняется...",
+      "submitConfirming": "Подтверждение транзакции...",
+      "submitImporting": "Импорт позиции...",
+      "submitSaving": "Сохранение настроек автоматизации...",
+      "importPositionFailed": "mint выполнен, но позицию пока не удалось импортировать — проверьте список позиций"
     },
     "detail": {
       "title": "Позиция",
