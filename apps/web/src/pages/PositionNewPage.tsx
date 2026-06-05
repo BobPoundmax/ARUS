@@ -8,13 +8,16 @@ import {
   type RegistryToken,
 } from "../hooks/useRegistry";
 import {
+  clampAutoRebalanceBufferSettings,
   getAmountsForLiquidity,
   getLiquidityForAmounts,
   getSqrtRatioAtTick,
   MAX_TICK,
   MIN_TICK,
+  resolveSuggestedAutoRebalanceTicks,
 } from "@arus/domain";
 import { apiFetch, ME_SYNCED_EVENT, readApiErrorBody, SESSION_READY_EVENT } from "../lib/api";
+import { buildNextAutomation } from "../lib/positionAutomation";
 import { sendWcTransactionBatchAndWait } from "../lib/walletconnect";
 
 const UINT256_MAX = (1n << 256n) - 1n;
@@ -81,6 +84,84 @@ type BalancesApi = {
   balance0: string;
   balance1: string;
 };
+
+type MintedPositionRow = {
+  id: string;
+  nftTokenId: string;
+  automation?: Record<string, unknown> | null;
+};
+
+function parseAutomationSettingsDraft(
+  bufferTicksRaw: string,
+  reinvestThresholdRaw: string,
+): { ok: true; bufferTicks: number; reinvestThresholdPct: number } | { ok: false } {
+  const rawBuffer = bufferTicksRaw.trim();
+  const rawReinvestThreshold = reinvestThresholdRaw.trim();
+  const parsedBuffer = Number(rawBuffer);
+  const parsedReinvestThreshold = Number(rawReinvestThreshold);
+  const isNonNegativeInt = (value: number, raw: string) =>
+    raw.length > 0 && Number.isInteger(value) && value >= 0;
+  const isThresholdInt = (value: number, raw: string) =>
+    raw.length > 0 && Number.isInteger(value) && value >= 1 && value <= 100;
+  if (!isNonNegativeInt(parsedBuffer, rawBuffer) || !isThresholdInt(parsedReinvestThreshold, rawReinvestThreshold)) {
+    return { ok: false };
+  }
+  return {
+    ok: true,
+    bufferTicks: parsedBuffer,
+    reinvestThresholdPct: parsedReinvestThreshold,
+  };
+}
+
+async function fetchPositionNftTokenIds(chainId: number): Promise<Set<string>> {
+  const res = await apiFetch(`/positions?chainId=${chainId}`);
+  if (!res.ok) return new Set();
+  const data = (await res.json()) as { positions?: Array<{ nftTokenId: string }> };
+  return new Set((data.positions ?? []).map((p) => p.nftTokenId));
+}
+
+async function findNewlyDiscoveredPosition(
+  chainId: number,
+  nftTokenIdsBefore: Set<string>,
+): Promise<MintedPositionRow | null> {
+  const res = await apiFetch(`/positions?chainId=${chainId}`);
+  if (!res.ok) return null;
+  const data = (await res.json()) as { positions?: MintedPositionRow[] };
+  return (data.positions ?? []).find((p) => !nftTokenIdsBefore.has(p.nftTokenId)) ?? null;
+}
+
+async function persistMintAutomationSettings(
+  position: MintedPositionRow,
+  settings: {
+    bufferTicks: number;
+    bufferInsideEnabled: boolean;
+    reinvestEnabled: boolean;
+    reinvestThresholdPct: number;
+    ticksBelowPrice: number;
+    ticksAbovePrice: number;
+  },
+): Promise<void> {
+  const clamped = clampAutoRebalanceBufferSettings({
+    bufferTicks: settings.bufferTicks,
+    bufferInsideEnabled: settings.bufferInsideEnabled,
+    ticksBelowPrice: settings.ticksBelowPrice,
+    ticksAbovePrice: settings.ticksAbovePrice,
+  });
+  const nextAutomation = buildNextAutomation(position.automation, {
+    bufferTicks: clamped.bufferTicks,
+    bufferInsideEnabled: settings.bufferInsideEnabled,
+    reinvestEnabled: settings.reinvestEnabled,
+    reinvestThresholdPct: settings.reinvestThresholdPct,
+  });
+  const res = await apiFetch(`/positions/${position.id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ automation: nextAutomation }),
+  });
+  if (!res.ok) {
+    throw new Error(await readApiErrorBody(res));
+  }
+}
 
 function mapSortedBalancesToAB(
   tokenA: RegistryToken,
@@ -232,6 +313,11 @@ export function PositionNewPage() {
 
   const [offsetDown, setOffsetDown] = useState(300);
   const [offsetUp, setOffsetUp] = useState(300);
+
+  const [bufferTicks, setBufferTicks] = useState("25");
+  const [bufferInsideEnabled, setBufferInsideEnabled] = useState(true);
+  const [reinvestEnabled, setReinvestEnabled] = useState(false);
+  const [reinvestThresholdPct, setReinvestThresholdPct] = useState("1");
 
   const [poolState, setPoolState] = useState<PoolStateApi | null>(null);
   const [poolStateLoading, setPoolStateLoading] = useState(false);
@@ -967,6 +1053,11 @@ export function PositionNewPage() {
     }
   }
 
+  const parsedAutomationSettings = useMemo(
+    () => parseAutomationSettingsDraft(bufferTicks, reinvestThresholdPct),
+    [bufferTicks, reinvestThresholdPct],
+  );
+
   async function submit() {
     setBusy(true);
     setActionMsg(null);
@@ -987,6 +1078,12 @@ export function PositionNewPage() {
         setActionMsg(poolStateError ?? t("positions.new.poolStateError"));
         return;
       }
+      if (!parsedAutomationSettings.ok) {
+        setActionMsg(t("positions.list.autoSettingsInvalid"));
+        return;
+      }
+
+      const nftTokenIdsBefore = await fetchPositionNftTokenIds(meChainId);
 
       let weiA: bigint;
       let weiB: bigint;
@@ -1075,6 +1172,34 @@ export function PositionNewPage() {
         );
         return;
       }
+
+      const newPosition = await findNewlyDiscoveredPosition(meChainId, nftTokenIdsBefore);
+      if (!newPosition) {
+        setActionMsg(
+          `${t("positions.detail.txSent")}: ${txHashes[txHashes.length - 1] ?? "unknown"} — ${t("positions.new.automationSettingsSaveFailed")}`,
+        );
+        navigate("/positions");
+        return;
+      }
+
+      const suggested = resolveSuggestedAutoRebalanceTicks(newPosition.automation);
+      try {
+        await persistMintAutomationSettings(newPosition, {
+          bufferTicks: parsedAutomationSettings.bufferTicks,
+          bufferInsideEnabled,
+          reinvestEnabled,
+          reinvestThresholdPct: parsedAutomationSettings.reinvestThresholdPct,
+          ticksBelowPrice: suggested.ticksBelowPrice,
+          ticksAbovePrice: suggested.ticksAbovePrice,
+        });
+      } catch (e) {
+        setActionMsg(
+          `${t("positions.detail.txSent")}: ${txHashes[txHashes.length - 1] ?? "unknown"} — ${e instanceof Error ? e.message : String(e)}`,
+        );
+        navigate("/positions");
+        return;
+      }
+
       setActionMsg(`${t("positions.detail.txSent")}: ${txHashes[txHashes.length - 1] ?? "unknown"}`);
       navigate("/positions");
     } finally {
@@ -1093,7 +1218,8 @@ export function PositionNewPage() {
     !feesError &&
     Boolean(derivedTicks) &&
     !poolStateLoading &&
-    !poolStateError;
+    !poolStateError &&
+    parsedAutomationSettings.ok;
 
   const canFullWallet = useMemo(() => {
     if (!canSubmit || !tokenAInfo || !tokenBInfo || !balancesApi) return false;
@@ -1245,6 +1371,54 @@ export function PositionNewPage() {
                 })}
               </p>
             ) : null}
+
+            <div className="position-settings-reinvest" style={{ marginTop: "0.5rem" }}>
+              <p className="muted" style={{ margin: "0 0 0.35rem" }}>
+                {t("positions.new.automationSettings")}
+              </p>
+              <label className="position-settings-reinvest-row">
+                <span className="muted">{t("positions.new.bufferTicks")}</span>
+                <input
+                  className="position-settings-reinvest-threshold"
+                  type="number"
+                  min={0}
+                  step={1}
+                  value={bufferTicks}
+                  onChange={(e) => setBufferTicks(e.target.value)}
+                />
+              </label>
+              <label className="position-settings-reinvest-row">
+                <span className="muted">{t("positions.new.bufferInsideEnabled")}</span>
+                <input
+                  type="checkbox"
+                  className="position-settings-reinvest-checkbox"
+                  checked={bufferInsideEnabled}
+                  onChange={(e) => setBufferInsideEnabled(e.target.checked)}
+                />
+              </label>
+              <label className="position-settings-reinvest-row">
+                <span className="muted">{t("positions.new.reinvestEnabled")}</span>
+                <input
+                  type="checkbox"
+                  className="position-settings-reinvest-checkbox"
+                  checked={reinvestEnabled}
+                  onChange={(e) => setReinvestEnabled(e.target.checked)}
+                />
+              </label>
+              <label className="position-settings-reinvest-row">
+                <span className="muted">{t("positions.new.reinvestThresholdPct")}</span>
+                <input
+                  className="position-settings-reinvest-threshold"
+                  type="number"
+                  min={1}
+                  max={100}
+                  step={1}
+                  value={reinvestThresholdPct}
+                  onChange={(e) => setReinvestThresholdPct(e.target.value)}
+                  disabled={!reinvestEnabled}
+                />
+              </label>
+            </div>
           </>
         ) : null}
 

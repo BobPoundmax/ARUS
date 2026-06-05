@@ -282,7 +282,13 @@
       "fullWalletPreviewMintOnly": "План: свап не нужен; mint ~{{mintA}} {{labelA}} + ~{{mintB}} {{labelB}} с кошелька.",
       "fullWalletNoSwapNeeded": "Балансы уже подходят под диапазон; суммы mint обновлены.",
       "fullWalletUnavailable": "План full-wallet недоступен (проверьте пул, диапазон и балансы).",
-      "fullWalletZeroBalances": "Оба баланса токенов должны быть больше нуля."
+      "fullWalletZeroBalances": "Оба баланса токенов должны быть больше нуля.",
+      "automationSettings": "Настройки автоматизации",
+      "bufferTicks": "Буфер (тики)",
+      "bufferInsideEnabled": "Буфер инсайд",
+      "reinvestEnabled": "Реинвест комиссий в позицию",
+      "reinvestThresholdPct": "Порог реинвеста (% от позиции)",
+      "automationSettingsSaveFailed": "mint выполнен, но не удалось сохранить настройки автоматизации"
     },
     "detail": {
       "title": "Позиция",

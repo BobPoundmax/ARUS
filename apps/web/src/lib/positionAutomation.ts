@@ -36,6 +36,43 @@ function parseReinvestField(v: unknown): ReinvestSettings {
   };
 }
 
+export function buildNextAutomation(
+  automation: unknown,
+  patch: Partial<{
+    enabled: boolean;
+    bufferTicks: number;
+    bufferInsideEnabled: boolean;
+    ticksBelowPrice: number;
+    ticksAbovePrice: number;
+    preMintSwapMode: "heuristic" | "exact";
+    reinvestEnabled: boolean;
+    reinvestThresholdPct: number;
+  }>,
+): Record<string, unknown> {
+  const automationObj = asRecord(automation) ?? {};
+  const prevAuto = asRecord(automationObj.autoRebalance) ?? {};
+  const prevReinvest = asRecord(prevAuto.reinvest) ?? {};
+  const nextAuto: Record<string, unknown> = { ...prevAuto };
+  if (patch.enabled !== undefined) nextAuto.enabled = patch.enabled;
+  if (patch.bufferTicks !== undefined) nextAuto.bufferTicks = patch.bufferTicks;
+  if (patch.bufferInsideEnabled !== undefined) nextAuto.bufferInsideEnabled = patch.bufferInsideEnabled;
+  if (patch.ticksBelowPrice !== undefined) nextAuto.ticksBelowPrice = patch.ticksBelowPrice;
+  if (patch.ticksAbovePrice !== undefined) nextAuto.ticksAbovePrice = patch.ticksAbovePrice;
+  if (patch.preMintSwapMode !== undefined) nextAuto.preMintSwapMode = patch.preMintSwapMode;
+  if (patch.reinvestEnabled !== undefined || patch.reinvestThresholdPct !== undefined) {
+    nextAuto.reinvest = {
+      ...prevReinvest,
+      ...(patch.reinvestEnabled !== undefined ? { enabled: patch.reinvestEnabled } : {}),
+      ...(patch.reinvestThresholdPct !== undefined ? { thresholdPct: patch.reinvestThresholdPct } : {}),
+    };
+  }
+  delete nextAuto.bufferInsideTicks;
+  return {
+    ...automationObj,
+    autoRebalance: nextAuto,
+  };
+}
+
 export function parseAutoRebalanceSettings(automation: unknown): AutoRebalanceSettings {
   const automationObj = asRecord(automation);
   const auto = asRecord(automationObj?.autoRebalance);

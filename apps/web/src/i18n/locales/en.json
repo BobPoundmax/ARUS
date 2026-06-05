@@ -282,7 +282,13 @@
       "fullWalletPreviewMintOnly": "Plan: no swap needed; mint ~{{mintA}} {{labelA}} + ~{{mintB}} {{labelB}} from wallet.",
       "fullWalletNoSwapNeeded": "Balances already match the range; mint amounts updated.",
       "fullWalletUnavailable": "Full-wallet plan is unavailable (check pool, range, and balances).",
-      "fullWalletZeroBalances": "Both token balances must be greater than zero."
+      "fullWalletZeroBalances": "Both token balances must be greater than zero.",
+      "automationSettings": "Automation settings",
+      "bufferTicks": "Buffer (ticks)",
+      "bufferInsideEnabled": "Buffer inside",
+      "reinvestEnabled": "Reinvest fees into position",
+      "reinvestThresholdPct": "Reinvest threshold (% of position)",
+      "automationSettingsSaveFailed": "mint succeeded, but automation settings could not be saved"
     },
     "detail": {
       "title": "Position",
