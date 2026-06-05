@@ -30,6 +30,7 @@ import { getTokens } from "./registry.js";
 import { isRebalanceInFlightAutomation } from "./rebalance/rebalanceInFlight.js";
 import { parseAutoRebalanceSettings } from "./uniswap/autoRebalance.js";
 import { liquidityBigIntFromSyncSnapshot } from "./uniswap/rebalanceCalls.js";
+import { clearNftTrackingDriftFlags } from "./rebalance/positionNftTracking.js";
 
 export type PerformanceDto = ComputedPerformance;
 
@@ -873,7 +874,7 @@ export function mergeAutomationOnPatch(params: {
   const nextAutoAfterClamp = parseAutoRebalanceSettings(merged);
   if (!prevAuto.enabled && nextAutoAfterClamp.enabled) {
     return capturePerformanceOnAutoEnable({
-      automation: merged,
+      automation: clearNftTrackingDriftFlags(merged),
       chainId: params.chainId,
       nftTokenId: params.nftTokenId,
     });

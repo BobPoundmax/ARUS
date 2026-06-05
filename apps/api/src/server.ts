@@ -116,6 +116,11 @@ import {
   findOrphanRebalanceRowForMint,
   reassignNftToPosition,
 } from "./services/uniswap/discoverRebalance.js";
+import {
+  handleNftTrackingDrift,
+  reconcilePositionNftTracking,
+} from "./services/rebalance/positionNftTracking.js";
+import { notifyNftTrackingDrift } from "./lib/telegramNotify.js";
 import { applyRebalanceMintTokenIdUpdate } from "./services/uniswap/postRebalanceMint.js";
 import { getInFlightRebalancePositionIds } from "./services/rebalance/rebalanceInFlight.js";
 import { markRebalanceInFlight } from "./services/rebalance/rebalanceInFlight.js";
@@ -869,6 +874,7 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
   let inserted = 0;
   let reopened = 0;
   let reassigned = 0;
+  let reconciled = 0;
   const ownedTokenIds = new Set(tokenIds.map((t) => t.toString()));
   const existingRows = await db
     .select({
@@ -886,6 +892,49 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
     chainId: body.data.chainId,
     positionIds: existingRows.map((r) => r.id),
   });
+  for (const row of existingRows) {
+    const [pFull] = await db
+      .select()
+      .from(positions)
+      .where(eq(positions.id, row.id))
+      .limit(1);
+    if (!pFull) continue;
+    const tracking = await reconcilePositionNftTracking(db, env, {
+      position: pFull,
+      ownedTokenIds: tokenIds,
+      existingRows,
+      inFlight: inFlightIds.has(row.id),
+    });
+    if (tracking.outcome === "relinked") {
+      row.nftTokenId = tracking.newNftTokenId;
+      reconciled += 1;
+      continue;
+    }
+    if (tracking.outcome === "drift") {
+      const automationRecord =
+        pFull.automation && typeof pFull.automation === "object"
+          ? (pFull.automation as Record<string, unknown>)
+          : {};
+      const nextAutomation = await handleNftTrackingDrift(db, {
+        positionId: pFull.id,
+        automation: automationRecord,
+        reason: tracking.reason,
+      });
+      await db
+        .update(positions)
+        .set({ automation: nextAutomation })
+        .where(eq(positions.id, pFull.id));
+      await notifyNftTrackingDrift(env, db, {
+        userId: pFull.userId,
+        positionId: pFull.id,
+        label: pFull.label,
+        chainId: pFull.chainId,
+        trackedNftTokenId: pFull.nftTokenId,
+        reason: tracking.reason,
+        automation: nextAutomation,
+      });
+    }
+  }
   const positionIdsToClose = filterDiscoverCloseCandidates(
     existingRows,
     ownedTokenIds,
@@ -1063,6 +1112,7 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
     positionsInserted: inserted,
     positionsReopened: reopened,
     positionsReassigned: reassigned,
+    positionsReconciled: reconciled,
     nftTokenIds: tokenIds.map((t) => t.toString()),
   };
 });

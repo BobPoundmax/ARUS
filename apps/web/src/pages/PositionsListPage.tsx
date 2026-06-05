@@ -42,6 +42,8 @@ type ApiPosition = {
   performance?: PositionPerformanceDto | null;
   rebalanceInFlight?: boolean;
   recovering?: boolean;
+  nftTrackingDrift?: boolean;
+  nftTrackingDriftReason?: string | null;
   recoveryActionable?: boolean;
   recoveryLastFailureReason?: string | null;
 };
@@ -760,9 +762,10 @@ export function PositionsListPage() {
   );
 
   const visiblePositions = useMemo(() => {
-    const source = chainPositions.filter(
-      (p) => p.recovering || rowMatchesStatusFilter(deriveDisplayBucket(p), statusFilter),
-    );
+    const source = chainPositions.filter((p) => {
+      if (p.status.trim().toLowerCase() === "active") return true;
+      return p.recovering || rowMatchesStatusFilter(deriveDisplayBucket(p), statusFilter);
+    });
     return [...source].sort(comparePositionsStable);
   }, [chainPositions, statusFilter]);
 
@@ -1658,7 +1661,11 @@ export function PositionsListPage() {
                         ? t("positions.list.stopRecovery")
                         : t("positions.list.startRecovery")}
                     </button>
-                    {p.recoveryLastFailureReason === "insufficient_wallet" ? (
+                    {p.nftTrackingDrift ? (
+                      <p className="muted" style={{ margin: "0.25rem 0 0", fontSize: "0.85rem" }}>
+                        {t("positions.list.nftTrackingDrift")}
+                      </p>
+                    ) : p.recoveryLastFailureReason === "insufficient_wallet" ? (
                       <p className="muted" style={{ margin: "0.25rem 0 0", fontSize: "0.85rem" }}>
                         {t("positions.list.recoveryInsufficientWallet")}
                       </p>

@@ -301,7 +301,23 @@ test("shouldIncludeClosedPositionInList when auto-rebalance enabled", () => {
       },
       "active",
     ),
-    false,
+    true,
+  );
+  assert.equal(
+    shouldIncludeClosedPositionInList(
+      {
+        autoRebalance: baseAuto,
+        nftTrackingDriftAt: "2026-06-05T00:00:00.000Z",
+        syncSnapshot: {
+          ...poolSync,
+          liquidity: "0",
+          tokensOwed0: "0",
+          tokensOwed1: "0",
+        },
+      },
+      "active",
+    ),
+    true,
   );
 });
 

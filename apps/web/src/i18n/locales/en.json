@@ -168,6 +168,7 @@
       "deletePositionDone": "Position deleted.",
       "retryRecoveryDone": "Recovery queued.",
       "recoveryInsufficientWallet": "Wallet balance is too low to mint again. Top up pool tokens (or native gas) before starting recovery.",
+      "nftTrackingDrift": "Auto-rebalance was turned off: the tracked NFT no longer matches your active Uniswap position. Run Refresh, then re-enable auto-rebalance.",
       "newBlockedRecovering": "Auto-rebalance is recovering an existing position for this network. Wait before opening a new one.",
       "syncError": "Sync failed: {{detail}}",
       "syncErrorGeneric": "Last sync failed. Try Refresh.",

@@ -106,6 +106,39 @@ export function openAppButtonLabel(locale: BotLocale): string {
   return locale === "ru" ? "Открыть ARUS" : "Open ARUS";
 }
 
+export function nftTrackingDriftMessage(
+  locale: BotLocale,
+  params: {
+    label: string;
+    chainId: number;
+    trackedNftTokenId: string;
+    reason: string;
+  },
+): string {
+  const label = params.label;
+  const chain = chainDisplayName(params.chainId);
+  if (locale === "ru") {
+    return [
+      "Авторебаланс отключён: приложение не может сопоставить позицию с активным NFT на Uniswap.",
+      `Позиция: ${label}`,
+      `Сеть: ${chain}`,
+      `NFT в базе: #${params.trackedNftTokenId}`,
+      "Проверьте позицию в приложении и при необходимости снова включите авторебаланс после Refresh.",
+      "",
+      "Откройте приложение → Позиции.",
+    ].join("\n");
+  }
+  return [
+    "Auto-rebalance was turned off: the app could not match this row to an active funded Uniswap NFT.",
+    `Position: ${label}`,
+    `Network: ${chain}`,
+    `Tracked NFT: #${params.trackedNftTokenId}`,
+    "Open the app, run Refresh, and re-enable auto-rebalance when the position looks correct.",
+    "",
+    "Open the app → Positions.",
+  ].join("\n");
+}
+
 export function recoveryFailureMessage(
   locale: BotLocale,
   params: {

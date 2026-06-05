@@ -187,6 +187,62 @@ function pickAbandonedOrphanRebalanceRowForPool(
   return { positionId: best.id, oldNftTokenId: best.nftTokenId };
 }
 
+/**
+ * Row tracks an empty NFT but the executor still owns a funded NFT in the same pool
+ * (common after failed tail-mint retries). Prefer highest liquidity candidate.
+ */
+export async function findFundedOrphanNftForMislinkedRow(
+  env: Env,
+  params: {
+    chainId: number;
+    row: DiscoverExistingRow;
+    ownedTokenIds: readonly bigint[];
+    existingRows: DiscoverExistingRow[];
+    inFlightIds: ReadonlySet<string>;
+  },
+): Promise<string | null> {
+  if (isPositionLifecycleTerminated(params.row.status, params.row.automation)) return null;
+  if (params.inFlightIds.has(params.row.id)) return null;
+  if (!positionHasAutoRebalanceEnabled(params.row.automation)) return null;
+
+  const sync = syncSnapshotFromAutomation(params.row.automation);
+  const rowPoolKey = poolKeyFromSync(sync);
+  if (!rowPoolKey) return null;
+  if (liquidityBigIntFromSyncSnapshot(sync) > 0n) return null;
+
+  const client = getPublicClient(params.chainId, env);
+  let best: { tokenId: string; liquidity: bigint } | null = null;
+
+  for (const tid of params.ownedTokenIds) {
+    const tidStr = tid.toString();
+    if (tidStr === params.row.nftTokenId) continue;
+    const takenByOther = params.existingRows.some(
+      (r) => r.id !== params.row.id && r.nftTokenId === tidStr,
+    );
+    if (takenByOther) continue;
+
+    let snap;
+    try {
+      snap = await readPositionSnapshot(client, params.chainId, tid);
+    } catch {
+      continue;
+    }
+    const poolKey = poolKeyFromSync({
+      token0: snap.token0,
+      token1: snap.token1,
+      fee: snap.fee,
+    });
+    if (poolKey !== rowPoolKey) continue;
+    const liq = BigInt(snap.liquidity);
+    if (liq === 0n) continue;
+    if (!best || liq > best.liquidity) {
+      best = { tokenId: tidStr, liquidity: liq };
+    }
+  }
+
+  return best?.tokenId ?? null;
+}
+
 export function filterDiscoverCloseCandidates(
   existingRows: DiscoverExistingRow[],
   ownedTokenIds: ReadonlySet<string>,

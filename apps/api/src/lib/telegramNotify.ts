@@ -8,6 +8,7 @@ import {
   normalizeBotLocale,
   rebalanceSuccessMessage,
   recoveryFailureMessage,
+  nftTrackingDriftMessage,
   type BotLocale,
 } from "./telegramBotCopy.js";
 import type { RecoveryFailureReason } from "../services/rebalance/rebalanceRecovery.js";
@@ -15,6 +16,10 @@ import {
   markRecoveryNotified,
   shouldNotifyRecoveryFailure,
 } from "../services/rebalance/rebalanceRecovery.js";
+import {
+  markNftTrackingDriftNotified,
+  shouldNotifyNftTrackingDrift,
+} from "../services/rebalance/positionNftTracking.js";
 import { extractClosedSegmentForNft, extractLastClosedSegment } from "./telegramRebalanceDisplay.js";
 import { resolveTmaPublicUrl, sendTelegramMessage, webAppOpenKeyboard } from "./telegramBot.js";
 
@@ -105,6 +110,37 @@ export async function notifyInsufficientCreditForGas(
   const ctx = await getTelegramNotifyContext(db, userId);
   if (!ctx) return;
   await sendToUser(env, ctx, userId, insufficientCreditForGasMessage(ctx.locale));
+}
+
+export async function notifyNftTrackingDrift(
+  env: Env,
+  db: Db,
+  params: {
+    userId: string;
+    positionId: string;
+    label: string | null;
+    chainId: number;
+    trackedNftTokenId: string;
+    reason: string;
+    automation: Record<string, unknown>;
+  },
+): Promise<boolean> {
+  if (!shouldNotifyNftTrackingDrift(params.automation)) return false;
+  const ctx = await getTelegramNotifyContext(db, params.userId);
+  if (!ctx) return false;
+  const label = params.label?.trim() || `#${params.trackedNftTokenId}`;
+  const text = nftTrackingDriftMessage(ctx.locale, {
+    label,
+    chainId: params.chainId,
+    trackedNftTokenId: params.trackedNftTokenId,
+    reason: params.reason,
+  });
+  await sendToUser(env, ctx, params.userId, text);
+  await db
+    .update(positions)
+    .set({ automation: markNftTrackingDriftNotified(params.automation) })
+    .where(eq(positions.id, params.positionId));
+  return true;
 }
 
 export async function notifyRecoveryFailure(

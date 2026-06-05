@@ -12,6 +12,8 @@ import {
   stampRecoveryCloseSnapshotIfNeeded,
   stampRecoveryInterimMetricsIfNeeded,
   activeSegmentHasCloseSyncSnapshot,
+  shouldIncludePositionInList,
+  positionRowHasListableOnChainValue,
 } from "../src/services/rebalance/rebalanceRecovery.ts";
 import { isRebalanceInFlightAutomation } from "../src/services/rebalance/rebalanceInFlight.ts";
 import { parseChain, serializeChain } from "../src/services/positionPerformanceService.ts";
@@ -533,4 +535,33 @@ test("stampRecoveryInterimMetricsIfNeeded skips when close snapshot has no princ
   assert.ok(active);
   assert.equal(active!.endUsd, null);
   assert.equal(active!.feesEarnedUsd, null);
+});
+
+test("positionRowHasListableOnChainValue counts uncollected fees without tokensOwed", () => {
+  const automation = {
+    syncSnapshot: {
+      liquidity: "0",
+      tokensOwed0: "0",
+      tokensOwed1: "0",
+      uncollectedFees0: "316000000000000",
+      uncollectedFees1: "692208",
+    },
+  };
+  assert.equal(positionRowHasListableOnChainValue(automation), true);
+});
+
+test("shouldIncludePositionInList keeps active rows with zero snapshot", () => {
+  const automation = {
+    autoRebalance: { enabled: false },
+    syncSnapshot: {
+      liquidity: "0",
+      amount0: "0",
+      amount1: "0",
+      tokensOwed0: "0",
+      tokensOwed1: "0",
+      uncollectedFees0: "0",
+      uncollectedFees1: "0",
+    },
+  };
+  assert.equal(shouldIncludePositionInList(automation, "active"), true);
 });

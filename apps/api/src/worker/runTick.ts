@@ -60,6 +60,7 @@ import {
   notifyInsufficientCreditForGas,
   notifyRebalanceSuccess,
   notifyRecoveryFailure,
+  notifyNftTrackingDrift,
 } from "../lib/telegramNotify.js";
 import { planDelegateExecution } from "../services/delegation/planDelegateExecution.js";
 import { syncPositionFromChain } from "../services/uniswap/syncPosition.js";
@@ -85,6 +86,11 @@ import {
   shouldEnqueueClosedPositionForSync,
 } from "../services/rebalance/rebalanceRecovery.js";
 import { fetchRecoveryWalletBalances } from "../services/rebalance/recoveryWallet.js";
+import {
+  handleNftTrackingDrift,
+  loadExecutorOwnedNftTokenIds,
+  reconcilePositionNftTracking,
+} from "../services/rebalance/positionNftTracking.js";
 import { classifyWorkerError, computeRunAfterFromBackoff, isFatalWorkerMessage } from "./jobRetry.js";
 import {
   computeExitProceedsFromAutomation,
@@ -276,11 +282,81 @@ async function processOnePendingBatch(
           throw new Error("position_not_found");
         }
         await workerTickDeps.syncPositionFromChain(db, env, p);
-        const [fresh] = await db
+        let [fresh] = await db
           .select()
           .from(positions)
           .where(eq(positions.id, p.id))
           .limit(1);
+        if (fresh) {
+          const ownedNfts = await loadExecutorOwnedNftTokenIds(db, env, {
+            userId: fresh.userId,
+            chainId: fresh.chainId,
+          });
+          if (ownedNfts && ownedNfts.length > 0) {
+            const siblingRows = await db
+              .select({
+                id: positions.id,
+                nftTokenId: positions.nftTokenId,
+                status: positions.status,
+                automation: positions.automation,
+                createdAt: positions.createdAt,
+              })
+              .from(positions)
+              .where(
+                and(eq(positions.userId, fresh.userId), eq(positions.chainId, fresh.chainId)),
+              );
+            const inFlight = await hasPendingRebalanceJob(db, fresh.id);
+            const tracking = await reconcilePositionNftTracking(db, env, {
+              position: fresh,
+              ownedTokenIds: ownedNfts,
+              existingRows: siblingRows,
+              inFlight,
+            });
+            if (tracking.outcome === "relinked") {
+              console.info(
+                JSON.stringify({
+                  event: "nft_tracking_relinked",
+                  positionId: fresh.id,
+                  oldNft: tracking.oldNftTokenId,
+                  newNft: tracking.newNftTokenId,
+                }),
+              );
+              [fresh] = await db
+                .select()
+                .from(positions)
+                .where(eq(positions.id, p.id))
+                .limit(1);
+            } else if (tracking.outcome === "drift" && fresh) {
+              const automationRecord =
+                fresh.automation && typeof fresh.automation === "object"
+                  ? (fresh.automation as Record<string, unknown>)
+                  : {};
+              const nextAutomation = await handleNftTrackingDrift(db, {
+                positionId: fresh.id,
+                automation: automationRecord,
+                reason: tracking.reason,
+              });
+              await db
+                .update(positions)
+                .set({ automation: nextAutomation })
+                .where(eq(positions.id, fresh.id));
+              await notifyNftTrackingDrift(env, db, {
+                userId: fresh.userId,
+                positionId: fresh.id,
+                label: fresh.label,
+                chainId: fresh.chainId,
+                trackedNftTokenId: fresh.nftTokenId,
+                reason: tracking.reason,
+                automation: nextAutomation,
+              });
+              [fresh] = await db
+                .select()
+                .from(positions)
+                .where(eq(positions.id, p.id))
+                .limit(1);
+            }
+          }
+        }
         if (fresh) {
           const auto = parseAutoRebalanceSettings(fresh.automation);
           const sync = parseSyncSnapshot(fresh.automation);

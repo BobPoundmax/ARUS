@@ -616,10 +616,10 @@ export function stampZeroLiquiditySyncSnapshot(
 function owedBigIntFromSync(sync: Record<string, unknown> | null): bigint {
   if (!sync) return 0n;
   try {
-    const o0 = sync.tokensOwed0;
-    const o1 = sync.tokensOwed1;
-    const a0 = o0 !== undefined && o0 !== null ? BigInt(String(o0)) : 0n;
-    const a1 = o1 !== undefined && o1 !== null ? BigInt(String(o1)) : 0n;
+    const fee0 = sync.uncollectedFees0 ?? sync.tokensOwed0;
+    const fee1 = sync.uncollectedFees1 ?? sync.tokensOwed1;
+    const a0 = fee0 !== undefined && fee0 !== null ? BigInt(String(fee0)) : 0n;
+    const a1 = fee1 !== undefined && fee1 !== null ? BigInt(String(fee1)) : 0n;
     return a0 + a1;
   } catch {
     return 0n;
@@ -647,6 +647,7 @@ export function shouldIncludePositionInList(
   const record = automation as Record<string, unknown>;
   if (isRebalanceInFlightAutomation(automation)) return true;
   if (record.recoveryPending === true) return true;
+  if (st === "active") return true;
   if (st !== "closed" && st !== "inactive") {
     const sync = syncSnapshotFromAutomation(automation);
     if (!sync) return true;
@@ -671,6 +672,8 @@ export function buildPositionRecoveryMeta(params: {
   recovering: boolean;
   recoveryActionable: boolean;
   recoveryLastFailureReason: RecoveryFailureReason | null;
+  nftTrackingDrift: boolean;
+  nftTrackingDriftReason: string | null;
 } {
   const automationRecord =
     params.automation && typeof params.automation === "object"
@@ -689,6 +692,11 @@ export function buildPositionRecoveryMeta(params: {
       hasPendingRebalanceJob: params.rebalanceInFlight,
     }),
     recoveryLastFailureReason: readRecoveryLastFailureReason(automationRecord),
+    nftTrackingDrift: Boolean(automationRecord.nftTrackingDriftAt),
+    nftTrackingDriftReason:
+      typeof automationRecord.nftTrackingDriftReason === "string"
+        ? automationRecord.nftTrackingDriftReason
+        : null,
   };
 }
 
