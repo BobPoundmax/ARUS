@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  clampAutoRebalanceBufferSettings,
   computeDistanceInsideToBoundary,
   defaultBufferInsideTicks,
   maxBufferInsideTicks,
@@ -34,5 +35,32 @@ describe("bufferInside", () => {
     expect(shouldTriggerInsideBuffer(true, 4, sync)).toBe(false);
     expect(shouldTriggerInsideBuffer(false, 10, sync)).toBe(false);
     expect(shouldTriggerInsideBuffer(true, 0, sync)).toBe(false);
+  });
+
+  it("clampAutoRebalanceBufferSettings caps buffer when inside mode enabled", () => {
+    expect(
+      clampAutoRebalanceBufferSettings({
+        bufferTicks: 100,
+        bufferInsideEnabled: true,
+        ticksBelowPrice: 60,
+        ticksAbovePrice: 60,
+      }).bufferTicks,
+    ).toBe(12);
+    expect(
+      clampAutoRebalanceBufferSettings({
+        bufferTicks: 5,
+        bufferInsideEnabled: true,
+        ticksBelowPrice: 60,
+        ticksAbovePrice: 60,
+      }).bufferTicks,
+    ).toBe(5);
+    expect(
+      clampAutoRebalanceBufferSettings({
+        bufferTicks: 100,
+        bufferInsideEnabled: false,
+        ticksBelowPrice: 60,
+        ticksAbovePrice: 60,
+      }).bufferTicks,
+    ).toBe(100);
   });
 });

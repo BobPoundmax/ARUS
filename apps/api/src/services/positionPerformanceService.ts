@@ -2,6 +2,7 @@ import {
   addUsd,
   annualizeFeePct,
   buildBaselineFromSync,
+  clampAutoRebalanceBufferSettings,
   computePerformanceMetrics,
   daysBetween,
   feesUncollectedUsdFromSync,
@@ -804,7 +805,21 @@ export function mergeAutomationOnPatch(params: {
   };
 
   const nextAuto = parseAutoRebalanceSettings(merged);
-  if (!prevAuto.enabled && nextAuto.enabled) {
+  const clamped = clampAutoRebalanceBufferSettings({
+    bufferTicks: nextAuto.bufferTicks,
+    bufferInsideEnabled: nextAuto.bufferInsideEnabled,
+    ticksBelowPrice: nextAuto.ticksBelowPrice,
+    ticksAbovePrice: nextAuto.ticksAbovePrice,
+  });
+  if (clamped.bufferTicks !== nextAuto.bufferTicks) {
+    merged.autoRebalance = {
+      ...(merged.autoRebalance as Record<string, unknown>),
+      bufferTicks: clamped.bufferTicks,
+    };
+  }
+
+  const nextAutoAfterClamp = parseAutoRebalanceSettings(merged);
+  if (!prevAuto.enabled && nextAutoAfterClamp.enabled) {
     return capturePerformanceOnAutoEnable({
       automation: merged,
       chainId: params.chainId,

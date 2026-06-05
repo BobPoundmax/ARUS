@@ -4,7 +4,7 @@ import {
   networkNameForChainId,
   networkNamesForChainIds,
 } from "../lib/wcAutoRebalanceNetworks";
-import { resolveSuggestedAutoRebalanceTicks, computeDistanceInsideToBoundary } from "@arus/domain";
+import { resolveSuggestedAutoRebalanceTicks, computeDistanceInsideToBoundary, clampAutoRebalanceBufferSettings } from "@arus/domain";
 import { PositionPriceRangeBar } from "../components/PositionPriceRangeBar";
 import { Link, useNavigate, useOutletContext } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -338,6 +338,8 @@ function deriveDotStatus(
   }
 
   if (!auto.enabled) return "red";
+
+  if (auto.bufferInsideEnabled) return "red";
 
   const buffer = auto.bufferTicks ?? suggested.bufferTicks;
   const distanceToRange =
@@ -1175,9 +1177,15 @@ export function PositionsListPage() {
     setRowMessages((prev) => ({ ...prev, [positionId]: null }));
     try {
       const auto = parseAutoRebalanceSettings(position.automation);
+      const clamped = clampAutoRebalanceBufferSettings({
+        bufferTicks: parsedBuffer,
+        bufferInsideEnabled: draft.bufferInsideEnabled,
+        ticksBelowPrice: parsedTicksBelow,
+        ticksAbovePrice: parsedTicksAbove,
+      });
       await persistAutoRebalance(position, {
         enabled: auto.enabled,
-        bufferTicks: parsedBuffer,
+        bufferTicks: clamped.bufferTicks,
         bufferInsideEnabled: draft.bufferInsideEnabled,
         ticksBelowPrice: parsedTicksBelow,
         ticksAbovePrice: parsedTicksAbove,
@@ -1186,7 +1194,16 @@ export function PositionsListPage() {
         reinvestThresholdPct: parsedReinvestThreshold,
       });
       setSettingsOpenId(null);
-      setRowMessages((prev) => ({ ...prev, [positionId]: t("positions.list.autoSettingsSaved") }));
+      if (clamped.bufferTicks !== parsedBuffer) {
+        setRowMessages((prev) => ({
+          ...prev,
+          [positionId]: t("positions.list.autoSettingsBufferClamped", {
+            max: clamped.bufferTicks,
+          }),
+        }));
+      } else {
+        setRowMessages((prev) => ({ ...prev, [positionId]: t("positions.list.autoSettingsSaved") }));
+      }
     } catch (error) {
       const msg = error instanceof Error ? error.message : "";
       if (msg === "auto_rebalance_slot_limit") {

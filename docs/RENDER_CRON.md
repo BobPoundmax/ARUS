@@ -18,8 +18,16 @@
 0. **Subscription renewals** — For profiles with `subscription_expires_at <= now` and tier `club` or `unlimited`: auto-renew (debit USD_CREDIT + extend 31 days) when `subscription_auto_renew` is on and balance suffices; otherwise downgrade to **Free** and disable excess auto-rebalance positions (keep highest-volume slots only). See [`subscription.ts`](../apps/api/src/billing/subscription.ts).
 1. **Native/USD rates** — Refresh `native_usd_rates` in Postgres for every chain that has an active auto-rebalance position (Uniswap v3 pool `slot0` via registry; see [`uniswapNativeUsdRate.ts`](../apps/api/src/billing/uniswapNativeUsdRate.ts)).
 2. **Enqueue** — For every `active` position with `automation.autoRebalance.enabled === true`, insert a `pending` `sync` job if one is not already pending (deduped).
-3. **Batch 1** — Run up to 20 pending jobs (any type): `sync` refreshes on-chain snapshot; if price is out of range beyond the buffer, enqueue a `pending` `rebalance` job.
+3. **Batch 1** — Run up to 20 pending jobs (any type, oldest `run_after` first): `sync` refreshes on-chain snapshot; if price is out of range beyond the buffer, enqueue a `pending` `rebalance` job (skipped when a rebalance job is already pending/running, billing credit is insufficient, or position value is below the deposit dust threshold).
 4. **Batch 2** — Run up to 20 **rebalance-only** pending jobs so a rebalance created in batch 1 can execute in the same tick (no extra cron wait).
+
+## Tail mint budget (position-scoped)
+
+Auto-rebalance **does not** deploy the user’s entire wallet. The worker mints toward **exit proceeds** frozen at trigger time (`closeSyncSnapshot` on the active segment, or saga `exitProceeds` after exit txs). Wallet balances cap and scale that budget so tokens from other positions are not consumed. Pre-mint swap uses **exact** Quoter sizing in the worker (manual rebalance still respects `preMintSwapMode`).
+
+## Auto-reinvest limitation
+
+Auto-reinvest jobs require a **PK** wallet (`reinvest_pk_only`). WC/delegation wallets are not supported for reinvest in the worker.
 
 ## Auto-rebalance execution modes
 

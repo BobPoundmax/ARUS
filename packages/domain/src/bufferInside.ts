@@ -49,3 +49,22 @@ export function shouldTriggerInsideBuffer(
   if (distanceInside === null) return false;
   return distanceInside <= bufferInsideTicks;
 }
+
+export type AutoRebalanceBufferClampInput = {
+  bufferTicks: number;
+  bufferInsideEnabled: boolean;
+  ticksBelowPrice: number;
+  ticksAbovePrice: number;
+};
+
+/** When inside-buffer mode is on, cap bufferTicks to 10% of configured range spread. */
+export function clampAutoRebalanceBufferSettings(
+  settings: AutoRebalanceBufferClampInput,
+): AutoRebalanceBufferClampInput {
+  if (!settings.bufferInsideEnabled) return settings;
+  const max = maxBufferInsideTicks(settings.ticksBelowPrice, settings.ticksAbovePrice);
+  return {
+    ...settings,
+    bufferTicks: Math.min(Math.max(0, Math.trunc(settings.bufferTicks)), max),
+  };
+}

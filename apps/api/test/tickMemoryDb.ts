@@ -81,7 +81,10 @@ function jobsLimit1Rows(
   if (!pid) return [];
 
   const wantsSync = params.includes("sync") && params.includes("pending");
-  const wantsRebalance = params.includes("rebalance") && params.includes("pending");
+  const wantsRebalancePending = params.includes("rebalance") && params.includes("pending");
+  const wantsRebalanceActive =
+    params.includes("rebalance") &&
+    (params.includes("pending") || params.includes("running"));
   if (wantsSync) {
     const hit = state.jobs
       .filter((j) => j.type === "sync" && j.status === "pending" && j.positionId === pid)
@@ -89,7 +92,19 @@ function jobsLimit1Rows(
       .map((j) => ({ id: j.id }));
     if (hit.length) return hit;
   }
-  if (wantsRebalance) {
+  if (wantsRebalanceActive) {
+    const hit = state.jobs
+      .filter(
+        (j) =>
+          j.type === "rebalance" &&
+          j.positionId === pid &&
+          (j.status === "pending" || j.status === "running"),
+      )
+      .slice(0, 1)
+      .map((j) => ({ id: j.id }));
+    if (hit.length) return hit;
+  }
+  if (wantsRebalancePending) {
     const hit = state.jobs
       .filter((j) => j.type === "rebalance" && j.status === "pending" && j.positionId === pid)
       .slice(0, 1)
@@ -164,9 +179,14 @@ export function createTickMemoryDb(init: {
         from(table: unknown) {
           if (table === positions) {
             return {
-              where(_cond?: unknown) {
+              where(cond?: unknown) {
                 return {
                   limit: async (n: number) => {
+                    const ids = extractUuidsFromUnknown(cond);
+                    const pid = ids.find((id) => state.positions.some((p) => p.id === id));
+                    if (pid) {
+                      return state.positions.filter((p) => p.id === pid).slice(0, n);
+                    }
                     const run = state.jobs.find((j) => j.status === "running");
                     if (!run?.positionId) return [];
                     return state.positions.filter((p) => p.id === run.positionId).slice(0, n);
@@ -186,18 +206,31 @@ export function createTickMemoryDb(init: {
           if (table === jobs) {
             return {
               where(cond?: unknown) {
+                const listPending = (n: number) => {
+                  const now = new Date();
+                  let list = state.jobs.filter((j) => j.status === "pending" && j.runAfter <= now);
+                  const params = collectParamValuesFromSqlCondition(cond);
+                  if (params.includes("rebalance")) {
+                    list = list.filter((j) => j.type === "rebalance");
+                  }
+                  list.sort((a, b) => {
+                    const byRun = a.runAfter.getTime() - b.runAfter.getTime();
+                    if (byRun !== 0) return byRun;
+                    return a.createdAt.getTime() - b.createdAt.getTime();
+                  });
+                  return list.slice(0, n);
+                };
                 return {
+                  orderBy(..._ob: unknown[]) {
+                    return {
+                      limit: async (n: number) => listPending(n),
+                    };
+                  },
                   limit: async (n: number) => {
                     if (n === 1) {
                       return jobsLimit1Rows(state, cond);
                     }
-                    const now = new Date();
-                    let list = state.jobs.filter((j) => j.status === "pending" && j.runAfter <= now);
-                    const params = collectParamValuesFromSqlCondition(cond);
-                    if (params.includes("rebalance")) {
-                      list = list.filter((j) => j.type === "rebalance");
-                    }
-                    return list.slice(0, n);
+                    return listPending(n);
                   },
                 };
               },

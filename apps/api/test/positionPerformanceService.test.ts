@@ -394,3 +394,22 @@ test("mergeAutomationOnPatch keeps reinvest enabled when auto-rebalance stays on
   assert.equal(auto.reinvest.enabled, true);
   assert.equal(auto.reinvest.thresholdPct, 30);
 });
+
+test("mergeAutomationOnPatch clamps bufferTicks when inside-buffer enabled", () => {
+  const merged = mergeAutomationOnPatch({
+    existing: {
+      autoRebalance: {
+        enabled: true,
+        bufferInsideEnabled: true,
+        bufferTicks: 100,
+        ticksBelowPrice: 60,
+        ticksAbovePrice: 60,
+      },
+    },
+    incoming: {},
+    chainId: CHAIN_ID,
+    nftTokenId: "1",
+  });
+  const auto = merged.autoRebalance as { bufferTicks: number };
+  assert.equal(auto.bufferTicks, 12);
+});

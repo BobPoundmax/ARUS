@@ -223,6 +223,7 @@
       "cancel": "Cancel",
       "autoSettingsInvalid": "Ticks below price, ticks above price, and buffer must be non-negative integers; inside buffer must be 0–10% of range; reinvest threshold must be 1–100.",
       "autoSettingsSaved": "Auto-rebalance settings saved.",
+      "autoSettingsBufferClamped": "Settings saved. Inside-buffer was reduced to the maximum allowed ({{max}} ticks, 10% of range).",
       "autoRebalancePkRequired": "Auto-rebalance requires an imported private-key wallet. Connect a PK wallet in Settings, then try again.",
       "autoRebalanceInsufficientCredit": "USD credit balance is empty or negative. Top up in Billing before enabling auto-rebalance.",
       "autoRebalanceSlotLimit": "Auto-rebalance slot limit reached. Upgrade your plan on the Billing page.",

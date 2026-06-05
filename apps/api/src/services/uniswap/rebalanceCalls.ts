@@ -426,15 +426,14 @@ export function isPositionValueBelowDepositThreshold(
       ? (automation.syncSnapshot as Record<string, unknown>)
       : null;
   if (!syncSnapshot) return false;
-  const amount0 = bigintFromUnknown(syncSnapshot.amount0);
-  const amount1 = bigintFromUnknown(syncSnapshot.amount1);
-  if (amount0 <= 0n && amount1 <= 0n) return false;
+  const mintAmounts = computeRebalanceMintDesiredAmounts(syncSnapshot);
+  if (mintAmounts.amount0Desired <= 0n && mintAmounts.amount1Desired <= 0n) return false;
   return isMintBelowDepositThreshold({
     chainId,
     automation,
     syncSnapshot,
-    amount0Desired: amount0,
-    amount1Desired: amount1,
+    amount0Desired: mintAmounts.amount0Desired,
+    amount1Desired: mintAmounts.amount1Desired,
     sqrtP: sqrtPriceX96FromSnapshot(syncSnapshot),
     minBps,
   });
@@ -632,6 +631,8 @@ export async function buildRebalancePipelineCalls(
     /** When set (worker saga), overrides snapshot-derived exit proceeds */
     exitProceeds0?: bigint;
     exitProceeds1?: bigint;
+    /** Worker auto/recovery tail: exact pre-mint swap toward position-scoped budget */
+    forceExactPreMintSwap?: boolean;
   },
 ): Promise<{ calls: RebalanceEncodedCall[]; endsWithMint: boolean } | BuildRebalanceCallsFailure> {
   if (args.stage === "exit") {
@@ -693,16 +694,24 @@ export async function buildRebalancePipelineCalls(
       args.walletBalance0 !== undefined && args.walletBalance1 !== undefined
         ? { balance0: args.walletBalance0, balance1: args.walletBalance1 }
         : undefined;
-    const resolved = resolveRebalanceTailTotals(proceeds, wallet);
-    total0 = resolved.total0;
-    total1 = resolved.total1;
-    if (
-      wallet &&
-      args.exitProceeds0 !== undefined &&
-      args.exitProceeds1 !== undefined &&
-      (proceeds.amount0 > wallet.balance0 || proceeds.amount1 > wallet.balance1)
-    ) {
-      return { error: "recovery_wallet_balance_lagging", detail: "wait_for_exit_settlement" };
+    if (wallet && sqrtP !== null) {
+      if (
+        args.exitProceeds0 !== undefined &&
+        args.exitProceeds1 !== undefined &&
+        (proceeds.amount0 > wallet.balance0 || proceeds.amount1 > wallet.balance1)
+      ) {
+        return { error: "recovery_wallet_balance_lagging", detail: "wait_for_exit_settlement" };
+      }
+      if (isRecoveryWalletBalanceLagging(proceeds, wallet, sqrtP, tickLower, tickUpper)) {
+        return { error: "recovery_wallet_balance_lagging", detail: "wait_for_exit_settlement" };
+      }
+      const budget = resolveRecoveryWalletMintBudget(proceeds, wallet, sqrtP, tickLower, tickUpper);
+      total0 = budget.total0;
+      total1 = budget.total1;
+    } else {
+      const resolved = resolveRebalanceTailTotals(proceeds, wallet);
+      total0 = resolved.total0;
+      total1 = resolved.total1;
     }
   }
 
@@ -713,7 +722,7 @@ export async function buildRebalancePipelineCalls(
     automation: args.automation,
     total0,
     total1,
-    forceExactPreMintSwap: args.tailTotalsSource === "wallet",
+    forceExactPreMintSwap: args.forceExactPreMintSwap ?? args.tailTotalsSource === "wallet",
   });
   if ("error" in tail) return tail;
   return { calls: tail.calls, endsWithMint: true };

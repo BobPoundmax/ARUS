@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { getAmountsForLiquidity, getSqrtRatioAtTick } from "@arus/domain";
+import { seedRegistryCacheForTests } from "../src/services/registry.ts";
 import {
   buildExitStageCalls,
   depositUsdFromAutomation,
@@ -13,7 +14,25 @@ import {
   resolveRebalanceTailTotals,
   resolveRecoveryWalletMintBudget,
   isRecoveryMintUnderdeployed,
+  isPositionValueBelowDepositThreshold,
 } from "../src/services/uniswap/rebalanceCalls.ts";
+import { computeRebalanceMintDesiredAmounts } from "../src/services/uniswap/autoRebalance.ts";
+
+seedRegistryCacheForTests({
+  chainId: 8453,
+  tokens: [
+    {
+      symbol: "USDC",
+      address: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+      decimals: 6,
+    },
+    {
+      symbol: "WETH",
+      address: "0x4200000000000000000000000000000000000006",
+      decimals: 18,
+    },
+  ],
+});
 
 const tickLower = -12_000;
 const tickUpper = 12_000;
@@ -210,4 +229,35 @@ test("buildExitStageCalls skipToTail when liquidity zero and nothing owed", asyn
     },
   });
   assert.equal("skipToTail" in out && out.skipToTail, true);
+});
+
+test("isPositionValueBelowDepositThreshold includes uncollected fees in deployable value", () => {
+  const baseSync = {
+    amount0: "0",
+    amount1: "0",
+    token0: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+    token1: "0x4200000000000000000000000000000000000006",
+    sqrtPriceX96:
+      "14614467034852101032872730522039888223787239703017855885183993609478489105909673545",
+  };
+  const depositAutomation = {
+    positionChain: { chainStartUsd: { num: "10000", den: "1" } },
+  };
+  const feesOnly = { ...baseSync, uncollectedFees0: "100000000", uncollectedFees1: "0" };
+  const amounts = computeRebalanceMintDesiredAmounts(feesOnly);
+  assert.equal(amounts.amount0Desired, 100000000n);
+  assert.equal(
+    isPositionValueBelowDepositThreshold(8453, {
+      ...depositAutomation,
+      syncSnapshot: feesOnly,
+    }),
+    true,
+  );
+  assert.equal(
+    isPositionValueBelowDepositThreshold(8453, {
+      ...depositAutomation,
+      syncSnapshot: { ...baseSync, uncollectedFees0: "1000000000", uncollectedFees1: "0" },
+    }),
+    false,
+  );
 });

@@ -119,10 +119,12 @@ export {
 } from "./autoRebalanceDefaults.js";
 export {
   BUFFER_INSIDE_RANGE_FRACTION,
+  clampAutoRebalanceBufferSettings,
   computeDistanceInsideToBoundary,
   defaultBufferInsideTicks,
   maxBufferInsideTicks,
   shouldTriggerInsideBuffer,
+  type AutoRebalanceBufferClampInput,
   type BufferInsideSyncSnapshotLike,
 } from "./bufferInside.js";
 export {

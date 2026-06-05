@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull, lte, or, type InferSelectModel, type SQL } from "drizzle-orm";
+import { and, asc, desc, eq, isNull, lte, or, type InferSelectModel, type SQL } from "drizzle-orm";
 import { privateKeyToAccount } from "viem/accounts";
 import { jobs, positionDelegations, positions, wallets } from "../db/schema.js";
 import type { Db } from "../db/client.js";
@@ -62,7 +62,11 @@ import { planDelegateExecution } from "../services/delegation/planDelegateExecut
 import { syncPositionFromChain } from "../services/uniswap/syncPosition.js";
 import { applyRebalanceMintTokenIdUpdate } from "../services/uniswap/postRebalanceMint.js";
 import { stampSegmentCloseFromAutomation, stampActiveSegmentExitInterimMetrics, ensureSegmentRolloverAfterRecoveryMint } from "../services/positionPerformanceService.js";
-import { finalizeRebalanceInFlightFlags, markRebalanceInFlight } from "../services/rebalance/rebalanceInFlight.js";
+import {
+  finalizeRebalanceInFlightFlags,
+  hasPendingRebalanceJob,
+  markRebalanceInFlight,
+} from "../services/rebalance/rebalanceInFlight.js";
 import {
   abandonRecoveryAfterMaxFailures,
   clearRecoveryPending,
@@ -240,7 +244,12 @@ async function processOnePendingBatch(
         lte(jobs.runAfter, now),
       )
     : and(eq(jobs.status, "pending"), lte(jobs.runAfter, now));
-  const pending = await db.select().from(jobs).where(pendingWhere).limit(JOB_BATCH_LIMIT);
+  const pending = await db
+    .select()
+    .from(jobs)
+    .where(pendingWhere)
+    .orderBy(asc(jobs.runAfter), asc(jobs.createdAt))
+    .limit(JOB_BATCH_LIMIT);
 
   let processed = 0;
   for (const job of pending) {
@@ -308,49 +317,58 @@ async function processOnePendingBatch(
               fresh.automation && typeof fresh.automation === "object"
                 ? (fresh.automation as Record<string, unknown>)
                 : null;
-            const stamped = stampSegmentCloseFromAutomation(automationRecord, fresh.chainId);
-            let automationToPersist = stamped ?? automationRecord;
-            if (automationToPersist) {
-              automationToPersist = markRebalanceInFlight(automationToPersist, "rebalance");
-            }
-            if (automationToPersist && automationToPersist !== automationRecord) {
-              await db
-                .update(positions)
-                .set({ automation: automationToPersist })
-                .where(eq(positions.id, fresh.id));
-            }
-            const existing = await db
-              .select({ id: jobs.id })
-              .from(jobs)
-              .where(
-                and(
-                  eq(jobs.type, "rebalance"),
-                  eq(jobs.positionId, fresh.id),
-                  eq(jobs.status, "pending"),
-                ),
-              )
-              .limit(1);
-            if (!existing[0]) {
-              const distanceOutside = computeDistanceOutsideRange(sync);
-              const distanceInside = computeDistanceInsideToBoundary(sync);
+            if (await hasPendingRebalanceJob(db, fresh.id)) {
               console.info(
                 JSON.stringify({
-                  event: "auto_rebalance_trigger",
+                  event: "auto_rebalance_skip_active_job",
                   positionId: fresh.id,
                   chainId: fresh.chainId,
-                  bufferTicks: auto.bufferTicks,
-                  bufferInsideEnabled: auto.bufferInsideEnabled,
-                  distanceOutside,
-                  distanceInside,
                 }),
               );
-              await db.insert(jobs).values({
-                type: "rebalance",
-                positionId: fresh.id,
-                userId: fresh.userId,
-                status: "pending",
-                runAfter: new Date(),
-              });
+            } else {
+              const usdCreditBalance = await getUsdCreditBalance(db, fresh.userId);
+              if (creditBalanceIsZeroOrNegative(usdCreditBalance)) {
+                console.info(
+                  JSON.stringify({
+                    event: "auto_rebalance_skip_insufficient_credit",
+                    positionId: fresh.id,
+                    chainId: fresh.chainId,
+                    userId: fresh.userId,
+                  }),
+                );
+              } else {
+                const stamped = stampSegmentCloseFromAutomation(automationRecord, fresh.chainId);
+                let automationToPersist = stamped ?? automationRecord;
+                if (automationToPersist) {
+                  automationToPersist = markRebalanceInFlight(automationToPersist, "rebalance");
+                }
+                if (automationToPersist && automationToPersist !== automationRecord) {
+                  await db
+                    .update(positions)
+                    .set({ automation: automationToPersist })
+                    .where(eq(positions.id, fresh.id));
+                }
+                const distanceOutside = computeDistanceOutsideRange(sync);
+                const distanceInside = computeDistanceInsideToBoundary(sync);
+                console.info(
+                  JSON.stringify({
+                    event: "auto_rebalance_trigger",
+                    positionId: fresh.id,
+                    chainId: fresh.chainId,
+                    bufferTicks: auto.bufferTicks,
+                    bufferInsideEnabled: auto.bufferInsideEnabled,
+                    distanceOutside,
+                    distanceInside,
+                  }),
+                );
+                await db.insert(jobs).values({
+                  type: "rebalance",
+                  positionId: fresh.id,
+                  userId: fresh.userId,
+                  status: "pending",
+                  runAfter: new Date(),
+                });
+              }
             }
           } else if (!creditPaused && auto.enabled) {
             const automationRecord =
@@ -527,6 +545,9 @@ async function processOnePendingBatch(
               payload: null,
             })
             .where(eq(jobs.id, job.id));
+          if (job.positionId) {
+            await finalizeRebalanceInFlightFlags(db, job.positionId);
+          }
           processed += 1;
           continue;
         }
@@ -651,6 +672,8 @@ async function processOnePendingBatch(
             ? "wallet"
             : undefined;
 
+        const forceExactPreMintSwap = !isManualRebalance;
+
         let built = await workerTickDeps.buildRebalancePipelineCalls(publicClient, {
           chainId: p.chainId,
           recipient,
@@ -662,6 +685,7 @@ async function processOnePendingBatch(
           exitProceeds0: exitProceeds?.amount0,
           exitProceeds1: exitProceeds?.amount1,
           tailTotalsSource,
+          forceExactPreMintSwap,
         });
 
         /** True when exit planner had nothing on-chain and we immediately switched to tail in this same pass. */
@@ -684,6 +708,7 @@ async function processOnePendingBatch(
             exitProceeds0: recoveredProceeds?.amount0,
             exitProceeds1: recoveredProceeds?.amount1,
             tailTotalsSource: isRecoveryJob ? "wallet" : undefined,
+            forceExactPreMintSwap,
           });
         }
 
