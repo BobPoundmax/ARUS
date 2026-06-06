@@ -4,6 +4,7 @@ import { getAmountsForLiquidity, getSqrtRatioAtTick } from "@arus/domain";
 import { seedRegistryCacheForTests } from "../src/services/registry.ts";
 import {
   buildExitStageCalls,
+  buildRebalancePipelineCalls,
   depositUsdFromAutomation,
   isMintBelowDepositThreshold,
   isRecoveryWalletBalanceLagging,
@@ -11,6 +12,7 @@ import {
   liquidityBigIntFromSyncSnapshot,
   needsCollectOnly,
   REBALANCE_MIN_DEPLOY_DEPOSIT_BPS,
+  RECOVERY_WALLET_LAG_MIN_BPS,
   resolveRebalanceTailTotals,
   resolveRecoveryWalletMintBudget,
   isRecoveryMintUnderdeployed,
@@ -117,6 +119,10 @@ test("resolveRecoveryWalletMintBudget scales down wallet that exceeds close liqu
   assert.ok(budget.total1 > 0n);
 });
 
+test("RECOVERY_WALLET_LAG_MIN_BPS is 75%", () => {
+  assert.equal(RECOVERY_WALLET_LAG_MIN_BPS, 7_500n);
+});
+
 test("isRecoveryWalletBalanceLagging false when wallet liquidity is near close estimate", () => {
   const targetL = 5n * 10n ** 17n;
   const { amount0: p0, amount1: p1 } = getAmountsForLiquidity(sqrtP, tickLower, tickUpper, targetL);
@@ -125,6 +131,28 @@ test("isRecoveryWalletBalanceLagging false when wallet liquidity is near close e
   assert.equal(
     isRecoveryWalletBalanceLagging(proceeds, wallet, sqrtP, tickLower, tickUpper),
     false,
+  );
+});
+
+test("isRecoveryWalletBalanceLagging false at 80% of close estimate (75% threshold)", () => {
+  const targetL = 5n * 10n ** 17n;
+  const { amount0: p0, amount1: p1 } = getAmountsForLiquidity(sqrtP, tickLower, tickUpper, targetL);
+  const proceeds = { amount0: p0, amount1: p1 };
+  const wallet = { balance0: (p0 * 80n) / 100n, balance1: (p1 * 80n) / 100n };
+  assert.equal(
+    isRecoveryWalletBalanceLagging(proceeds, wallet, sqrtP, tickLower, tickUpper),
+    false,
+  );
+});
+
+test("isRecoveryWalletBalanceLagging true at 70% of close estimate (75% threshold)", () => {
+  const targetL = 5n * 10n ** 17n;
+  const { amount0: p0, amount1: p1 } = getAmountsForLiquidity(sqrtP, tickLower, tickUpper, targetL);
+  const proceeds = { amount0: p0, amount1: p1 };
+  const wallet = { balance0: (p0 * 70n) / 100n, balance1: (p1 * 70n) / 100n };
+  assert.equal(
+    isRecoveryWalletBalanceLagging(proceeds, wallet, sqrtP, tickLower, tickUpper),
+    true,
   );
 });
 
@@ -260,4 +288,74 @@ test("isPositionValueBelowDepositThreshold includes uncollected fees in deployab
     }),
     false,
   );
+});
+
+const tailAutomation = {
+  autoRebalance: {
+    enabled: true,
+    bufferTicks: 10,
+    bufferInsideEnabled: false,
+    ticksBelowPrice: 60,
+    ticksAbovePrice: 60,
+    preMintSwapMode: "heuristic",
+  },
+  syncSnapshot: {
+    tickLower,
+    tickUpper,
+    poolTick: 0,
+    tickSpacing: 60,
+    liquidity: "0",
+    sqrtPriceX96: sqrtP.toString(),
+    token0: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+    token1: "0x4200000000000000000000000000000000000006",
+    fee: 500,
+    amount0: "0",
+    amount1: "0",
+  },
+  positionChain: { chainStartUsd: { num: "10000", den: "1" } },
+};
+
+test("normal auto-rebalance tail budget uses per-token cap without recovery lag semantics", () => {
+  const targetL = 5n * 10n ** 17n;
+  const { amount0: p0, amount1: p1 } = getAmountsForLiquidity(sqrtP, tickLower, tickUpper, targetL);
+  const wallet0 = (p0 * 72n) / 100n;
+  const wallet1 = (p1 * 72n) / 100n;
+  const resolved = resolveRebalanceTailTotals(
+    { amount0: p0, amount1: p1 },
+    { balance0: wallet0, balance1: wallet1 },
+  );
+  assert.equal(resolved.total0, wallet0);
+  assert.equal(resolved.total1, wallet1);
+  assert.equal(
+    isRecoveryWalletBalanceLagging(
+      { amount0: p0, amount1: p1 },
+      { balance0: wallet0, balance1: wallet1 },
+      sqrtP,
+      tickLower,
+      tickUpper,
+    ),
+    true,
+  );
+});
+
+test("buildRebalancePipelineCalls recovery wallet tail lag-checks at 72% wallet", async () => {
+  const targetL = 5n * 10n ** 17n;
+  const { amount0: p0, amount1: p1 } = getAmountsForLiquidity(sqrtP, tickLower, tickUpper, targetL);
+  const wallet0 = (p0 * 72n) / 100n;
+  const wallet1 = (p1 * 72n) / 100n;
+  const mockClient = {} as import("viem").PublicClient;
+  const out = await buildRebalancePipelineCalls(mockClient, {
+    chainId: 8453,
+    recipient: "0x0000000000000000000000000000000000000001",
+    nftTokenId: 1n,
+    automation: tailAutomation,
+    stage: "tail",
+    tailTotalsSource: "wallet",
+    walletBalance0: wallet0,
+    walletBalance1: wallet1,
+    exitProceeds0: p0,
+    exitProceeds1: p1,
+  });
+  assert.ok(out && "error" in out);
+  assert.equal(out.error, "recovery_wallet_balance_lagging");
 });

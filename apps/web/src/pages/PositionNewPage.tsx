@@ -364,7 +364,7 @@ export function PositionNewPage() {
   const [offsetUp, setOffsetUp] = useState(300);
 
   const [bufferTicks, setBufferTicks] = useState("25");
-  const [bufferInsideEnabled, setBufferInsideEnabled] = useState(true);
+  const [bufferInsideEnabled, setBufferInsideEnabled] = useState(false);
   const [reinvestEnabled, setReinvestEnabled] = useState(false);
   const [reinvestThresholdPct, setReinvestThresholdPct] = useState("1");
 

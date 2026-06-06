@@ -25,7 +25,7 @@ import {
   parseSyncSnapshot,
   shouldTriggerAutoRebalance,
 } from "../services/uniswap/autoRebalance.js";
-import { computeDistanceInsideToBoundary } from "@arus/domain";
+import { computeDistanceInsideToBoundary, clampAutoRebalanceBufferSettings } from "@arus/domain";
 import { shouldTriggerReinvest } from "@arus/domain";
 import { applyManualActionFee } from "../billing/platformFee.js";
 import { buildReinvestPipelineCalls } from "../services/uniswap/reinvestCalls.js";
@@ -387,9 +387,16 @@ async function processOnePendingBatch(
               }),
             );
           }
+          const clamped = clampAutoRebalanceBufferSettings({
+            bufferTicks: auto.bufferTicks,
+            bufferInsideEnabled: auto.bufferInsideEnabled,
+            ticksBelowPrice: auto.ticksBelowPrice,
+            ticksAbovePrice: auto.ticksAbovePrice,
+          });
+          const autoForTrigger = { ...auto, bufferTicks: clamped.bufferTicks };
           if (
             !creditPaused &&
-            shouldTriggerAutoRebalance(auto, sync) &&
+            shouldTriggerAutoRebalance(autoForTrigger, sync) &&
             !zeroLiquidity &&
             !positionIsDust
           ) {
@@ -752,7 +759,7 @@ async function processOnePendingBatch(
             ? "wallet"
             : undefined;
 
-        const forceExactPreMintSwap = !isManualRebalance;
+        const forceExactPreMintSwap = !isManualRebalance && auto.preMintSwapMode === "exact";
 
         let built = await workerTickDeps.buildRebalancePipelineCalls(publicClient, {
           chainId: p.chainId,
@@ -1030,8 +1037,38 @@ async function processOnePendingBatch(
           !recoveredTailWithoutExitTxs && initialResolvedStage === "exit";
 
         if (finishedExitLiquidityPhase) {
-          const proceedsForSaga =
+          const snapshotEstimate =
             computeExitProceedsFromAutomation(positionAutomation) ?? snapshotExitProceeds;
+          let proceedsForSaga = snapshotEstimate;
+          const exitSyncSnapshot = syncSnapshotFromPosition(positionAutomation);
+          if (exitSyncSnapshot) {
+            try {
+              const token0 = exitSyncSnapshot.token0 as `0x${string}`;
+              const token1 = exitSyncSnapshot.token1 as `0x${string}`;
+              const wb = await workerTickDeps.readWalletTokenBalances(
+                publicClient,
+                token0,
+                token1,
+                recipient,
+              );
+              if (snapshotEstimate) {
+                proceedsForSaga = {
+                  amount0:
+                    wb.balance0 <= snapshotEstimate.amount0
+                      ? wb.balance0
+                      : snapshotEstimate.amount0,
+                  amount1:
+                    wb.balance1 <= snapshotEstimate.amount1
+                      ? wb.balance1
+                      : snapshotEstimate.amount1,
+                };
+              } else if (wb.balance0 > 0n || wb.balance1 > 0n) {
+                proceedsForSaga = { amount0: wb.balance0, amount1: wb.balance1 };
+              }
+            } catch {
+              /* keep snapshot estimate */
+            }
+          }
           const sagaProceedsPatch = proceedsForSaga
             ? exitProceedsToSagaStrings(proceedsForSaga)
             : {};
@@ -1391,6 +1428,36 @@ async function processOnePendingBatch(
           .where(eq(jobs.id, job.id));
         if (terminal && job.type === "rebalance" && job.positionId) {
           await finalizeRebalanceInFlightFlags(db, job.positionId);
+          const [pDead] = await db
+            .select()
+            .from(positions)
+            .where(eq(positions.id, job.positionId))
+            .limit(1);
+          if (pDead) {
+            const deadAutomation =
+              pDead.automation && typeof pDead.automation === "object"
+                ? (pDead.automation as Record<string, unknown>)
+                : null;
+            if (deadAutomation?.recoveryPending === true) {
+              const deadSync =
+                deadAutomation.syncSnapshot && typeof deadAutomation.syncSnapshot === "object"
+                  ? (deadAutomation.syncSnapshot as Record<string, unknown>)
+                  : null;
+              const recoveryWallet = await fetchRecoveryWalletBalances(db, env, {
+                userId: pDead.userId,
+                chainId: pDead.chainId,
+                syncSnapshot: deadSync,
+              });
+              await enqueueRebalanceRecoveryIfNeeded(db, {
+                positionId: pDead.id,
+                userId: pDead.userId,
+                status: pDead.status,
+                chainId: pDead.chainId,
+                automation: deadAutomation,
+                wallet: recoveryWallet,
+              });
+            }
+          }
         }
         if (terminal && job.type === "reinvest" && job.positionId) {
           await finalizeReinvestInFlightFlags(db, job.positionId);

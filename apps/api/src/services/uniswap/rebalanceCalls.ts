@@ -183,7 +183,8 @@ export function resolveRebalanceTailTotals(
   };
 }
 
-const RECOVERY_WALLET_LAG_MIN_BPS = 9_500n;
+/** Minimum wallet deployable liquidity vs close estimate before tail mint is deferred (75%). */
+export const RECOVERY_WALLET_LAG_MIN_BPS = 7_500n;
 const RECOVERY_BUDGET_SCALE_BPS = 10_000n;
 
 function rebalanceTickRangeFromAutomation(
@@ -672,6 +673,9 @@ export async function buildRebalancePipelineCalls(
     const wallet = { balance0: args.walletBalance0, balance1: args.walletBalance1 };
     if (args.exitProceeds0 !== undefined && args.exitProceeds1 !== undefined && sqrtP !== null) {
       const proceeds = { amount0: args.exitProceeds0, amount1: args.exitProceeds1 };
+      if (proceeds.amount0 > wallet.balance0 || proceeds.amount1 > wallet.balance1) {
+        return { error: "recovery_wallet_balance_lagging", detail: "wait_for_exit_settlement" };
+      }
       if (isRecoveryWalletBalanceLagging(proceeds, wallet, sqrtP, tickLower, tickUpper)) {
         return { error: "recovery_wallet_balance_lagging", detail: "wait_for_exit_settlement" };
       }
@@ -694,25 +698,9 @@ export async function buildRebalancePipelineCalls(
       args.walletBalance0 !== undefined && args.walletBalance1 !== undefined
         ? { balance0: args.walletBalance0, balance1: args.walletBalance1 }
         : undefined;
-    if (wallet && sqrtP !== null) {
-      if (
-        args.exitProceeds0 !== undefined &&
-        args.exitProceeds1 !== undefined &&
-        (proceeds.amount0 > wallet.balance0 || proceeds.amount1 > wallet.balance1)
-      ) {
-        return { error: "recovery_wallet_balance_lagging", detail: "wait_for_exit_settlement" };
-      }
-      if (isRecoveryWalletBalanceLagging(proceeds, wallet, sqrtP, tickLower, tickUpper)) {
-        return { error: "recovery_wallet_balance_lagging", detail: "wait_for_exit_settlement" };
-      }
-      const budget = resolveRecoveryWalletMintBudget(proceeds, wallet, sqrtP, tickLower, tickUpper);
-      total0 = budget.total0;
-      total1 = budget.total1;
-    } else {
-      const resolved = resolveRebalanceTailTotals(proceeds, wallet);
-      total0 = resolved.total0;
-      total1 = resolved.total1;
-    }
+    const resolved = resolveRebalanceTailTotals(proceeds, wallet);
+    total0 = resolved.total0;
+    total1 = resolved.total1;
   }
 
   const tail = await buildTailCallsFromTotals(publicClient, {

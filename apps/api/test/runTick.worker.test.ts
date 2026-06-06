@@ -8,6 +8,23 @@ import {
   workerTickDeps,
 } from "../src/worker/runTick.ts";
 import { createTickMemoryDb, type MemJob, type MemPos, type MemWallet } from "./tickMemoryDb.ts";
+import { seedRegistryCacheForTests } from "../src/services/registry.ts";
+
+seedRegistryCacheForTests({
+  chainId: 8453,
+  tokens: [
+    {
+      symbol: "USDC",
+      address: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+      decimals: 6,
+    },
+    {
+      symbol: "WETH",
+      address: "0x4200000000000000000000000000000000000006",
+      decimals: 18,
+    },
+  ],
+});
 
 /** Worker tests bypass `loadEnv()`; rebalance retry/backoff requires these fields. */
 const stubWorkerEnv = {
@@ -439,7 +456,7 @@ test("runWorkerTick: exit stage completes leaves pending with saga tail", async 
     ],
     endsWithMint: false,
   });
-  workerTickDeps.readWalletTokenBalances = async () => ({ balance0: 0n, balance1: 0n });
+  workerTickDeps.readWalletTokenBalances = async () => ({ balance0: 1100n, balance1: 2050n });
   workerTickDeps.parseMintedNpmTokenIdFromReceipt = () => null;
   workerTickDeps.resolveTxFees = async () => ({});
   workerTickDeps.getPublicClient = () =>
@@ -1284,6 +1301,123 @@ test("runWorkerTick: stale auto-rebalance cancel clears rebalanceInFlight", asyn
     assert.equal((row?.automation as Record<string, unknown>).rebalanceInFlight, undefined);
     const j = db._state.jobs.find((x) => x.id === JOB_REBAL);
     assert.equal(j!.status, "completed");
+  } finally {
+    Object.assign(workerTickDeps, prev);
+  }
+});
+
+test("runWorkerTick: dead tail rebalance re-enqueues recovery job when recoveryPending", async () => {
+  const syncSnapshot = {
+    tickLower: 100,
+    tickUpper: 200,
+    poolTick: 150,
+    tickSpacing: 5,
+    liquidity: "0",
+    sqrtPriceX96:
+      "14614467034852101032872730522039888223787239703017855885183993609478489105909673545",
+    token0: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+    token1: "0x4200000000000000000000000000000000000006",
+    fee: 500,
+    amount0: "0",
+    amount1: "0",
+  };
+  const automation = {
+    autoRebalance: { ...baseAuto, bufferInsideEnabled: true },
+    recoveryPending: true,
+    syncSnapshot,
+    positionChain: {
+      chainStartedAt: "2025-01-01T00:00:00.000Z",
+      chainStartUsd: { num: "100", den: "1" },
+      chainFeesCollectedUsd: { num: "0", den: "1" },
+      segments: [
+        {
+          nftTokenId: "1",
+          startedAt: "2025-01-01T00:00:00.000Z",
+          endedAt: null,
+          startUsd: { num: "100", den: "1" },
+          endUsd: null,
+          closeSyncSnapshot: {
+            ...syncSnapshot,
+            amount0: "1000",
+            amount1: "2000",
+          },
+        },
+      ],
+    },
+  };
+  const position: MemPos = {
+    id: PID1,
+    userId: UID1,
+    chainId: 8453,
+    nftTokenId: "1",
+    status: "active",
+    automation,
+  };
+  const rebalanceJob: MemJob = {
+    id: JOB_REBAL,
+    type: "rebalance",
+    positionId: PID1,
+    userId: UID1,
+    status: "pending",
+    runAfter: new Date(0),
+    attempts: 4,
+    maxAttempts: 5,
+    lastError: "recovery_wallet_balance_lagging:wait_for_exit_settlement",
+    payload: {
+      rebalanceSaga: {
+        version: 1,
+        stage: "tail",
+        txHashes: ["0x" + "aa".repeat(32)],
+        exitProceeds0: "1000",
+        exitProceeds1: "2000",
+      },
+    },
+    createdAt: new Date(),
+    updatedAt: new Date(),
+  };
+  const wallet: MemWallet = {
+    id: WID1,
+    userId: UID1,
+    mode: "pk",
+    executorAddress: "0x0000000000000000000000000000000000000001",
+    encPayload: "enc",
+    revokedAt: null,
+    createdAt: new Date(),
+  };
+  const db = createTickMemoryDb({ positions: [position], jobs: [rebalanceJob], wallets: [wallet] });
+  const prev = { ...workerTickDeps };
+  workerTickDeps.syncPositionFromChain = async () => {};
+  workerTickDeps.decryptPrivateKey = () => "0x" + "11".repeat(32) as `0x${string}`;
+  workerTickDeps.privateKeyToAccount = () =>
+    ({
+      address: "0x0000000000000000000000000000000000000001",
+    }) as ReturnType<(typeof workerTickDeps)["privateKeyToAccount"]>;
+  workerTickDeps.buildRebalancePipelineCalls = async () => ({
+    error: "recovery_wallet_balance_lagging",
+    detail: "wait_for_exit_settlement",
+  });
+  workerTickDeps.readWalletTokenBalances = async () => ({ balance0: 100n, balance1: 200n });
+  workerTickDeps.getPublicClient = () =>
+    ({
+      getTransactionCount: async () => 0n,
+    }) as ReturnType<(typeof workerTickDeps)["getPublicClient"]>;
+  try {
+    await runWorkerTick(db, { ...stubWorkerEnv, PK_ENCRYPTION_KEY: "x".repeat(32) } as Env, {
+      skipEnqueueAutoRebalanceSyncJobs: true,
+      skipRebalanceSecondBatch: true,
+    });
+    const deadJob = db._state.jobs.find((x) => x.id === JOB_REBAL);
+    assert.equal(deadJob!.status, "dead");
+    const recoveryJob = db._state.jobs.find(
+      (j) =>
+        j.type === "rebalance" &&
+        j.id !== JOB_REBAL &&
+        j.positionId === PID1 &&
+        j.status === "pending",
+    );
+    assert.ok(recoveryJob);
+    const payload = recoveryJob!.payload as Record<string, unknown>;
+    assert.equal(payload.source, "recovery");
   } finally {
     Object.assign(workerTickDeps, prev);
   }
