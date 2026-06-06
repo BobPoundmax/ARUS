@@ -74,7 +74,12 @@ const REFRESH_MONITOR_INTERVAL_MS = 1_500;
 const SYNC_STALE_TTL_MS = 5 * 60 * 1000;
 const AUTO_SYNC_COOLDOWN_MS = 30_000;
 const AUTO_SYNC_REFRESH_DELAY_MS = 3_000;
+const EMPTY_DISCOVER_COOLDOWN_MS = 30_000;
 const TG_POSITIONS_BOOTSTRAP_KEY = "arus:tg-positions-bootstrap-v1";
+
+function tgPositionsBootstrapKey(chainId: number): string {
+  return `${TG_POSITIONS_BOOTSTRAP_KEY}:${chainId}`;
+}
 
 type SyncSnapshot = {
   token0: string | null;
@@ -522,6 +527,21 @@ async function runPositionsRefreshPipeline(args: PositionsRefreshPipelineArgs): 
     const me = (await meRes.json()) as { wallet?: { executorAddress?: string } | null };
     const executorAddress = me.wallet?.executorAddress;
     if (!executorAddress) {
+      // #region agent log
+      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "1fb403" },
+        body: JSON.stringify({
+          sessionId: "1fb403",
+          runId: "post-fix",
+          hypothesisId: "E",
+          location: "PositionsListPage.tsx:runPositionsRefreshPipeline",
+          message: "discover skipped: no executor wallet",
+          data: { chainId },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+      // #endregion
       setListMessage(t("positions.list.refreshNoWallet"));
       return false;
     }
@@ -537,7 +557,23 @@ async function runPositionsRefreshPipeline(args: PositionsRefreshPipelineArgs): 
       }),
     });
     if (!discoverRes.ok) {
-      setListMessage(`${t("positions.list.refreshFailed")}: ${await readApiErrorBody(discoverRes)}`);
+      const discoverError = await readApiErrorBody(discoverRes);
+      // #region agent log
+      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "1fb403" },
+        body: JSON.stringify({
+          sessionId: "1fb403",
+          runId: "post-fix",
+          hypothesisId: "A,E",
+          location: "PositionsListPage.tsx:runPositionsRefreshPipeline",
+          message: "discover request failed",
+          data: { chainId, executorAddress, status: discoverRes.status, discoverError },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+      // #endregion
+      setListMessage(`${t("positions.list.refreshFailed")}: ${discoverError}`);
       return false;
     }
     const discover = (await discoverRes.json()) as {
@@ -675,7 +711,8 @@ export function PositionsListPage() {
     chainId: null,
     at: 0,
   });
-  const tgBootstrapStartedRef = useRef(false);
+  const tgBootstrapStartedRef = useRef<Record<number, boolean>>({});
+  const emptyDiscoverRef = useRef<{ chainId: number; at: number } | null>(null);
 
   const fetchPositions = useCallback(async (): Promise<ApiPosition[]> => {
     const params = new URLSearchParams({ chainId: String(chainId) });
@@ -950,13 +987,14 @@ export function PositionsListPage() {
     if (loading || loadError) return;
     if (typeof sessionStorage === "undefined") return;
     if (!initData || initData.length === 0) return;
-    if (tgBootstrapStartedRef.current) return;
-    if (sessionStorage.getItem(TG_POSITIONS_BOOTSTRAP_KEY) === "1") {
-      tgBootstrapStartedRef.current = true;
+    if (tgBootstrapStartedRef.current[chainId]) return;
+    const bootstrapKey = tgPositionsBootstrapKey(chainId);
+    if (sessionStorage.getItem(bootstrapKey) === "1") {
+      tgBootstrapStartedRef.current[chainId] = true;
       return;
     }
-    tgBootstrapStartedRef.current = true;
-    sessionStorage.setItem(TG_POSITIONS_BOOTSTRAP_KEY, "1");
+    tgBootstrapStartedRef.current[chainId] = true;
+    sessionStorage.setItem(bootstrapKey, "1");
     void runPositionsRefreshPipeline({
       chainId,
       silent: true,
@@ -970,6 +1008,54 @@ export function PositionsListPage() {
       },
     });
   }, [loading, loadError, chainId, initData, fetchPositions, queueSyncForSelectedNetwork, t]);
+
+  // Import on-chain NPM positions when the DB list is empty for this network.
+  useEffect(() => {
+    if (loading || loadError || refreshing) return;
+    if (chainPositions.length > 0) return;
+    if (refreshBlocked) return;
+    const now = Date.now();
+    const prev = emptyDiscoverRef.current;
+    if (prev?.chainId === chainId && now - prev.at < EMPTY_DISCOVER_COOLDOWN_MS) return;
+    emptyDiscoverRef.current = { chainId, at: now };
+    // #region agent log
+    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "1fb403" },
+      body: JSON.stringify({
+        sessionId: "1fb403",
+        runId: "post-fix",
+        hypothesisId: "A,E",
+        location: "PositionsListPage.tsx:emptyListDiscover",
+        message: "auto discover for empty chain list",
+        data: { chainId },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
+    void runPositionsRefreshPipeline({
+      chainId,
+      silent: true,
+      fetchPositions,
+      queueSyncForSelectedNetwork,
+      setPositions,
+      setListMessage,
+      t,
+      bumpAutoSyncCooldown: () => {
+        autoSyncStateRef.current = { chainId, at: Date.now() };
+      },
+    });
+  }, [
+    loading,
+    loadError,
+    refreshing,
+    chainId,
+    chainPositions.length,
+    refreshBlocked,
+    fetchPositions,
+    queueSyncForSelectedNetwork,
+    t,
+  ]);
 
   const runPrepareSingleTx = useCallback(
     async (position: ApiPosition, operation: "collect" | "burn" | "close") => {
