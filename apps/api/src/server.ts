@@ -770,6 +770,38 @@ app.get("/positions", { preHandler: requireUser }, async (req, reply) => {
 
   const list = allRows.filter((p) => shouldIncludePositionInList(p.automation, p.status));
 
+  // #region agent log
+  fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "1fb403" },
+    body: JSON.stringify({
+      sessionId: "1fb403",
+      runId: "pre-fix",
+      hypothesisId: "B,C",
+      location: "server.ts:GET /positions",
+      message: "positions list query",
+      data: {
+        chainId: query.data.chainId ?? null,
+        allCount: allRows.length,
+        includedCount: list.length,
+        included: list.map((p) => ({
+          id: p.id,
+          status: p.status,
+          nftTokenId: p.nftTokenId,
+        })),
+        excluded: allRows
+          .filter((p) => !shouldIncludePositionInList(p.automation, p.status))
+          .map((p) => ({
+            id: p.id,
+            status: p.status,
+            nftTokenId: p.nftTokenId,
+          })),
+      },
+      timestamp: Date.now(),
+    }),
+  }).catch(() => {});
+  // #endregion
+
   // Enrich each position with the latest sync job so the UI can surface
   // sync failures (e.g. RPC errors) without exposing the raw jobs table.
   const positionIds = list.map((p) => p.id);
@@ -1147,6 +1179,33 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
     inserted += 1;
     if (isFreshMint && insertedRow) importedPositionId = insertedRow.id;
   }
+
+  // #region agent log
+  fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "1fb403" },
+    body: JSON.stringify({
+      sessionId: "1fb403",
+      runId: "pre-fix",
+      hypothesisId: "A,E",
+      location: "server.ts:POST /positions/discover",
+      message: "discover completed",
+      data: {
+        chainId: body.data.chainId,
+        executorAddress: body.data.address,
+        positionsFound: tokenIds.length,
+        nftTokenIds: tokenIds.map((t) => t.toString()),
+        positionsInserted: inserted,
+        positionsReopened: reopened,
+        positionsReassigned: reassigned,
+        positionsReconciled: reconciled,
+        importedPositionId,
+      },
+      timestamp: Date.now(),
+    }),
+  }).catch(() => {});
+  // #endregion
+
   return {
     address: body.data.address,
     nativeWei: balance.toString(),

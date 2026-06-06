@@ -544,7 +544,28 @@ async function runPositionsRefreshPipeline(args: PositionsRefreshPipelineArgs): 
       positionsFound?: number;
       positionsInserted?: number;
       positionsReopened?: number;
+      nftTokenIds?: string[];
     };
+
+    // #region agent log
+    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "1fb403" },
+      body: JSON.stringify({
+        sessionId: "1fb403",
+        runId: "pre-fix",
+        hypothesisId: "A,E",
+        location: "PositionsListPage.tsx:runPositionsRefreshPipeline",
+        message: "discover response",
+        data: {
+          chainId,
+          executorAddress,
+          discover,
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
 
     const refreshStartedAtMs = Date.now();
     const latestPositions = await fetchPositions();
@@ -720,6 +741,30 @@ export function PositionsListPage() {
     setLoadError(null);
     try {
       const list = await fetchPositions();
+      // #region agent log
+      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "1fb403" },
+        body: JSON.stringify({
+          sessionId: "1fb403",
+          runId: "pre-fix",
+          hypothesisId: "D",
+          location: "PositionsListPage.tsx:reloadList",
+          message: "fetched positions from API",
+          data: {
+            chainId,
+            apiCount: list.length,
+            positions: list.map((p) => ({
+              id: p.id,
+              status: p.status,
+              nftTokenId: p.nftTokenId,
+              liquidity: parseSyncSnapshot(p.automation).liquidity?.toString() ?? null,
+            })),
+          },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+      // #endregion
       setPositions(list);
     } catch (error) {
       const message = error instanceof Error && error.message ? error.message : t("errors.generic");
@@ -766,8 +811,37 @@ export function PositionsListPage() {
       if (p.status.trim().toLowerCase() === "active") return true;
       return p.recovering || rowMatchesStatusFilter(deriveDisplayBucket(p), statusFilter);
     });
-    return [...source].sort(comparePositionsStable);
-  }, [chainPositions, statusFilter]);
+    const sorted = [...source].sort(comparePositionsStable);
+    // #region agent log
+    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "1fb403" },
+      body: JSON.stringify({
+        sessionId: "1fb403",
+        runId: "pre-fix",
+        hypothesisId: "D",
+        location: "PositionsListPage.tsx:visiblePositions",
+        message: "UI visibility filter",
+        data: {
+          chainId,
+          chainCount: chainPositions.length,
+          visibleCount: sorted.length,
+          statusFilter,
+          hidden: chainPositions
+            .filter((p) => !source.includes(p))
+            .map((p) => ({
+              id: p.id,
+              status: p.status,
+              bucket: deriveDisplayBucket(p),
+              kind: derivePositionKind(p),
+            })),
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
+    return sorted;
+  }, [chainPositions, statusFilter, chainId]);
 
   useEffect(() => {
     if (!statusFilterOpen) return;
