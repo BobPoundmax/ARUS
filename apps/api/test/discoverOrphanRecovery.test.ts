@@ -254,7 +254,7 @@ test("shouldIncludeClosedPositionInList when auto-rebalance enabled", () => {
       },
       "closed",
     ),
-    false,
+    true,
   );
   assert.equal(
     shouldIncludeClosedPositionInList(
@@ -422,6 +422,13 @@ test("shouldDiscoverSurfaceOwnedFundedNftRow surfaces hidden active and abandone
       { recoveryArchivedAt: "2026-06-03", autoRebalance: baseAuto },
       empty,
     ),
+    false,
+  );
+  assert.equal(
+    shouldIncludeClosedPositionInList(
+      { recoveryArchivedAt: "2026-06-03", autoRebalance: baseAuto },
+      "active",
+    ),
     true,
   );
   assert.equal(
@@ -459,5 +466,13 @@ test("shouldDiscoverSurfaceOwnedFundedNftRow surfaces hidden active and abandone
       empty,
     ),
     false,
+  );
+  assert.equal(
+    shouldDiscoverSurfaceOwnedFundedNftRow(
+      "active",
+      { autoRebalance: baseAuto },
+      funded,
+    ),
+    true,
   );
 });

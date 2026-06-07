@@ -342,19 +342,17 @@ export function shouldDiscoverSurfaceOwnedFundedNftRow(
   automation: unknown,
   onchain: { liquidity: bigint; owed0: bigint; owed1: bigint },
 ): boolean {
+  // Executor-owned NPM with pool liquidity or fees must always become listable.
+  if (onchainPositionHasFundedValue(onchain)) return true;
   if (!shouldIncludePositionInList(automation, status)) {
     const st = status.trim().toLowerCase();
     if (st === "active") return true;
-    if (onchainPositionHasFundedValue(onchain)) return true;
     if (shouldDiscoverReopenClosedRow(st, automation)) return true;
     return false;
   }
   const st = status.trim().toLowerCase();
   if (st === "archived" || st === "closed" || st === "inactive") {
-    return (
-      shouldDiscoverReopenClosedRow(st, automation) ||
-      shouldDiscoverSurfaceOwnedFundedNft(st, onchain)
-    );
+    return shouldDiscoverReopenClosedRow(st, automation);
   }
   return false;
 }
@@ -719,19 +717,21 @@ export function shouldIncludePositionInList(
 ): boolean {
   const st = status.trim().toLowerCase();
   if (st === "archived") return false;
-  if (isRecoveryAbandoned(automation)) return false;
-  if (isChainHistoryHiddenByUser(automation)) return false;
   if (!automation || typeof automation !== "object") return st !== "closed";
   const record = automation as Record<string, unknown>;
+  // Funded snapshot always listable — matches Uniswap open-position parity.
+  if (positionRowHasListableOnChainValue(automation)) return true;
   if (isRebalanceInFlightAutomation(automation)) return true;
   if (record.recoveryPending === true) return true;
   if (st === "active") return true;
+  if (isRecoveryAbandoned(automation)) return false;
+  if (isChainHistoryHiddenByUser(automation)) return false;
   if (st !== "closed" && st !== "inactive") {
     const sync = syncSnapshotFromAutomation(automation);
     if (!sync) return true;
-    return positionRowHasListableOnChainValue(automation);
+    return false;
   }
-  return positionRowHasListableOnChainValue(automation);
+  return false;
 }
 
 /** @deprecated Use shouldIncludePositionInList */

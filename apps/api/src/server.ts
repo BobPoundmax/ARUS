@@ -140,6 +140,8 @@ import {
   shouldDiscoverSurfaceOwnedFundedNftRow,
   onchainValueFromSnapshot,
   snapshotHasFundedOnchainValue,
+  onchainPositionHasFundedValue,
+  positionRowHasListableOnChainValue,
 } from "./services/rebalance/rebalanceRecovery.js";
 import {
   hasPendingReinvestJob,
@@ -1077,6 +1079,9 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
         row.automation,
         onchain,
       );
+      const needsFundedSync =
+        onchainPositionHasFundedValue(onchain) &&
+        !positionRowHasListableOnChainValue(row.automation);
       if (shouldSurface) {
         const automation =
           row.automation && typeof row.automation === "object"
@@ -1088,6 +1093,8 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
           .update(positions)
           .set({ status: "active", automation })
           .where(eq(positions.id, row.id));
+      }
+      if (shouldSurface || needsFundedSync) {
         const [surfacedRow] = await db
           .select()
           .from(positions)
@@ -1100,15 +1107,27 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
             /* best-effort resync after surfacing */
           }
         }
-        reopened += 1;
-        discoverTrace.push({
-          nftTokenId,
-          dbStatus: st,
-          onchainLiquidity: onchain.liquidity.toString(),
-          onchainOwed0: onchain.owed0.toString(),
-          onchainOwed1: onchain.owed1.toString(),
-          action: "surfaced",
-        });
+        if (shouldSurface) {
+          reopened += 1;
+          discoverTrace.push({
+            nftTokenId,
+            dbStatus: st,
+            onchainLiquidity: onchain.liquidity.toString(),
+            onchainOwed0: onchain.owed0.toString(),
+            onchainOwed1: onchain.owed1.toString(),
+            action: "surfaced",
+          });
+        } else {
+          discoverTrace.push({
+            nftTokenId,
+            dbStatus: st,
+            onchainLiquidity: onchain.liquidity.toString(),
+            onchainOwed0: onchain.owed0.toString(),
+            onchainOwed1: onchain.owed1.toString(),
+            action: "synced",
+            reason: "funded_onchain_stale_snapshot",
+          });
+        }
         if (isFreshMint) importedPositionId = row.id;
       } else {
         discoverTrace.push({
@@ -1188,14 +1207,26 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
         r.status.trim().toLowerCase() !== "archived",
     );
     if (knownChainNftIds.has(nftTokenId) && hasVisibleRowForNft) {
+      if (!onchainPositionHasFundedValue(onchain)) {
+        discoverTrace.push({
+          nftTokenId,
+          dbStatus: null,
+          onchainLiquidity: onchain.liquidity.toString(),
+          onchainOwed0: onchain.owed0.toString(),
+          onchainOwed1: onchain.owed1.toString(),
+          action: "skipped",
+          reason: "known_chain_nft_visible_row",
+        });
+        continue;
+      }
       discoverTrace.push({
         nftTokenId,
         dbStatus: null,
         onchainLiquidity: onchain.liquidity.toString(),
         onchainOwed0: onchain.owed0.toString(),
         onchainOwed1: onchain.owed1.toString(),
-        action: "skipped",
-        reason: "known_chain_nft_visible_row",
+        action: "unchanged",
+        reason: "funded_known_chain_row_handled_above",
       });
       continue;
     }

@@ -720,7 +720,7 @@ export function PositionsListPage() {
     at: 0,
   });
   const tgBootstrapStartedRef = useRef<Record<number, boolean>>({});
-  const emptyDiscoverRef = useRef<{ chainId: number; at: number } | null>(null);
+  const discoverCooldownRef = useRef<{ chainId: number; at: number } | null>(null);
 
   const fetchPositions = useCallback(async (): Promise<ApiPosition[]> => {
     const params = new URLSearchParams({ chainId: String(chainId) });
@@ -853,6 +853,7 @@ export function PositionsListPage() {
 
   const visiblePositions = useMemo(() => {
     const source = chainPositions.filter((p) => {
+      if (hasPoolLiquidity(p)) return true;
       if (p.status.trim().toLowerCase() === "active") return true;
       return p.recovering || rowMatchesStatusFilter(deriveDisplayBucket(p), statusFilter);
     });
@@ -1017,15 +1018,14 @@ export function PositionsListPage() {
     });
   }, [loading, loadError, chainId, initData, fetchPositions, queueSyncForSelectedNetwork, t]);
 
-  // Import on-chain NPM positions when the DB list is empty for this network.
+  // Reconcile executor-owned NPM positions on every chain visit (Uniswap parity).
   useEffect(() => {
     if (loading || loadError || refreshing) return;
-    if (chainPositions.length > 0) return;
     if (refreshBlocked) return;
     const now = Date.now();
-    const prev = emptyDiscoverRef.current;
+    const prev = discoverCooldownRef.current;
     if (prev?.chainId === chainId && now - prev.at < EMPTY_DISCOVER_COOLDOWN_MS) return;
-    emptyDiscoverRef.current = { chainId, at: now };
+    discoverCooldownRef.current = { chainId, at: now };
     // #region agent log
     fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
       method: "POST",
@@ -1034,8 +1034,8 @@ export function PositionsListPage() {
         sessionId: "1fb403",
         runId: "post-fix",
         hypothesisId: "A,E",
-        location: "PositionsListPage.tsx:emptyListDiscover",
-        message: "auto discover for empty chain list",
+        location: "PositionsListPage.tsx:chainDiscover",
+        message: "auto discover on chain visit",
         data: { chainId },
         timestamp: Date.now(),
       }),
@@ -1058,7 +1058,6 @@ export function PositionsListPage() {
     loadError,
     refreshing,
     chainId,
-    chainPositions.length,
     refreshBlocked,
     fetchPositions,
     queueSyncForSelectedNetwork,
