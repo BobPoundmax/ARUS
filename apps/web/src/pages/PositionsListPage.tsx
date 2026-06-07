@@ -581,6 +581,13 @@ async function runPositionsRefreshPipeline(args: PositionsRefreshPipelineArgs): 
       positionsInserted?: number;
       positionsReopened?: number;
       nftTokenIds?: string[];
+      discoverTrace?: Array<{
+        nftTokenId: string;
+        action: string;
+        dbStatus: string | null;
+        onchainLiquidity: string;
+        reason?: string;
+      }>;
     };
 
     // #region agent log

@@ -138,6 +138,8 @@ import {
   shouldDiscoverReopenClosedRow,
   shouldDiscoverReopenClosedRowWithOnchainLiquidity,
   shouldDiscoverSurfaceOwnedFundedNftRow,
+  onchainValueFromSnapshot,
+  snapshotHasFundedOnchainValue,
 } from "./services/rebalance/rebalanceRecovery.js";
 import {
   hasPendingReinvestJob,
@@ -943,6 +945,15 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
   let reassigned = 0;
   let reconciled = 0;
   let importedPositionId: string | null = null;
+  const discoverTrace: Array<{
+    nftTokenId: string;
+    dbStatus: string | null;
+    onchainLiquidity: string;
+    onchainOwed0: string;
+    onchainOwed1: string;
+    action: string;
+    reason?: string;
+  }> = [];
   const ownedTokenIds = new Set(tokenIds.map((t) => t.toString()));
   const existingRows = await db
     .select({
@@ -1040,6 +1051,13 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
   for (const tid of tokenIds) {
     const nftTokenId = tid.toString();
     const isFreshMint = mintedTokenIdStr !== null && nftTokenId === mintedTokenIdStr;
+    let snapshot: PositionOnchainSnapshot | null = null;
+    try {
+      snapshot = await readPositionSnapshot(client, body.data.chainId, tid);
+    } catch {
+      snapshot = null;
+    }
+    const onchain = snapshot ? onchainValueFromSnapshot(snapshot) : { liquidity: 0n, owed0: 0n, owed1: 0n };
     const existing = await db
       .select({ id: positions.id, status: positions.status, automation: positions.automation })
       .from(positions)
@@ -1054,17 +1072,10 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
     const row = existing[0];
     if (row) {
       const st = row.status.trim().toLowerCase();
-      let onchainLiquidity = 0n;
-      try {
-        const snap = await readPositionSnapshot(client, body.data.chainId, tid);
-        onchainLiquidity = BigInt(snap.liquidity);
-      } catch {
-        onchainLiquidity = 0n;
-      }
       const shouldSurface = shouldDiscoverSurfaceOwnedFundedNftRow(
         st,
         row.automation,
-        onchainLiquidity,
+        onchain,
       );
       if (shouldSurface) {
         const automation =
@@ -1090,7 +1101,25 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
           }
         }
         reopened += 1;
+        discoverTrace.push({
+          nftTokenId,
+          dbStatus: st,
+          onchainLiquidity: onchain.liquidity.toString(),
+          onchainOwed0: onchain.owed0.toString(),
+          onchainOwed1: onchain.owed1.toString(),
+          action: "surfaced",
+        });
         if (isFreshMint) importedPositionId = row.id;
+      } else {
+        discoverTrace.push({
+          nftTokenId,
+          dbStatus: st,
+          onchainLiquidity: onchain.liquidity.toString(),
+          onchainOwed0: onchain.owed0.toString(),
+          onchainOwed1: onchain.owed1.toString(),
+          action: "unchanged",
+          reason: "existing_row_no_surface",
+        });
       }
       if (isFreshMint && importedPositionId === null && st !== "archived" && st !== "closed" && st !== "inactive") {
         importedPositionId = row.id;
@@ -1142,14 +1171,15 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
         }
       }
       reassigned += 1;
+      discoverTrace.push({
+        nftTokenId,
+        dbStatus: null,
+        onchainLiquidity: onchain.liquidity.toString(),
+        onchainOwed0: onchain.owed0.toString(),
+        onchainOwed1: onchain.owed1.toString(),
+        action: "reassigned",
+      });
       continue;
-    }
-
-    let snapshot: PositionOnchainSnapshot | null = null;
-    try {
-      snapshot = await readPositionSnapshot(client, body.data.chainId, tid);
-    } catch {
-      snapshot = null;
     }
 
     const hasVisibleRowForNft = existingRows.some(
@@ -1158,13 +1188,28 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
         r.status.trim().toLowerCase() !== "archived",
     );
     if (knownChainNftIds.has(nftTokenId) && hasVisibleRowForNft) {
+      discoverTrace.push({
+        nftTokenId,
+        dbStatus: null,
+        onchainLiquidity: onchain.liquidity.toString(),
+        onchainOwed0: onchain.owed0.toString(),
+        onchainOwed1: onchain.owed1.toString(),
+        action: "skipped",
+        reason: "known_chain_nft_visible_row",
+      });
       continue;
     }
 
-    // A zero-liquidity NFT we are not explicitly importing from a fresh mint is a
-    // spent leftover (e.g. the old NFT from a completed rebalance) — skip it so we
-    // don't surface a duplicate, un-automated "full" position.
-    if (snapshot !== null && snapshot.liquidity === "0" && !isFreshMint) {
+    if (snapshot !== null && !snapshotHasFundedOnchainValue(snapshot) && !isFreshMint) {
+      discoverTrace.push({
+        nftTokenId,
+        dbStatus: null,
+        onchainLiquidity: onchain.liquidity.toString(),
+        onchainOwed0: onchain.owed0.toString(),
+        onchainOwed1: onchain.owed1.toString(),
+        action: "skipped",
+        reason: "empty_onchain_nft",
+      });
       continue;
     }
 
@@ -1189,6 +1234,14 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
       })
       .returning({ id: positions.id });
     inserted += 1;
+    discoverTrace.push({
+      nftTokenId,
+      dbStatus: null,
+      onchainLiquidity: onchain.liquidity.toString(),
+      onchainOwed0: onchain.owed0.toString(),
+      onchainOwed1: onchain.owed1.toString(),
+      action: "inserted",
+    });
     if (isFreshMint && insertedRow) importedPositionId = insertedRow.id;
   }
 
@@ -1198,8 +1251,8 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
     headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "1fb403" },
     body: JSON.stringify({
       sessionId: "1fb403",
-      runId: "pre-fix",
-      hypothesisId: "A,E",
+      runId: "post-fix",
+      hypothesisId: "F,G",
       location: "server.ts:POST /positions/discover",
       message: "discover completed",
       data: {
@@ -1212,6 +1265,7 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
         positionsReassigned: reassigned,
         positionsReconciled: reconciled,
         importedPositionId,
+        discoverTrace,
       },
       timestamp: Date.now(),
     }),
@@ -1229,6 +1283,7 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
     nftTokenIds: tokenIds.map((t) => t.toString()),
     mintedNftTokenId: mintedTokenIdStr,
     importedPositionId,
+    discoverTrace,
   };
 });
 

@@ -284,15 +284,54 @@ export function shouldDiscoverReopenClosedRowWithOnchainLiquidity(
   _automation: unknown,
   onchainLiquidity: bigint,
 ): boolean {
-  return shouldDiscoverSurfaceOwnedFundedNft(status, onchainLiquidity);
+  return shouldDiscoverSurfaceOwnedFundedNft(status, {
+    liquidity: onchainLiquidity,
+    owed0: 0n,
+    owed1: 0n,
+  });
+}
+
+export function onchainPositionHasFundedValue(params: {
+  liquidity: bigint;
+  owed0: bigint;
+  owed1: bigint;
+}): boolean {
+  return params.liquidity > 0n || params.owed0 > 0n || params.owed1 > 0n;
+}
+
+export function onchainValueFromSnapshot(snap: {
+  liquidity: string;
+  uncollectedFees0?: string;
+  uncollectedFees1?: string;
+  tokensOwed0?: string;
+  tokensOwed1?: string;
+}): { liquidity: bigint; owed0: bigint; owed1: bigint } {
+  try {
+    const liquidity = BigInt(snap.liquidity);
+    const owed0 = BigInt(snap.uncollectedFees0 ?? snap.tokensOwed0 ?? "0");
+    const owed1 = BigInt(snap.uncollectedFees1 ?? snap.tokensOwed1 ?? "0");
+    return { liquidity, owed0, owed1 };
+  } catch {
+    return { liquidity: 0n, owed0: 0n, owed1: 0n };
+  }
+}
+
+export function snapshotHasFundedOnchainValue(snap: {
+  liquidity: string;
+  uncollectedFees0?: string;
+  uncollectedFees1?: string;
+  tokensOwed0?: string;
+  tokensOwed1?: string;
+}): boolean {
+  return onchainPositionHasFundedValue(onchainValueFromSnapshot(snap));
 }
 
 /** Funded NPM NFT still owned by the executor — row may need reactivation from closed/archived. */
 export function shouldDiscoverSurfaceOwnedFundedNft(
   status: string,
-  onchainLiquidity: bigint,
+  onchain: { liquidity: bigint; owed0: bigint; owed1: bigint },
 ): boolean {
-  if (onchainLiquidity <= 0n) return false;
+  if (!onchainPositionHasFundedValue(onchain)) return false;
   const st = status.trim().toLowerCase();
   return st === "archived" || st === "closed" || st === "inactive";
 }
@@ -301,17 +340,17 @@ export function shouldDiscoverSurfaceOwnedFundedNft(
 export function shouldDiscoverSurfaceOwnedFundedNftRow(
   status: string,
   automation: unknown,
-  onchainLiquidity: bigint,
+  onchain: { liquidity: bigint; owed0: bigint; owed1: bigint },
 ): boolean {
   const st = status.trim().toLowerCase();
+  if (st === "active") {
+    return isChainHistoryHiddenByUser(automation) || isRecoveryAbandoned(automation);
+  }
   if (st === "archived" || st === "closed" || st === "inactive") {
     return (
       shouldDiscoverReopenClosedRow(st, automation) ||
-      shouldDiscoverSurfaceOwnedFundedNft(st, onchainLiquidity)
+      shouldDiscoverSurfaceOwnedFundedNft(st, onchain)
     );
-  }
-  if (st === "active" && onchainLiquidity > 0n) {
-    return isChainHistoryHiddenByUser(automation) || isRecoveryAbandoned(automation);
   }
   return false;
 }

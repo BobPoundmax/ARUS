@@ -5,6 +5,7 @@ import type { Db } from "../../db/client.js";
 import { positions } from "../../db/schema.js";
 import {
   automationAfterDiscoverSurfaceOwnedFundedNft,
+  onchainValueFromSnapshot,
   shouldDiscoverSurfaceOwnedFundedNftRow,
 } from "../rebalance/rebalanceRecovery.js";
 import { extractMintedNpmTokenId } from "./mintFromReceipt.js";
@@ -100,11 +101,14 @@ export async function importFreshMintPosition(params: {
     } catch {
       onchainLiquidity = 0n;
     }
+    const onchain = snapshot
+      ? onchainValueFromSnapshot(snapshot)
+      : { liquidity: onchainLiquidity, owed0: 0n, owed1: 0n };
 
     const shouldReopen = shouldDiscoverSurfaceOwnedFundedNftRow(
       st,
       existing.automation,
-      onchainLiquidity,
+      onchain,
     );
     if (!shouldReopen) {
       return { mintedNftTokenId: nftTokenId, importedPositionId: null, positionsInserted: 0, positionsReopened: 0 };

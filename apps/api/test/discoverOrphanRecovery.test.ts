@@ -413,11 +413,14 @@ test("shouldDiscoverReopenClosedRow only for mid-recovery closed rows", () => {
 });
 
 test("shouldDiscoverSurfaceOwnedFundedNftRow surfaces hidden active and abandoned closed rows", () => {
+  const funded = { liquidity: 1000n, owed0: 0n, owed1: 0n };
+  const empty = { liquidity: 0n, owed0: 0n, owed1: 0n };
+  const owedOnly = { liquidity: 0n, owed0: 50n, owed1: 0n };
   assert.equal(
     shouldDiscoverSurfaceOwnedFundedNftRow(
       "active",
       { recoveryArchivedAt: "2026-06-03", autoRebalance: baseAuto },
-      1000n,
+      empty,
     ),
     true,
   );
@@ -425,7 +428,7 @@ test("shouldDiscoverSurfaceOwnedFundedNftRow surfaces hidden active and abandone
     shouldDiscoverSurfaceOwnedFundedNftRow(
       "closed",
       { recoveryAbandonedAt: "2026-06-03", autoRebalance: baseAuto },
-      1000n,
+      funded,
     ),
     true,
   );
@@ -433,12 +436,20 @@ test("shouldDiscoverSurfaceOwnedFundedNftRow surfaces hidden active and abandone
     shouldDiscoverSurfaceOwnedFundedNftRow(
       "archived",
       { autoRebalance: baseAuto },
-      1000n,
+      funded,
     ),
     true,
   );
   assert.equal(
-    shouldDiscoverSurfaceOwnedFundedNftRow("active", { autoRebalance: baseAuto }, 0n),
+    shouldDiscoverSurfaceOwnedFundedNftRow(
+      "closed",
+      { autoRebalance: baseAuto },
+      owedOnly,
+    ),
+    true,
+  );
+  assert.equal(
+    shouldDiscoverSurfaceOwnedFundedNftRow("active", { autoRebalance: baseAuto }, empty),
     false,
   );
 });
