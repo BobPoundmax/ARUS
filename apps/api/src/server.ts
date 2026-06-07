@@ -134,8 +134,10 @@ import {
   syncSnapshotFromAutomation,
   shouldIncludePositionInList,
   stampZeroLiquiditySyncSnapshot,
+  automationAfterDiscoverSurfaceOwnedFundedNft,
   shouldDiscoverReopenClosedRow,
   shouldDiscoverReopenClosedRowWithOnchainLiquidity,
+  shouldDiscoverSurfaceOwnedFundedNftRow,
 } from "./services/rebalance/rebalanceRecovery.js";
 import {
   hasPendingReinvestJob,
@@ -1052,33 +1054,43 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
     const row = existing[0];
     if (row) {
       const st = row.status.trim().toLowerCase();
-      if (st === "archived" || st === "closed" || st === "inactive") {
-        let onchainLiquidity = 0n;
-        try {
-          const snap = await readPositionSnapshot(client, body.data.chainId, tid);
-          onchainLiquidity = BigInt(snap.liquidity);
-        } catch {
-          onchainLiquidity = 0n;
-        }
-        const shouldReopen =
-          shouldDiscoverReopenClosedRow(st, row.automation) ||
-          shouldDiscoverReopenClosedRowWithOnchainLiquidity(st, row.automation, onchainLiquidity);
-        if (shouldReopen) {
-          let automation =
-            row.automation && typeof row.automation === "object"
-              ? { ...(row.automation as Record<string, unknown>) }
-              : {};
-          if (isRecoveryAbandoned(automation) && onchainLiquidity > 0n) {
-            delete automation.recoveryAbandonedAt;
-            delete automation.recoveryLastFailureReason;
+      let onchainLiquidity = 0n;
+      try {
+        const snap = await readPositionSnapshot(client, body.data.chainId, tid);
+        onchainLiquidity = BigInt(snap.liquidity);
+      } catch {
+        onchainLiquidity = 0n;
+      }
+      const shouldSurface = shouldDiscoverSurfaceOwnedFundedNftRow(
+        st,
+        row.automation,
+        onchainLiquidity,
+      );
+      if (shouldSurface) {
+        const automation =
+          row.automation && typeof row.automation === "object"
+            ? automationAfterDiscoverSurfaceOwnedFundedNft(
+                row.automation as Record<string, unknown>,
+              )
+            : {};
+        await db
+          .update(positions)
+          .set({ status: "active", automation })
+          .where(eq(positions.id, row.id));
+        const [surfacedRow] = await db
+          .select()
+          .from(positions)
+          .where(eq(positions.id, row.id))
+          .limit(1);
+        if (surfacedRow) {
+          try {
+            await syncPositionFromChain(db, env, surfacedRow, { skipExternalFeeCheck: true });
+          } catch {
+            /* best-effort resync after surfacing */
           }
-          await db
-            .update(positions)
-            .set({ status: "active", automation })
-            .where(eq(positions.id, row.id));
-          reopened += 1;
-          if (isFreshMint) importedPositionId = row.id;
         }
+        reopened += 1;
+        if (isFreshMint) importedPositionId = row.id;
       }
       if (isFreshMint && importedPositionId === null && st !== "archived" && st !== "closed" && st !== "inactive") {
         importedPositionId = row.id;

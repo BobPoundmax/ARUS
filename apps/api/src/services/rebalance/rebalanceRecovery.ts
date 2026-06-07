@@ -281,14 +281,49 @@ export function shouldDiscoverReopenClosedRow(
 /** Reopen a closed row when the executor still owns the NFT and it holds on-chain liquidity. */
 export function shouldDiscoverReopenClosedRowWithOnchainLiquidity(
   status: string,
-  automation: unknown,
+  _automation: unknown,
+  onchainLiquidity: bigint,
+): boolean {
+  return shouldDiscoverSurfaceOwnedFundedNft(status, onchainLiquidity);
+}
+
+/** Funded NPM NFT still owned by the executor — row may need reactivation from closed/archived. */
+export function shouldDiscoverSurfaceOwnedFundedNft(
+  status: string,
   onchainLiquidity: bigint,
 ): boolean {
   if (onchainLiquidity <= 0n) return false;
-  if (isRecoveryAbandoned(automation)) return false;
   const st = status.trim().toLowerCase();
-  if (st !== "closed" && st !== "inactive") return false;
-  return true;
+  return st === "archived" || st === "closed" || st === "inactive";
+}
+
+/** Whether discover should unhide/reactivate an existing DB row for an owned funded NFT. */
+export function shouldDiscoverSurfaceOwnedFundedNftRow(
+  status: string,
+  automation: unknown,
+  onchainLiquidity: bigint,
+): boolean {
+  const st = status.trim().toLowerCase();
+  if (st === "archived" || st === "closed" || st === "inactive") {
+    return (
+      shouldDiscoverReopenClosedRow(st, automation) ||
+      shouldDiscoverSurfaceOwnedFundedNft(st, onchainLiquidity)
+    );
+  }
+  if (st === "active" && onchainLiquidity > 0n) {
+    return isChainHistoryHiddenByUser(automation) || isRecoveryAbandoned(automation);
+  }
+  return false;
+}
+
+export function automationAfterDiscoverSurfaceOwnedFundedNft(
+  automation: Record<string, unknown>,
+): Record<string, unknown> {
+  const next = { ...automation };
+  delete next.recoveryAbandonedAt;
+  delete next.recoveryLastFailureReason;
+  delete next.recoveryArchivedAt;
+  return next;
 }
 
 /**

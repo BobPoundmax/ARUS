@@ -11,6 +11,7 @@ import {
   isPositionLifecycleTerminated,
   isPositionRecovering,
   shouldDiscoverReopenClosedRow,
+  shouldDiscoverSurfaceOwnedFundedNftRow,
   shouldIncludeClosedPositionInList,
 } from "../src/services/rebalance/rebalanceRecovery.ts";
 
@@ -409,4 +410,35 @@ test("shouldDiscoverReopenClosedRow only for mid-recovery closed rows", () => {
     true,
   );
   assert.equal(shouldDiscoverReopenClosedRow("archived", {}), false);
+});
+
+test("shouldDiscoverSurfaceOwnedFundedNftRow surfaces hidden active and abandoned closed rows", () => {
+  assert.equal(
+    shouldDiscoverSurfaceOwnedFundedNftRow(
+      "active",
+      { recoveryArchivedAt: "2026-06-03", autoRebalance: baseAuto },
+      1000n,
+    ),
+    true,
+  );
+  assert.equal(
+    shouldDiscoverSurfaceOwnedFundedNftRow(
+      "closed",
+      { recoveryAbandonedAt: "2026-06-03", autoRebalance: baseAuto },
+      1000n,
+    ),
+    true,
+  );
+  assert.equal(
+    shouldDiscoverSurfaceOwnedFundedNftRow(
+      "archived",
+      { autoRebalance: baseAuto },
+      1000n,
+    ),
+    true,
+  );
+  assert.equal(
+    shouldDiscoverSurfaceOwnedFundedNftRow("active", { autoRebalance: baseAuto }, 0n),
+    false,
+  );
 });

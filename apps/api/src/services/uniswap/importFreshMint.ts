@@ -4,9 +4,8 @@ import type { PublicClient, Hex } from "viem";
 import type { Db } from "../../db/client.js";
 import { positions } from "../../db/schema.js";
 import {
-  isRecoveryAbandoned,
-  shouldDiscoverReopenClosedRow,
-  shouldDiscoverReopenClosedRowWithOnchainLiquidity,
+  automationAfterDiscoverSurfaceOwnedFundedNft,
+  shouldDiscoverSurfaceOwnedFundedNftRow,
 } from "../rebalance/rebalanceRecovery.js";
 import { extractMintedNpmTokenId } from "./mintFromReceipt.js";
 import { readPositionSnapshot } from "./readPosition.js";
@@ -102,21 +101,21 @@ export async function importFreshMintPosition(params: {
       onchainLiquidity = 0n;
     }
 
-    const shouldReopen =
-      shouldDiscoverReopenClosedRow(st, existing.automation) ||
-      shouldDiscoverReopenClosedRowWithOnchainLiquidity(st, existing.automation, onchainLiquidity);
+    const shouldReopen = shouldDiscoverSurfaceOwnedFundedNftRow(
+      st,
+      existing.automation,
+      onchainLiquidity,
+    );
     if (!shouldReopen) {
       return { mintedNftTokenId: nftTokenId, importedPositionId: null, positionsInserted: 0, positionsReopened: 0 };
     }
 
     let automation =
       existing.automation && typeof existing.automation === "object"
-        ? { ...(existing.automation as Record<string, unknown>) }
+        ? automationAfterDiscoverSurfaceOwnedFundedNft(
+            existing.automation as Record<string, unknown>,
+          )
         : {};
-    if (isRecoveryAbandoned(automation) && onchainLiquidity > 0n) {
-      delete automation.recoveryAbandonedAt;
-      delete automation.recoveryLastFailureReason;
-    }
     if (snapshot?.poolTick !== null && snapshot?.poolTick !== undefined) {
       const mintDefaults = buildFreshMintAutomation(snapshot);
       if (mintDefaults) {
