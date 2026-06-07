@@ -604,6 +604,7 @@ async function runPositionsRefreshPipeline(args: PositionsRefreshPipelineArgs): 
           chainId,
           executorAddress,
           discover,
+          discoverTrace: discover.discoverTrace ?? [],
         },
         timestamp: Date.now(),
       }),

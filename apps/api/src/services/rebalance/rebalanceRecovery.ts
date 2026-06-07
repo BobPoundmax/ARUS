@@ -342,10 +342,14 @@ export function shouldDiscoverSurfaceOwnedFundedNftRow(
   automation: unknown,
   onchain: { liquidity: bigint; owed0: bigint; owed1: bigint },
 ): boolean {
-  const st = status.trim().toLowerCase();
-  if (st === "active") {
-    return isChainHistoryHiddenByUser(automation) || isRecoveryAbandoned(automation);
+  if (!shouldIncludePositionInList(automation, status)) {
+    const st = status.trim().toLowerCase();
+    if (st === "active") return true;
+    if (onchainPositionHasFundedValue(onchain)) return true;
+    if (shouldDiscoverReopenClosedRow(st, automation)) return true;
+    return false;
   }
+  const st = status.trim().toLowerCase();
   if (st === "archived" || st === "closed" || st === "inactive") {
     return (
       shouldDiscoverReopenClosedRow(st, automation) ||

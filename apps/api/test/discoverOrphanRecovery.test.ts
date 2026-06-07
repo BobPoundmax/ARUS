@@ -452,4 +452,12 @@ test("shouldDiscoverSurfaceOwnedFundedNftRow surfaces hidden active and abandone
     shouldDiscoverSurfaceOwnedFundedNftRow("active", { autoRebalance: baseAuto }, empty),
     false,
   );
+  assert.equal(
+    shouldDiscoverSurfaceOwnedFundedNftRow(
+      "closed",
+      { autoRebalance: baseAuto },
+      empty,
+    ),
+    false,
+  );
 });
