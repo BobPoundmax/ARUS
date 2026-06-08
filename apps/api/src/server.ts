@@ -896,6 +896,11 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
       address: z.string(),
       lastMintTxHash: z.string().regex(/^0x[a-fA-F0-9]{64}$/).optional(),
       fastMintImport: z.boolean().optional(),
+      mintAutomationDefaults: z
+        .object({
+          bufferTicks: z.number().int().nonnegative().optional(),
+        })
+        .optional(),
     })
     .safeParse(req.body);
   if (!body.success) return reply.status(400).send({ error: "invalid_body" });
@@ -924,6 +929,7 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
         chainId: body.data.chainId,
         executorAddress: addr,
         lastMintTxHash: body.data.lastMintTxHash as Hex,
+        mintAutomationDefaults: body.data.mintAutomationDefaults,
       });
       const balance = await client.getBalance({ address: addr });
       return {

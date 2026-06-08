@@ -17,7 +17,7 @@ import {
   resolveSuggestedAutoRebalanceTicks,
 } from "@arus/domain";
 import { apiFetch, ME_SYNCED_EVENT, readApiErrorBody, SESSION_READY_EVENT } from "../lib/api";
-import { buildNextAutomation } from "../lib/positionAutomation";
+import { buildNextAutomation, parseAutomationSettingsDraft } from "../lib/positionAutomation";
 import { sendWcTransactionBatchAndWait } from "../lib/walletconnect";
 
 const UINT256_MAX = (1n << 256n) - 1n;
@@ -112,6 +112,7 @@ async function importMintedPositionWithRetry(params: {
   address: string;
   lastMintTxHash: string;
   nftTokenIdsBefore: Set<string>;
+  bufferTicks?: number;
 }): Promise<MintedPositionRow | null> {
   for (let attempt = 0; attempt < MINT_DISCOVER_RETRY_DELAYS_MS.length; attempt += 1) {
     if (attempt > 0) {
@@ -125,6 +126,9 @@ async function importMintedPositionWithRetry(params: {
         address: params.address,
         lastMintTxHash: params.lastMintTxHash,
         fastMintImport: true,
+        ...(params.bufferTicks !== undefined
+          ? { mintAutomationDefaults: { bufferTicks: params.bufferTicks } }
+          : {}),
       }),
     });
     if (!disc.ok) continue;
@@ -139,26 +143,66 @@ async function importMintedPositionWithRetry(params: {
   return null;
 }
 
-function parseAutomationSettingsDraft(
-  bufferTicksRaw: string,
-  reinvestThresholdRaw: string,
-): { ok: true; bufferTicks: number; reinvestThresholdPct: number } | { ok: false } {
-  const rawBuffer = bufferTicksRaw.trim();
-  const rawReinvestThreshold = reinvestThresholdRaw.trim();
-  const parsedBuffer = Number(rawBuffer);
-  const parsedReinvestThreshold = Number(rawReinvestThreshold);
-  const isNonNegativeInt = (value: number, raw: string) =>
-    raw.length > 0 && Number.isInteger(value) && value >= 0;
-  const isThresholdInt = (value: number, raw: string) =>
-    raw.length > 0 && Number.isInteger(value) && value >= 1 && value <= 100;
-  if (!isNonNegativeInt(parsedBuffer, rawBuffer) || !isThresholdInt(parsedReinvestThreshold, rawReinvestThreshold)) {
-    return { ok: false };
+async function patchPositionAutomation(
+  position: MintedPositionRow,
+  patch: Parameters<typeof buildNextAutomation>[1],
+): Promise<MintedPositionRow> {
+  const nextAutomation = buildNextAutomation(position.automation, patch);
+  const res = await apiFetch(`/positions/${position.id}`, {
+    method: "PATCH",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ automation: nextAutomation }),
+  });
+  if (!res.ok) {
+    throw new Error(await readApiErrorBody(res));
   }
+  const data = (await res.json()) as { position?: MintedPositionRow };
   return {
-    ok: true,
-    bufferTicks: parsedBuffer,
-    reinvestThresholdPct: parsedReinvestThreshold,
+    ...position,
+    automation: data.position?.automation ?? nextAutomation,
   };
+}
+
+async function persistMintAutomationSettings(
+  position: MintedPositionRow,
+  settings: {
+    bufferTicks: number;
+    bufferInsideEnabled: boolean;
+    reinvestEnabled: boolean;
+    reinvestThresholdPct: number;
+    ticksBelowPrice: number;
+    ticksAbovePrice: number;
+  },
+): Promise<{ reinvestError?: string }> {
+  const clamped = clampAutoRebalanceBufferSettings({
+    bufferTicks: settings.bufferTicks,
+    bufferInsideEnabled: settings.bufferInsideEnabled,
+    ticksBelowPrice: settings.ticksBelowPrice,
+    ticksAbovePrice: settings.ticksAbovePrice,
+  });
+  let current = await patchPositionAutomation(position, {
+    bufferTicks: clamped.bufferTicks,
+    bufferInsideEnabled: settings.bufferInsideEnabled,
+    ticksBelowPrice: settings.ticksBelowPrice,
+    ticksAbovePrice: settings.ticksAbovePrice,
+    reinvestEnabled: false,
+    reinvestThresholdPct: settings.reinvestThresholdPct,
+  });
+
+  if (!settings.reinvestEnabled) {
+    return {};
+  }
+
+  try {
+    await patchPositionAutomation(current, {
+      enabled: true,
+      reinvestEnabled: true,
+      reinvestThresholdPct: settings.reinvestThresholdPct,
+    });
+    return {};
+  } catch (e) {
+    return { reinvestError: e instanceof Error ? e.message : String(e) };
+  }
 }
 
 async function fetchPositionNftTokenIds(chainId: number): Promise<Set<string>> {
@@ -176,39 +220,6 @@ async function findNewlyDiscoveredPosition(
   if (!res.ok) return null;
   const data = (await res.json()) as { positions?: MintedPositionRow[] };
   return (data.positions ?? []).find((p) => !nftTokenIdsBefore.has(p.nftTokenId)) ?? null;
-}
-
-async function persistMintAutomationSettings(
-  position: MintedPositionRow,
-  settings: {
-    bufferTicks: number;
-    bufferInsideEnabled: boolean;
-    reinvestEnabled: boolean;
-    reinvestThresholdPct: number;
-    ticksBelowPrice: number;
-    ticksAbovePrice: number;
-  },
-): Promise<void> {
-  const clamped = clampAutoRebalanceBufferSettings({
-    bufferTicks: settings.bufferTicks,
-    bufferInsideEnabled: settings.bufferInsideEnabled,
-    ticksBelowPrice: settings.ticksBelowPrice,
-    ticksAbovePrice: settings.ticksAbovePrice,
-  });
-  const nextAutomation = buildNextAutomation(position.automation, {
-    bufferTicks: clamped.bufferTicks,
-    bufferInsideEnabled: settings.bufferInsideEnabled,
-    reinvestEnabled: settings.reinvestEnabled,
-    reinvestThresholdPct: settings.reinvestThresholdPct,
-  });
-  const res = await apiFetch(`/positions/${position.id}`, {
-    method: "PATCH",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ automation: nextAutomation }),
-  });
-  if (!res.ok) {
-    throw new Error(await readApiErrorBody(res));
-  }
 }
 
 function mapSortedBalancesToAB(
@@ -1030,6 +1041,45 @@ export function PositionNewPage() {
       const planned1 = aIsToken0 ? preMintPlan.plannedWeiB : preMintPlan.plannedWeiA;
       const amount0Desired = planned0.toString();
       const amount1Desired = planned1.toString();
+      // #region agent log
+      {
+        const tokenInIsToken0 =
+          preMintPlan.tokenIn.toLowerCase() === token0.toLowerCase();
+        const clientMintLeg = tokenInIsToken0 ? planned0 : planned1;
+        const clientBalanceIn = tokenInIsToken0
+          ? BigInt(balancesApi?.balance0 ?? "0")
+          : BigInt(balancesApi?.balance1 ?? "0");
+        const clientSpendable =
+          clientBalanceIn > clientMintLeg ? clientBalanceIn - clientMintLeg : 0n;
+        fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "3abc5a" },
+          body: JSON.stringify({
+            sessionId: "3abc5a",
+            runId: "pre-fix",
+            hypothesisId: "H1,H2,H5",
+            location: "PositionNewPage.tsx:submitSwap",
+            message: "client swap prepare request",
+            data: {
+              tokenIn: preMintPlan.tokenIn,
+              tokenOut: preMintPlan.tokenOut,
+              swapInWei: preMintPlan.swapInWei.toString(),
+              plannedWeiA: preMintPlan.plannedWeiA.toString(),
+              plannedWeiB: preMintPlan.plannedWeiB.toString(),
+              amount0Desired,
+              amount1Desired,
+              clientBalanceIn: clientBalanceIn.toString(),
+              clientMintLeg: clientMintLeg.toString(),
+              clientSpendable: clientSpendable.toString(),
+              clientWouldFail: preMintPlan.swapInWei > clientSpendable,
+              balancesApi0: balancesApi?.balance0 ?? null,
+              balancesApi1: balancesApi?.balance1 ?? null,
+            },
+            timestamp: Date.now(),
+          }),
+        }).catch(() => {});
+      }
+      // #endregion
       const prep = await apiFetch("/positions/mint/prepare", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1228,6 +1278,7 @@ export function PositionNewPage() {
         address: executorAddress,
         lastMintTxHash,
         nftTokenIdsBefore,
+        bufferTicks: parsedAutomationSettings.bufferTicks,
       });
       if (!newPosition) {
         setActionMsg(
@@ -1241,7 +1292,7 @@ export function PositionNewPage() {
       setActionMsg(t("positions.new.submitSaving"));
       const suggested = resolveSuggestedAutoRebalanceTicks(newPosition.automation);
       try {
-        await persistMintAutomationSettings(newPosition, {
+        const persistResult = await persistMintAutomationSettings(newPosition, {
           bufferTicks: parsedAutomationSettings.bufferTicks,
           bufferInsideEnabled,
           reinvestEnabled,
@@ -1249,6 +1300,13 @@ export function PositionNewPage() {
           ticksBelowPrice: suggested.ticksBelowPrice,
           ticksAbovePrice: suggested.ticksAbovePrice,
         });
+        if (persistResult.reinvestError) {
+          setActionMsg(
+            `${t("positions.detail.txSent")}: ${lastMintTxHash} — ${persistResult.reinvestError}`,
+          );
+        } else {
+          setActionMsg(`${t("positions.detail.txSent")}: ${lastMintTxHash}`);
+        }
       } catch (e) {
         setActionMsg(
           `${t("positions.detail.txSent")}: ${txHashes[txHashes.length - 1] ?? "unknown"} — ${e instanceof Error ? e.message : String(e)}`,
@@ -1257,7 +1315,6 @@ export function PositionNewPage() {
         return;
       }
 
-      setActionMsg(`${t("positions.detail.txSent")}: ${lastMintTxHash}`);
       navigate("/positions");
     } finally {
       setSubmitPhase(null);

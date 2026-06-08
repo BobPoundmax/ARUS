@@ -18,17 +18,26 @@ export type ImportFreshMintResult = {
   positionsReopened: number;
 };
 
-function buildFreshMintAutomation(snapshot: {
-  poolTick: number | null;
-  tickLower: number;
-  tickUpper: number;
-}): Record<string, unknown> | undefined {
+function buildFreshMintAutomation(
+  snapshot: {
+    poolTick: number | null;
+    tickLower: number;
+    tickUpper: number;
+  },
+  userBufferTicks?: number,
+): Record<string, unknown> | undefined {
   if (snapshot.poolTick === null) return undefined;
+  const bufferTicks =
+    userBufferTicks !== undefined &&
+    Number.isInteger(userBufferTicks) &&
+    userBufferTicks >= 0
+      ? userBufferTicks
+      : AUTO_REBALANCE_FALLBACK_BUFFER_TICKS;
   return {
     arusMintAutoDefaults: {
       ticksBelowPrice: Math.max(0, snapshot.poolTick - snapshot.tickLower),
       ticksAbovePrice: Math.max(0, snapshot.tickUpper - snapshot.poolTick),
-      bufferTicks: AUTO_REBALANCE_FALLBACK_BUFFER_TICKS,
+      bufferTicks,
     },
   };
 }
@@ -44,6 +53,7 @@ export async function importFreshMintPosition(params: {
   chainId: number;
   executorAddress: `0x${string}`;
   lastMintTxHash: Hex;
+  mintAutomationDefaults?: { bufferTicks?: number };
 }): Promise<ImportFreshMintResult> {
   const empty: ImportFreshMintResult = {
     mintedNftTokenId: null,
@@ -121,7 +131,7 @@ export async function importFreshMintPosition(params: {
           )
         : {};
     if (snapshot?.poolTick !== null && snapshot?.poolTick !== undefined) {
-      const mintDefaults = buildFreshMintAutomation(snapshot);
+      const mintDefaults = buildFreshMintAutomation(snapshot, params.mintAutomationDefaults?.bufferTicks);
       if (mintDefaults) {
         automation = { ...automation, ...mintDefaults };
       }
@@ -150,7 +160,9 @@ export async function importFreshMintPosition(params: {
     return { mintedNftTokenId: nftTokenId, importedPositionId: null, positionsInserted: 0, positionsReopened: 0 };
   }
 
-  const automation = snapshot ? buildFreshMintAutomation(snapshot) : undefined;
+  const automation = snapshot
+    ? buildFreshMintAutomation(snapshot, params.mintAutomationDefaults?.bufferTicks)
+    : undefined;
   const [inserted] = await params.db
     .insert(positions)
     .values({

@@ -4,7 +4,17 @@ import {
   networkNameForChainId,
   networkNamesForChainIds,
 } from "../lib/wcAutoRebalanceNetworks";
-import { resolveSuggestedAutoRebalanceTicks, computeDistanceInsideToBoundary, clampAutoRebalanceBufferSettings } from "@arus/domain";
+import { resolveSuggestedAutoRebalanceTicks, computeDistanceInsideToBoundary } from "@arus/domain";
+import {
+  buildNextAutomation,
+  buildSettingsDraftFromAutomation,
+  EMPTY_SETTINGS_DRAFT,
+  mergeSettingsDraft,
+  parseAutoRebalanceSettings,
+  resolveAutoRebalancePatch,
+  type AutoRebalanceSettings,
+  type AutoRebalanceSettingsDraft,
+} from "../lib/positionAutomation";
 import { PositionPriceRangeBar } from "../components/PositionPriceRangeBar";
 import { Link, useNavigate, useOutletContext } from "react-router-dom";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -100,19 +110,6 @@ type SyncSnapshot = {
   sqrtPriceX96: bigint | null;
 };
 
-type AutoRebalanceSettings = {
-  enabled: boolean;
-  bufferTicks: number | null;
-  bufferInsideEnabled: boolean;
-  ticksBelowPrice: number | null;
-  ticksAbovePrice: number | null;
-  preMintSwapMode: "heuristic" | "exact";
-  reinvest: {
-    enabled: boolean;
-    thresholdPct: number;
-  };
-};
-
 function asRecord(value: unknown): Record<string, unknown> | null {
   return value && typeof value === "object" ? (value as Record<string, unknown>) : null;
 }
@@ -176,112 +173,6 @@ function parseSyncSnapshot(automation: unknown): SyncSnapshot {
     uncollectedFees0: asBigInt(sync?.uncollectedFees0),
     uncollectedFees1: asBigInt(sync?.uncollectedFees1),
     sqrtPriceX96: asBigInt(sync?.sqrtPriceX96),
-  };
-}
-
-function parseAutoRebalanceSettings(automation: unknown): AutoRebalanceSettings {
-  const automationObj = asRecord(automation);
-  const auto = asRecord(automationObj?.autoRebalance);
-  const enabled = typeof auto?.enabled === "boolean" ? auto.enabled : false;
-  const rawBuffer = asNumber(auto?.bufferTicks);
-  const rawTicksBelow = asNumber(auto?.ticksBelowPrice);
-  const rawTicksAbove = asNumber(auto?.ticksAbovePrice);
-  const bufferTicks =
-    rawBuffer !== null && Number.isFinite(rawBuffer)
-      ? Math.max(0, Math.trunc(rawBuffer))
-      : null;
-  const ticksBelowPrice =
-    rawTicksBelow !== null && Number.isFinite(rawTicksBelow)
-      ? Math.max(0, Math.trunc(rawTicksBelow))
-      : null;
-  const ticksAbovePrice =
-    rawTicksAbove !== null && Number.isFinite(rawTicksAbove)
-      ? Math.max(0, Math.trunc(rawTicksAbove))
-      : null;
-  const preMintSwapMode =
-    auto?.preMintSwapMode === "exact" || auto?.preMintSwapMode === "heuristic"
-      ? auto.preMintSwapMode
-      : "heuristic";
-  const reinvestRaw = asRecord(auto?.reinvest);
-  const rawThreshold = asNumber(reinvestRaw?.thresholdPct);
-  const thresholdPct =
-    rawThreshold !== null && Number.isFinite(rawThreshold)
-      ? Math.min(100, Math.max(1, Math.trunc(rawThreshold)))
-      : 1;
-  return {
-    enabled,
-    bufferTicks,
-    bufferInsideEnabled:
-      typeof auto?.bufferInsideEnabled === "boolean" ? auto.bufferInsideEnabled : false,
-    ticksBelowPrice,
-    ticksAbovePrice,
-    preMintSwapMode,
-    reinvest: {
-      enabled: typeof reinvestRaw?.enabled === "boolean" ? reinvestRaw.enabled : false,
-      thresholdPct,
-    },
-  };
-}
-
-type SettingsDraft = {
-  bufferTicks: string;
-  bufferInsideEnabled: boolean;
-  ticksBelowPrice: string;
-  ticksAbovePrice: string;
-  preMintSwapMode: "heuristic" | "exact";
-  reinvestEnabled: boolean;
-  reinvestThresholdPct: string;
-};
-
-const EMPTY_SETTINGS_DRAFT: SettingsDraft = {
-  bufferTicks: "",
-  bufferInsideEnabled: false,
-  ticksBelowPrice: "",
-  ticksAbovePrice: "",
-  preMintSwapMode: "heuristic",
-  reinvestEnabled: false,
-  reinvestThresholdPct: "1",
-};
-
-function mergeSettingsDraft(prev: SettingsDraft | undefined, patch: Partial<SettingsDraft>): SettingsDraft {
-  const base = prev ?? EMPTY_SETTINGS_DRAFT;
-  return { ...base, ...patch };
-}
-
-function buildNextAutomation(
-  automation: unknown,
-  patch: Partial<{
-    enabled: boolean;
-    bufferTicks: number;
-    bufferInsideEnabled: boolean;
-    ticksBelowPrice: number;
-    ticksAbovePrice: number;
-    preMintSwapMode: "heuristic" | "exact";
-    reinvestEnabled: boolean;
-    reinvestThresholdPct: number;
-  }>,
-): Record<string, unknown> {
-  const automationObj = asRecord(automation) ?? {};
-  const prevAuto = asRecord(automationObj.autoRebalance) ?? {};
-  const prevReinvest = asRecord(prevAuto.reinvest) ?? {};
-  const nextAuto: Record<string, unknown> = { ...prevAuto };
-  if (patch.enabled !== undefined) nextAuto.enabled = patch.enabled;
-  if (patch.bufferTicks !== undefined) nextAuto.bufferTicks = patch.bufferTicks;
-  if (patch.bufferInsideEnabled !== undefined) nextAuto.bufferInsideEnabled = patch.bufferInsideEnabled;
-  if (patch.ticksBelowPrice !== undefined) nextAuto.ticksBelowPrice = patch.ticksBelowPrice;
-  if (patch.ticksAbovePrice !== undefined) nextAuto.ticksAbovePrice = patch.ticksAbovePrice;
-  if (patch.preMintSwapMode !== undefined) nextAuto.preMintSwapMode = patch.preMintSwapMode;
-  if (patch.reinvestEnabled !== undefined || patch.reinvestThresholdPct !== undefined) {
-    nextAuto.reinvest = {
-      ...prevReinvest,
-      ...(patch.reinvestEnabled !== undefined ? { enabled: patch.reinvestEnabled } : {}),
-      ...(patch.reinvestThresholdPct !== undefined ? { thresholdPct: patch.reinvestThresholdPct } : {}),
-    };
-  }
-  delete nextAuto.bufferInsideTicks;
-  return {
-    ...automationObj,
-    autoRebalance: nextAuto,
   };
 }
 
@@ -703,7 +594,7 @@ export function PositionsListPage() {
   const [rowBusy, setRowBusy] = useState<Record<string, boolean>>({});
   const [rowMessages, setRowMessages] = useState<Record<string, string | null>>({});
   const [settingsOpenId, setSettingsOpenId] = useState<string | null>(null);
-  const [settingsDraftById, setSettingsDraftById] = useState<Record<string, SettingsDraft>>({});
+  const [settingsDraftById, setSettingsDraftById] = useState<Record<string, AutoRebalanceSettingsDraft>>({});
   const [statusFilter, setStatusFilter] = useState<StatusFilterState>({
     inRange: true,
     outOfRange: true,
@@ -1174,7 +1065,7 @@ export function PositionsListPage() {
         reinvestEnabled: boolean;
         reinvestThresholdPct: number;
       }>,
-    ): Promise<void> => {
+    ): Promise<ApiPosition> => {
       const nextAutomation = buildNextAutomation(position.automation, patch);
       const res = await apiFetch(`/positions/${position.id}`, {
         method: "PATCH",
@@ -1187,20 +1078,47 @@ export function PositionsListPage() {
       const body = (await res.json()) as {
         position?: ApiPosition | null;
       };
+      const updated: ApiPosition = {
+        ...position,
+        automation: body.position?.automation ?? nextAutomation,
+        performance: body.position?.performance ?? position.performance,
+      };
       setPositions((prev) =>
-        prev.map((item) =>
-          item.id === position.id
-            ? {
-                ...item,
-                automation: body.position?.automation ?? nextAutomation,
-                performance: body.position?.performance ?? item.performance,
-              }
-            : item,
-        ),
+        prev.map((item) => (item.id === position.id ? updated : item)),
       );
+      return updated;
     },
     [],
   );
+
+  async function ensureWcDelegationForAutoRebalance(
+    position: ApiPosition,
+    positionId: string,
+  ): Promise<boolean> {
+    if (walletMode !== "wc") return true;
+    if (!isWcAutoRebalanceAvailable(position.chainId)) {
+      setRowMessages((prev) => ({
+        ...prev,
+        [positionId]: t("positions.list.autoRebalanceWcDevelopment"),
+      }));
+      return false;
+    }
+    const ok = window.confirm(t("positions.list.autoRebalanceDelegationConfirm"));
+    if (!ok) return false;
+    setRowMessages((prev) => ({
+      ...prev,
+      [positionId]: t("positions.list.autoRebalanceDelegationSigning"),
+    }));
+    await grantDelegationForPosition(positionId);
+    return true;
+  }
+
+  function syncSettingsDraft(positionId: string, automation: unknown) {
+    setSettingsDraftById((prev) => ({
+      ...prev,
+      [positionId]: buildSettingsDraftFromAutomation(automation),
+    }));
+  }
 
   async function toggleAutoRebalance(position: ApiPosition) {
     const positionId = position.id;
@@ -1208,40 +1126,36 @@ export function PositionsListPage() {
     setRowMessages((prev) => ({ ...prev, [positionId]: null }));
     try {
       const auto = parseAutoRebalanceSettings(position.automation);
-      const suggested = resolveSuggestedAutoRebalanceTicks(position.automation);
       const nextEnabled = !auto.enabled;
+      const draft = settingsDraftById[positionId];
+      const resolvedResult = resolveAutoRebalancePatch(position.automation, draft);
+      if (!resolvedResult.ok) {
+        setRowMessages((prev) => ({ ...prev, [positionId]: t("positions.list.autoSettingsInvalid") }));
+        return;
+      }
+      const { resolved } = resolvedResult;
 
-      if (nextEnabled && walletMode === "wc") {
-        if (!isWcAutoRebalanceAvailable(position.chainId)) {
-          setRowMessages((prev) => ({
-            ...prev,
-            [positionId]: t("positions.list.autoRebalanceWcDevelopment"),
-          }));
-          return;
-        }
-        const ok = window.confirm(t("positions.list.autoRebalanceDelegationConfirm"));
-        if (!ok) return;
-        setRowMessages((prev) => ({
-          ...prev,
-          [positionId]: t("positions.list.autoRebalanceDelegationSigning"),
-        }));
-        await grantDelegationForPosition(positionId);
+      if (nextEnabled) {
+        const delegated = await ensureWcDelegationForAutoRebalance(position, positionId);
+        if (!delegated) return;
       }
 
-      await persistAutoRebalance(position, {
+      const updated = await persistAutoRebalance(position, {
         enabled: nextEnabled,
-        bufferTicks: auto.bufferTicks ?? suggested.bufferTicks,
-        ticksBelowPrice: auto.ticksBelowPrice ?? suggested.ticksBelowPrice,
-        ticksAbovePrice: auto.ticksAbovePrice ?? suggested.ticksAbovePrice,
-        preMintSwapMode: auto.preMintSwapMode,
-        // Reinvest depends on auto-rebalance; clear it when disabling so the PATCH isn't rejected.
-        ...(nextEnabled ? {} : { reinvestEnabled: false }),
+        bufferTicks: resolved.bufferTicks,
+        bufferInsideEnabled: resolved.bufferInsideEnabled,
+        ticksBelowPrice: resolved.ticksBelowPrice,
+        ticksAbovePrice: resolved.ticksAbovePrice,
+        preMintSwapMode: resolved.preMintSwapMode,
+        reinvestEnabled: nextEnabled ? resolved.reinvestEnabled : false,
+        reinvestThresholdPct: resolved.reinvestThresholdPct,
       });
 
       if (!nextEnabled && walletMode === "wc") {
         await revokeDelegationForPosition(positionId);
       }
 
+      syncSettingsDraft(positionId, updated.automation);
       setRowMessages((prev) => ({
         ...prev,
         [positionId]: nextEnabled
@@ -1321,54 +1235,47 @@ export function PositionsListPage() {
   async function saveAutoRebalanceSettings(position: ApiPosition) {
     const positionId = position.id;
     const draft = settingsDraftById[positionId] ?? EMPTY_SETTINGS_DRAFT;
-    const rawBuffer = draft.bufferTicks.trim();
-    const rawTicksBelow = draft.ticksBelowPrice.trim();
-    const rawTicksAbove = draft.ticksAbovePrice.trim();
-    const rawReinvestThreshold = draft.reinvestThresholdPct.trim();
-    const parsedBuffer = Number(rawBuffer);
-    const parsedTicksBelow = Number(rawTicksBelow);
-    const parsedTicksAbove = Number(rawTicksAbove);
-    const parsedReinvestThreshold = Number(rawReinvestThreshold);
-    const isNonNegativeInt = (value: number, raw: string) =>
-      raw.length > 0 && Number.isInteger(value) && value >= 0;
-    const isThresholdInt = (value: number, raw: string) =>
-      raw.length > 0 && Number.isInteger(value) && value >= 1 && value <= 100;
-    if (
-      !isNonNegativeInt(parsedBuffer, rawBuffer) ||
-      !isNonNegativeInt(parsedTicksBelow, rawTicksBelow) ||
-      !isNonNegativeInt(parsedTicksAbove, rawTicksAbove) ||
-      !isThresholdInt(parsedReinvestThreshold, rawReinvestThreshold)
-    ) {
+    const resolvedResult = resolveAutoRebalancePatch(position.automation, draft);
+    if (!resolvedResult.ok) {
       setRowMessages((prev) => ({ ...prev, [positionId]: t("positions.list.autoSettingsInvalid") }));
       return;
     }
+    const { resolved, bufferWasClamped } = resolvedResult;
 
     setRowBusy((prev) => ({ ...prev, [positionId]: true }));
     setRowMessages((prev) => ({ ...prev, [positionId]: null }));
     try {
       const auto = parseAutoRebalanceSettings(position.automation);
-      const clamped = clampAutoRebalanceBufferSettings({
-        bufferTicks: parsedBuffer,
-        bufferInsideEnabled: draft.bufferInsideEnabled,
-        ticksBelowPrice: parsedTicksBelow,
-        ticksAbovePrice: parsedTicksAbove,
-      });
-      await persistAutoRebalance(position, {
+      let current = position;
+
+      current = await persistAutoRebalance(current, {
         enabled: auto.enabled,
-        bufferTicks: clamped.bufferTicks,
-        bufferInsideEnabled: draft.bufferInsideEnabled,
-        ticksBelowPrice: parsedTicksBelow,
-        ticksAbovePrice: parsedTicksAbove,
-        preMintSwapMode: draft.preMintSwapMode,
-        reinvestEnabled: draft.reinvestEnabled,
-        reinvestThresholdPct: parsedReinvestThreshold,
+        bufferTicks: resolved.bufferTicks,
+        bufferInsideEnabled: resolved.bufferInsideEnabled,
+        ticksBelowPrice: resolved.ticksBelowPrice,
+        ticksAbovePrice: resolved.ticksAbovePrice,
+        preMintSwapMode: resolved.preMintSwapMode,
+        reinvestEnabled: auto.enabled ? resolved.reinvestEnabled : false,
+        reinvestThresholdPct: resolved.reinvestThresholdPct,
       });
+
+      if (resolved.reinvestEnabled && !auto.enabled) {
+        const delegated = await ensureWcDelegationForAutoRebalance(current, positionId);
+        if (!delegated) return;
+        current = await persistAutoRebalance(current, {
+          enabled: true,
+          reinvestEnabled: true,
+          reinvestThresholdPct: resolved.reinvestThresholdPct,
+        });
+      }
+
+      syncSettingsDraft(positionId, current.automation);
       setSettingsOpenId(null);
-      if (clamped.bufferTicks !== parsedBuffer) {
+      if (bufferWasClamped) {
         setRowMessages((prev) => ({
           ...prev,
           [positionId]: t("positions.list.autoSettingsBufferClamped", {
-            max: clamped.bufferTicks,
+            max: resolved.bufferTicks,
           }),
         }));
       } else {
@@ -1390,22 +1297,9 @@ export function PositionsListPage() {
       setSettingsOpenId(null);
       return;
     }
-    const auto = parseAutoRebalanceSettings(position.automation);
-    const suggested = resolveSuggestedAutoRebalanceTicks(position.automation);
     setSettingsDraftById((prev) => ({
       ...prev,
-      [position.id]: {
-        bufferTicks:
-          auto.bufferTicks !== null ? String(auto.bufferTicks) : String(suggested.bufferTicks),
-        bufferInsideEnabled: auto.bufferInsideEnabled,
-        ticksBelowPrice:
-          auto.ticksBelowPrice !== null ? String(auto.ticksBelowPrice) : String(suggested.ticksBelowPrice),
-        ticksAbovePrice:
-          auto.ticksAbovePrice !== null ? String(auto.ticksAbovePrice) : String(suggested.ticksAbovePrice),
-        preMintSwapMode: auto.preMintSwapMode,
-        reinvestEnabled: auto.reinvest.enabled,
-        reinvestThresholdPct: String(auto.reinvest.thresholdPct),
-      },
+      [position.id]: buildSettingsDraftFromAutomation(position.automation),
     }));
     setSettingsOpenId(position.id);
   }
