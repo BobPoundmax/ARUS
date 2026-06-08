@@ -119,6 +119,7 @@ import {
 } from "./services/uniswap/discoverRebalance.js";
 import {
   handleNftTrackingDrift,
+  loadExecutorOwnedNftTokenIds,
   reconcilePositionNftTracking,
 } from "./services/rebalance/positionNftTracking.js";
 import { notifyNftTrackingDrift } from "./lib/telegramNotify.js";
@@ -133,6 +134,7 @@ import {
   markAutomationAfterManualClose,
   syncSnapshotFromAutomation,
   shouldIncludePositionInList,
+  shouldIncludePositionInLiveList,
   stampZeroLiquiditySyncSnapshot,
   automationAfterDiscoverSurfaceOwnedFundedNft,
   shouldDiscoverReopenClosedRow,
@@ -774,7 +776,19 @@ app.get("/positions", { preHandler: requireUser }, async (req, reply) => {
     .where(whereExpr)
     .orderBy(desc(positions.createdAt));
 
-  const list = allRows.filter((p) => shouldIncludePositionInList(p.automation, p.status));
+  const ownedTokenIds =
+    query.data.chainId !== undefined
+      ? await loadExecutorOwnedNftTokenIds(db, env, {
+          userId: req.userId!,
+          chainId: query.data.chainId,
+        })
+      : null;
+  const ownedNftSet =
+    ownedTokenIds !== null ? new Set(ownedTokenIds.map((t) => t.toString())) : null;
+
+  const list = allRows.filter((p) =>
+    shouldIncludePositionInLiveList(p.automation, p.status, p.nftTokenId, ownedNftSet),
+  );
 
   // #region agent log
   fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
@@ -782,12 +796,14 @@ app.get("/positions", { preHandler: requireUser }, async (req, reply) => {
     headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "1fb403" },
     body: JSON.stringify({
       sessionId: "1fb403",
-      runId: "pre-fix",
-      hypothesisId: "B,C",
+      runId: "chain-first",
+      hypothesisId: "H,I",
       location: "server.ts:GET /positions",
       message: "positions list query",
       data: {
         chainId: query.data.chainId ?? null,
+        ownedNftCount: ownedNftSet?.size ?? null,
+        ownedNftIds: ownedNftSet ? [...ownedNftSet] : null,
         allCount: allRows.length,
         includedCount: list.length,
         included: list.map((p) => ({
@@ -795,8 +811,17 @@ app.get("/positions", { preHandler: requireUser }, async (req, reply) => {
           status: p.status,
           nftTokenId: p.nftTokenId,
         })),
-        excluded: allRows
-          .filter((p) => !shouldIncludePositionInList(p.automation, p.status))
+        excludedNotOwned: allRows
+          .filter(
+            (p) =>
+              shouldIncludePositionInList(p.automation, p.status) &&
+              !shouldIncludePositionInLiveList(
+                p.automation,
+                p.status,
+                p.nftTokenId,
+                ownedNftSet,
+              ),
+          )
           .map((p) => ({
             id: p.id,
             status: p.status,

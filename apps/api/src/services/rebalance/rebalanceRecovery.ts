@@ -723,12 +723,32 @@ export function shouldIncludePositionInList(
   if (positionRowHasListableOnChainValue(automation)) return true;
   if (isRebalanceInFlightAutomation(automation)) return true;
   if (record.recoveryPending === true) return true;
-  // Every tracked executor-owned row is listable; funded vs empty is a UI label.
-  if (st === "active" || st === "closed" || st === "inactive") return true;
+  if (st === "active") return true;
   if (isRecoveryAbandoned(automation)) return false;
   if (isChainHistoryHiddenByUser(automation)) return false;
+  if (st === "closed" || st === "inactive") return true;
   const sync = syncSnapshotFromAutomation(automation);
   if (!sync) return true;
+  return false;
+}
+
+/**
+ * Live positions list is chain-first: only NPM NFTs the executor still owns, plus
+ * in-flight recovery rows. Burned/transferred NFTs stay in DB for History only.
+ */
+export function shouldIncludePositionInLiveList(
+  automation: unknown,
+  status: string,
+  nftTokenId: string,
+  ownedNftTokenIds: ReadonlySet<string> | null,
+): boolean {
+  if (!shouldIncludePositionInList(automation, status)) return false;
+  if (ownedNftTokenIds === null) return true;
+  if (ownedNftTokenIds.has(nftTokenId)) return true;
+  if (!automation || typeof automation !== "object") return false;
+  const record = automation as Record<string, unknown>;
+  if (isRebalanceInFlightAutomation(automation)) return true;
+  if (record.recoveryPending === true) return true;
   return false;
 }
 

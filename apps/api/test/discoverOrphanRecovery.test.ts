@@ -13,6 +13,7 @@ import {
   shouldDiscoverReopenClosedRow,
   shouldDiscoverSurfaceOwnedFundedNftRow,
   shouldIncludeClosedPositionInList,
+  shouldIncludePositionInLiveList,
 } from "../src/services/rebalance/rebalanceRecovery.ts";
 
 const baseAuto = {
@@ -243,7 +244,7 @@ test("shouldIncludeClosedPositionInList when auto-rebalance enabled", () => {
   );
   assert.equal(
     shouldIncludeClosedPositionInList({ autoRebalance: baseAuto, recoveryAbandonedAt: "x" }, "closed"),
-    true,
+    false,
   );
   assert.equal(
     shouldIncludeClosedPositionInList(
@@ -317,6 +318,37 @@ test("shouldIncludeClosedPositionInList when auto-rebalance enabled", () => {
         },
       },
       "active",
+    ),
+    true,
+  );
+});
+
+test("shouldIncludePositionInLiveList excludes burned NFTs not owned by executor", () => {
+  const owned = new Set(["5262067"]);
+  const burnedRow = {
+    autoRebalance: baseAuto,
+    syncSnapshot: {
+      ...poolSync,
+      liquidity: "0",
+      tokensOwed0: "0",
+      tokensOwed1: "0",
+      syncedAt: "2026-06-01T00:00:00.000Z",
+    },
+  };
+  assert.equal(
+    shouldIncludePositionInLiveList(burnedRow, "closed", "4773811", owned),
+    false,
+  );
+  assert.equal(
+    shouldIncludePositionInLiveList(burnedRow, "closed", "5262067", owned),
+    true,
+  );
+  assert.equal(
+    shouldIncludePositionInLiveList(
+      { autoRebalance: baseAuto, recoveryPending: true },
+      "closed",
+      "4773811",
+      owned,
     ),
     true,
   );
