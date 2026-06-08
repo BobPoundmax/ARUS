@@ -723,14 +723,12 @@ export function shouldIncludePositionInList(
   if (positionRowHasListableOnChainValue(automation)) return true;
   if (isRebalanceInFlightAutomation(automation)) return true;
   if (record.recoveryPending === true) return true;
-  if (st === "active") return true;
+  // Every tracked executor-owned row is listable; funded vs empty is a UI label.
+  if (st === "active" || st === "closed" || st === "inactive") return true;
   if (isRecoveryAbandoned(automation)) return false;
   if (isChainHistoryHiddenByUser(automation)) return false;
-  if (st !== "closed" && st !== "inactive") {
-    const sync = syncSnapshotFromAutomation(automation);
-    if (!sync) return true;
-    return false;
-  }
+  const sync = syncSnapshotFromAutomation(automation);
+  if (!sync) return true;
   return false;
 }
 

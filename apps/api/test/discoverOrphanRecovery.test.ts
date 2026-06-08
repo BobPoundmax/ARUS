@@ -239,11 +239,11 @@ test("shouldIncludeClosedPositionInList when auto-rebalance enabled", () => {
   );
   assert.equal(
     shouldIncludeClosedPositionInList({ autoRebalance: { ...baseAuto, enabled: false } }, "closed"),
-    false,
+    true,
   );
   assert.equal(
     shouldIncludeClosedPositionInList({ autoRebalance: baseAuto, recoveryAbandonedAt: "x" }, "closed"),
-    false,
+    true,
   );
   assert.equal(
     shouldIncludeClosedPositionInList(
@@ -286,7 +286,7 @@ test("shouldIncludeClosedPositionInList when auto-rebalance enabled", () => {
       },
       "closed",
     ),
-    false,
+    true,
   );
   assert.equal(
     shouldIncludeClosedPositionInList(

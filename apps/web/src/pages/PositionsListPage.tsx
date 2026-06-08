@@ -855,6 +855,9 @@ export function PositionsListPage() {
     const source = chainPositions.filter((p) => {
       if (hasPoolLiquidity(p)) return true;
       if (p.status.trim().toLowerCase() === "active") return true;
+      if (isClosedStatus(p.status)) return true;
+      const kind = derivePositionKind(p);
+      if (kind === "empty" || kind === "unsynced") return true;
       return p.recovering || rowMatchesStatusFilter(deriveDisplayBucket(p), statusFilter);
     });
     const sorted = [...source].sort(comparePositionsStable);

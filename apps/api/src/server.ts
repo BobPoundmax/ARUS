@@ -1231,18 +1231,7 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
       continue;
     }
 
-    if (snapshot !== null && !snapshotHasFundedOnchainValue(snapshot) && !isFreshMint) {
-      discoverTrace.push({
-        nftTokenId,
-        dbStatus: null,
-        onchainLiquidity: onchain.liquidity.toString(),
-        onchainOwed0: onchain.owed0.toString(),
-        onchainOwed1: onchain.owed1.toString(),
-        action: "skipped",
-        reason: "empty_onchain_nft",
-      });
-      continue;
-    }
+    const importStatus = onchainPositionHasFundedValue(onchain) ? "active" : "closed";
 
     let automation: Record<string, unknown> | undefined;
     if (isFreshMint && snapshot !== null && snapshot.poolTick !== null) {
@@ -1261,17 +1250,32 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
         chainId: body.data.chainId,
         nftTokenId,
         label: "",
+        status: importStatus,
         ...(automation ? { automation } : {}),
       })
       .returning({ id: positions.id });
+    if (insertedRow) {
+      const [importedRow] = await db
+        .select()
+        .from(positions)
+        .where(eq(positions.id, insertedRow.id))
+        .limit(1);
+      if (importedRow) {
+        try {
+          await syncPositionFromChain(db, env, importedRow, { skipExternalFeeCheck: true });
+        } catch {
+          /* best-effort sync after import */
+        }
+      }
+    }
     inserted += 1;
     discoverTrace.push({
       nftTokenId,
-      dbStatus: null,
+      dbStatus: importStatus,
       onchainLiquidity: onchain.liquidity.toString(),
       onchainOwed0: onchain.owed0.toString(),
       onchainOwed1: onchain.owed1.toString(),
-      action: "inserted",
+      action: importStatus === "active" ? "inserted" : "inserted_closed",
     });
     if (isFreshMint && insertedRow) importedPositionId = insertedRow.id;
   }
