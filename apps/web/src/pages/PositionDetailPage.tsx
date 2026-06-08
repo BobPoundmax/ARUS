@@ -13,6 +13,7 @@ import {
 import type { PositionPerformanceDto } from "../lib/positionPerformanceDisplay";
 import { formatUsdApproxFromAmounts } from "../lib/positionUsd";
 import { parseAutoRebalanceSettings } from "../lib/positionAutomation";
+import { resolveSuggestedAutoRebalanceTicks } from "@arus/domain";
 import {
   clearRebalanceInFlight,
   isRebalanceInFlightForPosition,
@@ -65,6 +66,7 @@ type SyncSnapshot = {
   liquidity: bigint | null;
   syncedAtMs: number | null;
   sqrtPriceX96: bigint | null;
+  poolTick: number | null;
 };
 
 type ResolvedToken = {
@@ -130,6 +132,7 @@ function parseSyncSnapshot(automation: unknown): SyncSnapshot {
     liquidity: asBigInt(sync?.liquidity),
     syncedAtMs: asTimestampMs(sync?.syncedAt),
     sqrtPriceX96: asBigInt(sync?.sqrtPriceX96),
+    poolTick: asNumber(sync?.poolTick),
   };
 }
 
@@ -737,6 +740,13 @@ export function PositionDetailPage() {
                 language={i18n.language}
                 quoteInverted={priceQuoteInverted}
                 onToggleQuoteInverted={() => setPriceQuoteInverted((v) => !v)}
+                autoRebalanceEnabled={auto.enabled}
+                bufferTicks={
+                  auto.bufferTicks ??
+                  resolveSuggestedAutoRebalanceTicks(position.automation).bufferTicks
+                }
+                bufferInsideEnabled={auto.bufferInsideEnabled}
+                poolTick={sync.poolTick}
               />
             ) : null}
           </div>

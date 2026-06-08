@@ -4,6 +4,7 @@ import {
   getLiquidityForAmounts,
   getSqrtRatioAtTick,
   invertPriceDisplay,
+  computeRangeBarBufferLayout,
   priceDisplayAtSqrtPriceX96,
   priceDisplayAtTick,
   priceMarkerPercent,
@@ -98,5 +99,61 @@ describe("price display and range marker", () => {
     const below = priceDisplayAtTick(-500, dec0, dec1, sym0, sym1)!;
     const r = priceMarkerPercent(lo, hi, below);
     expect(r).toEqual({ position: 0, outOfRange: true });
+  });
+
+  it("computeRangeBarBufferLayout returns null for zero buffer", () => {
+    const layout = computeRangeBarBufferLayout({
+      tickLower: -1000,
+      tickUpper: 1000,
+      bufferTicks: 0,
+      decimals0: dec0,
+      decimals1: dec1,
+      symbol0: sym0,
+      symbol1: sym1,
+    });
+    expect(layout).toBeNull();
+  });
+
+  it("computeRangeBarBufferLayout places zones on extended scale", () => {
+    const tickLower = -1000;
+    const tickUpper = 1000;
+    const bufferTicks = 100;
+    const layout = computeRangeBarBufferLayout({
+      tickLower,
+      tickUpper,
+      bufferTicks,
+      decimals0: dec0,
+      decimals1: dec1,
+      symbol0: sym0,
+      symbol1: sym1,
+    });
+    expect(layout).not.toBeNull();
+    expect(layout!.outsideLeft.left).toBe(0);
+    expect(layout!.outsideRight.left + layout!.outsideRight.width).toBeCloseTo(100, 5);
+    expect(layout!.rangeStartPct).toBeGreaterThan(0);
+    expect(layout!.rangeEndPct).toBeLessThan(100);
+    expect(layout!.insideLeft.left).toBeCloseTo(layout!.rangeStartPct, 5);
+    expect(layout!.insideRight.left + layout!.insideRight.width).toBeCloseTo(layout!.rangeEndPct, 5);
+    expect(layout!.boundaryMarksPct).toHaveLength(4);
+    expect(layout!.coreWidth).toBeGreaterThan(0);
+  });
+
+  it("computeRangeBarBufferLayout orders zones left to right", () => {
+    const layout = computeRangeBarBufferLayout({
+      tickLower: -500,
+      tickUpper: 500,
+      bufferTicks: 50,
+      decimals0: dec0,
+      decimals1: dec1,
+      symbol0: sym0,
+      symbol1: sym1,
+    })!;
+    expect(layout.outsideLeft.left).toBeLessThan(layout.insideLeft.left);
+    expect(layout.insideLeft.left + layout.insideLeft.width).toBeLessThanOrEqual(
+      layout.insideRight.left + 0.01,
+    );
+    expect(layout.insideRight.left + layout.insideRight.width).toBeLessThanOrEqual(
+      layout.outsideRight.left + 0.01,
+    );
   });
 });

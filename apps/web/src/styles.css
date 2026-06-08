@@ -489,6 +489,49 @@ button:not(.primary) {
   background: var(--arus-border);
 }
 
+.position-price-range-track--buffered {
+  height: 6px;
+  background: transparent;
+}
+
+.position-price-range-zone {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 2px;
+  background: #f59e0b;
+  pointer-events: none;
+}
+
+.position-price-range-zone.inside {
+  opacity: 0.42;
+}
+
+.position-price-range-zone.outside {
+  opacity: 0.28;
+}
+
+.position-price-range-core {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 2px;
+  background: var(--arus-border);
+  pointer-events: none;
+}
+
+.position-price-range-boundary-mark {
+  position: absolute;
+  top: 50%;
+  width: 1px;
+  height: 10px;
+  margin-top: -5px;
+  background: #f59e0b;
+  opacity: 0.85;
+  transform: translateX(-50%);
+  pointer-events: none;
+}
+
 .position-price-range-marker {
   position: absolute;
   top: 50%;
@@ -499,6 +542,11 @@ button:not(.primary) {
   border-radius: 1px;
   transform: translateX(-50%);
   pointer-events: none;
+  z-index: 1;
+}
+
+.position-price-range-marker.in-buffer {
+  background: #f59e0b;
 }
 
 .position-price-range-marker.out-of-range {

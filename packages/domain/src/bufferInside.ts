@@ -15,6 +15,42 @@ function asFiniteNumber(value: unknown): number | null {
   return null;
 }
 
+/** Ticks from pool price outside the position range; 0 when in range; null when data missing. */
+export function computeDistanceOutsideRange(sync: BufferInsideSyncSnapshotLike): number | null {
+  const poolTick = asFiniteNumber(sync.poolTick);
+  const tickLower = asFiniteNumber(sync.tickLower);
+  const tickUpper = asFiniteNumber(sync.tickUpper);
+  if (poolTick === null || tickLower === null || tickUpper === null) return null;
+  if (poolTick < tickLower) return tickLower - poolTick;
+  if (poolTick > tickUpper) return poolTick - tickUpper;
+  return 0;
+}
+
+/** True when pool price is in the active rebalance buffer (matches status-dot orange rules). */
+export function isPriceInRebalanceBuffer(
+  sync: BufferInsideSyncSnapshotLike,
+  bufferTicks: number,
+  bufferInsideEnabled: boolean,
+  autoRebalanceEnabled: boolean,
+): boolean {
+  if (!autoRebalanceEnabled || bufferTicks <= 0) return false;
+  const poolTick = asFiniteNumber(sync.poolTick);
+  const tickLower = asFiniteNumber(sync.tickLower);
+  const tickUpper = asFiniteNumber(sync.tickUpper);
+  if (poolTick === null || tickLower === null || tickUpper === null) return false;
+
+  const inRange = poolTick >= tickLower && poolTick <= tickUpper;
+  if (inRange) {
+    if (!bufferInsideEnabled) return false;
+    const distanceInside = computeDistanceInsideToBoundary(sync);
+    return distanceInside !== null && distanceInside <= bufferTicks;
+  }
+
+  if (bufferInsideEnabled) return false;
+  const distanceOutside = computeDistanceOutsideRange(sync);
+  return distanceOutside !== null && distanceOutside > 0 && distanceOutside <= bufferTicks;
+}
+
 /** Distance from pool tick to nearest in-range boundary; null when outside range or missing data. */
 export function computeDistanceInsideToBoundary(sync: BufferInsideSyncSnapshotLike): number | null {
   const poolTick = asFiniteNumber(sync.poolTick);

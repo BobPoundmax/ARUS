@@ -1658,6 +1658,13 @@ export function PositionsListPage() {
                                   [p.id]: !(prev[p.id] ?? false),
                                 }))
                               }
+                              autoRebalanceEnabled={auto.enabled}
+                              bufferTicks={
+                                auto.bufferTicks ??
+                                resolveSuggestedAutoRebalanceTicks(p.automation).bufferTicks
+                              }
+                              bufferInsideEnabled={auto.bufferInsideEnabled}
+                              poolTick={sync.poolTick}
                             />
                           ) : null}
                         </div>

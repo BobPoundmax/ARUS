@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import {
   clampAutoRebalanceBufferSettings,
   computeDistanceInsideToBoundary,
+  computeDistanceOutsideRange,
   defaultBufferInsideTicks,
+  isPriceInRebalanceBuffer,
   maxBufferInsideTicks,
   shouldTriggerInsideBuffer,
 } from "./bufferInside.js";
@@ -27,6 +29,25 @@ describe("bufferInside", () => {
 
   it("defaultBufferInsideTicks matches max", () => {
     expect(defaultBufferInsideTicks(300, 300)).toBe(maxBufferInsideTicks(300, 300));
+  });
+
+  it("computeDistanceOutsideRange is zero in range and positive outside", () => {
+    expect(computeDistanceOutsideRange({ tickLower: 100, tickUpper: 200, poolTick: 150 })).toBe(0);
+    expect(computeDistanceOutsideRange({ tickLower: 100, tickUpper: 200, poolTick: 90 })).toBe(10);
+    expect(computeDistanceOutsideRange({ tickLower: 100, tickUpper: 200, poolTick: 210 })).toBe(10);
+  });
+
+  it("isPriceInRebalanceBuffer mirrors status-dot orange rules", () => {
+    const sync = { tickLower: 100, tickUpper: 200, poolTick: 105 };
+    expect(isPriceInRebalanceBuffer(sync, 10, true, true)).toBe(true);
+    expect(isPriceInRebalanceBuffer(sync, 4, true, true)).toBe(false);
+    expect(isPriceInRebalanceBuffer(sync, 10, false, true)).toBe(false);
+    expect(isPriceInRebalanceBuffer(sync, 10, true, false)).toBe(false);
+
+    const below = { tickLower: 100, tickUpper: 200, poolTick: 95 };
+    expect(isPriceInRebalanceBuffer(below, 10, false, true)).toBe(true);
+    expect(isPriceInRebalanceBuffer(below, 4, false, true)).toBe(false);
+    expect(isPriceInRebalanceBuffer(below, 10, true, true)).toBe(false);
   });
 
   it("shouldTriggerInsideBuffer when close to boundary inside range", () => {

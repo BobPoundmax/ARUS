@@ -1,11 +1,15 @@
 import {
+  computeRangeBarBufferLayout,
   invertPriceDisplay,
+  isPriceInRebalanceBuffer,
   priceDisplayAtSqrtPriceX96,
   priceDisplayAtTick,
   priceMarkerPercent,
   type PriceDisplay,
+  type RangeBarBufferLayout,
+  type RangeBarZoneSegment,
 } from "@arus/domain";
-import { useMemo } from "react";
+import { useMemo, type CSSProperties } from "react";
 import { useTranslation } from "react-i18next";
 import { formatPriceAmountString } from "../lib/positionPriceFormat";
 
@@ -20,6 +24,10 @@ export type PositionPriceRangeBarProps = {
   language: string;
   quoteInverted: boolean;
   onToggleQuoteInverted: () => void;
+  autoRebalanceEnabled?: boolean;
+  bufferTicks?: number | null;
+  bufferInsideEnabled?: boolean;
+  poolTick?: number | null;
 };
 
 function applyInvert(display: PriceDisplay | null, inverted: boolean): PriceDisplay | null {
@@ -65,6 +73,84 @@ function PriceColumn({ display, label, align, language, unavailableLabel }: Pric
   );
 }
 
+function zoneStyle(segment: RangeBarZoneSegment): CSSProperties {
+  return {
+    left: `${segment.left}%`,
+    width: `${segment.width}%`,
+  };
+}
+
+type BufferZoneProps = {
+  segment: RangeBarZoneSegment;
+  kind: "inside" | "outside";
+};
+
+function BufferZone({ segment, kind }: BufferZoneProps) {
+  if (segment.width <= 0) return null;
+  return (
+    <span
+      className={`position-price-range-zone ${kind}`}
+      style={zoneStyle(segment)}
+      aria-hidden
+    />
+  );
+}
+
+type BufferLayoutTrackProps = {
+  layout: RangeBarBufferLayout;
+  showMarker: boolean;
+  markerPosition: number;
+  markerOutOfRange: boolean;
+  markerInBuffer: boolean;
+};
+
+function BufferLayoutTrack({
+  layout,
+  showMarker,
+  markerPosition,
+  markerOutOfRange,
+  markerInBuffer,
+}: BufferLayoutTrackProps) {
+  return (
+    <div className="position-price-range-track position-price-range-track--buffered">
+      <BufferZone segment={layout.outsideLeft} kind="outside" />
+      <BufferZone segment={layout.insideLeft} kind="inside" />
+      <BufferZone segment={layout.insideRight} kind="inside" />
+      <BufferZone segment={layout.outsideRight} kind="outside" />
+      {layout.coreWidth > 0 ? (
+        <span
+          className="position-price-range-core"
+          style={{
+            left: `${layout.coreLeft}%`,
+            width: `${layout.coreWidth}%`,
+          }}
+          aria-hidden
+        />
+      ) : null}
+      {layout.boundaryMarksPct.map((pct, index) => (
+        <span
+          key={index}
+          className="position-price-range-boundary-mark"
+          style={{ left: `${pct}%` }}
+          aria-hidden
+        />
+      ))}
+      {showMarker ? (
+        <span
+          className={[
+            "position-price-range-marker",
+            markerInBuffer ? "in-buffer" : null,
+            markerOutOfRange && !markerInBuffer ? "out-of-range" : null,
+          ]
+            .filter(Boolean)
+            .join(" ")}
+          style={{ left: `${markerPosition}%` }}
+        />
+      ) : null}
+    </div>
+  );
+}
+
 export function PositionPriceRangeBar({
   tickLower,
   tickUpper,
@@ -76,11 +162,21 @@ export function PositionPriceRangeBar({
   language,
   quoteInverted,
   onToggleQuoteInverted,
+  autoRebalanceEnabled = false,
+  bufferTicks = null,
+  bufferInsideEnabled = false,
+  poolTick = null,
 }: PositionPriceRangeBarProps) {
   const { t } = useTranslation();
   const unavailableLabel = t("positions.list.rangePriceUnavailable");
 
-  const { priceLo, priceHi, priceCurrent, marker } = useMemo(() => {
+  const resolvedBufferTicks =
+    typeof bufferTicks === "number" && Number.isFinite(bufferTicks)
+      ? Math.trunc(bufferTicks)
+      : 0;
+  const showBufferZones = autoRebalanceEnabled && resolvedBufferTicks > 0;
+
+  const { priceLo, priceHi, priceCurrent, marker, bufferLayout, markerInBuffer } = useMemo(() => {
     const lo = priceDisplayAtTick(tickLower, decimals0, decimals1, symbol0, symbol1);
     const hi = priceDisplayAtTick(tickUpper, decimals0, decimals1, symbol0, symbol1);
     const current =
@@ -92,14 +188,44 @@ export function PositionPriceRangeBar({
     const hiD = applyInvert(hi, quoteInverted);
     const curD = applyInvert(current, quoteInverted);
 
+    const layout = showBufferZones
+      ? computeRangeBarBufferLayout({
+          tickLower,
+          tickUpper,
+          bufferTicks: resolvedBufferTicks,
+          decimals0,
+          decimals1,
+          symbol0,
+          symbol1,
+          quoteInverted,
+        })
+      : null;
+
     const markerResult =
-      loD && hiD && curD ? priceMarkerPercent(loD, hiD, curD) : null;
+      layout && curD
+        ? priceMarkerPercent(layout.scalePriceLo, layout.scalePriceHi, curD)
+        : loD && hiD && curD
+          ? priceMarkerPercent(loD, hiD, curD)
+          : null;
+
+    const inBuffer =
+      showBufferZones &&
+      poolTick !== null &&
+      poolTick !== undefined &&
+      isPriceInRebalanceBuffer(
+        { tickLower, tickUpper, poolTick },
+        resolvedBufferTicks,
+        bufferInsideEnabled,
+        autoRebalanceEnabled,
+      );
 
     return {
       priceLo: loD,
       priceHi: hiD,
       priceCurrent: curD,
       marker: markerResult,
+      bufferLayout: layout,
+      markerInBuffer: inBuffer,
     };
   }, [
     tickLower,
@@ -110,6 +236,11 @@ export function PositionPriceRangeBar({
     symbol0,
     symbol1,
     quoteInverted,
+    showBufferZones,
+    resolvedBufferTicks,
+    poolTick,
+    bufferInsideEnabled,
+    autoRebalanceEnabled,
   ]);
 
   if (!priceLo || !priceHi) return null;
@@ -128,18 +259,28 @@ export function PositionPriceRangeBar({
         aria-valuenow={showMarker ? markerPosition : undefined}
         aria-label={showMarker ? t("positions.list.rangeCurrent") : undefined}
       >
-        <div className="position-price-range-track">
-          {showMarker ? (
-            <span
-              className={
-                markerOutOfRange
-                  ? "position-price-range-marker out-of-range"
-                  : "position-price-range-marker"
-              }
-              style={{ left: `${markerPosition}%` }}
-            />
-          ) : null}
-        </div>
+        {bufferLayout ? (
+          <BufferLayoutTrack
+            layout={bufferLayout}
+            showMarker={showMarker}
+            markerPosition={markerPosition}
+            markerOutOfRange={markerOutOfRange}
+            markerInBuffer={markerInBuffer}
+          />
+        ) : (
+          <div className="position-price-range-track">
+            {showMarker ? (
+              <span
+                className={
+                  markerOutOfRange
+                    ? "position-price-range-marker out-of-range"
+                    : "position-price-range-marker"
+                }
+                style={{ left: `${markerPosition}%` }}
+              />
+            ) : null}
+          </div>
+        )}
       </div>
 
       <div className="position-price-range-labels">

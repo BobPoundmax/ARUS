@@ -262,15 +262,194 @@ export function priceMarkerPercent(
   priceHi: PriceDisplay,
   priceCurrent: PriceDisplay,
 ): PriceMarkerResult | null {
-  const lo = Number(priceLo.valueStr);
-  const hi = Number(priceHi.valueStr);
-  const cur = Number(priceCurrent.valueStr);
-  if (!Number.isFinite(lo) || !Number.isFinite(hi) || !Number.isFinite(cur)) return null;
-  if (lo === hi) return { position: 50, outOfRange: false };
-  const raw = ((cur - lo) / (hi - lo)) * 100;
+  const raw = priceToScalePercent(priceLo, priceHi, priceCurrent);
+  if (raw === null) return null;
   const outOfRange = raw < 0 || raw > 100;
   return {
     position: Math.min(100, Math.max(0, raw)),
     outOfRange,
+  };
+}
+
+/** Unclamped 0–100 scale percent for a price between scale endpoints (same quote orientation). */
+export function priceToScalePercent(
+  priceLo: PriceDisplay,
+  priceHi: PriceDisplay,
+  price: PriceDisplay,
+): number | null {
+  const lo = Number(priceLo.valueStr);
+  const hi = Number(priceHi.valueStr);
+  const cur = Number(price.valueStr);
+  if (!Number.isFinite(lo) || !Number.isFinite(hi) || !Number.isFinite(cur)) return null;
+  if (lo === hi) return 50;
+  return ((cur - lo) / (hi - lo)) * 100;
+}
+
+export type RangeBarZoneSegment = {
+  left: number;
+  width: number;
+};
+
+export type RangeBarBufferLayout = {
+  outsideLeft: RangeBarZoneSegment;
+  insideLeft: RangeBarZoneSegment;
+  insideRight: RangeBarZoneSegment;
+  outsideRight: RangeBarZoneSegment;
+  boundaryMarksPct: number[];
+  rangeStartPct: number;
+  rangeEndPct: number;
+  coreLeft: number;
+  coreWidth: number;
+  scalePriceLo: PriceDisplay;
+  scalePriceHi: PriceDisplay;
+};
+
+export type ComputeRangeBarBufferLayoutParams = {
+  tickLower: number;
+  tickUpper: number;
+  bufferTicks: number;
+  decimals0: number;
+  decimals1: number;
+  symbol0: string;
+  symbol1: string;
+  quoteInverted?: boolean;
+};
+
+function displayAtTickWithInvert(
+  tick: number,
+  decimals0: number,
+  decimals1: number,
+  symbol0: string,
+  symbol1: string,
+  quoteInverted: boolean,
+): PriceDisplay | null {
+  const display = priceDisplayAtTick(tick, decimals0, decimals1, symbol0, symbol1);
+  if (!display) return null;
+  if (!quoteInverted) return display;
+  return invertPriceDisplay(display);
+}
+
+function pctOnScale(
+  tick: number,
+  scaleLo: PriceDisplay,
+  scaleHi: PriceDisplay,
+  decimals0: number,
+  decimals1: number,
+  symbol0: string,
+  symbol1: string,
+  quoteInverted: boolean,
+): number | null {
+  const price = displayAtTickWithInvert(tick, decimals0, decimals1, symbol0, symbol1, quoteInverted);
+  if (!price) return null;
+  return priceToScalePercent(scaleLo, scaleHi, price);
+}
+
+function segment(left: number, right: number): RangeBarZoneSegment {
+  const clampedLeft = Math.max(0, Math.min(100, left));
+  const clampedRight = Math.max(0, Math.min(100, right));
+  return {
+    left: clampedLeft,
+    width: Math.max(0, clampedRight - clampedLeft),
+  };
+}
+
+/**
+ * Buffer zone geometry for the extended position range bar
+ * (scale: tickLower - bufferTicks … tickUpper + bufferTicks, price-linear).
+ */
+export function computeRangeBarBufferLayout(
+  params: ComputeRangeBarBufferLayoutParams,
+): RangeBarBufferLayout | null {
+  const bufferTicks = Math.trunc(params.bufferTicks);
+  if (bufferTicks <= 0) return null;
+  if (!Number.isInteger(params.tickLower) || !Number.isInteger(params.tickUpper)) return null;
+  if (params.tickLower >= params.tickUpper) return null;
+
+  const quoteInverted = params.quoteInverted ?? false;
+  const scaleStartTick = params.tickLower - bufferTicks;
+  const scaleEndTick = params.tickUpper + bufferTicks;
+
+  const scalePriceLo = displayAtTickWithInvert(
+    scaleStartTick,
+    params.decimals0,
+    params.decimals1,
+    params.symbol0,
+    params.symbol1,
+    quoteInverted,
+  );
+  const scalePriceHi = displayAtTickWithInvert(
+    scaleEndTick,
+    params.decimals0,
+    params.decimals1,
+    params.symbol0,
+    params.symbol1,
+    quoteInverted,
+  );
+  if (!scalePriceLo || !scalePriceHi) return null;
+
+  const rangeStartPct = pctOnScale(
+    params.tickLower,
+    scalePriceLo,
+    scalePriceHi,
+    params.decimals0,
+    params.decimals1,
+    params.symbol0,
+    params.symbol1,
+    quoteInverted,
+  );
+  const rangeEndPct = pctOnScale(
+    params.tickUpper,
+    scalePriceLo,
+    scalePriceHi,
+    params.decimals0,
+    params.decimals1,
+    params.symbol0,
+    params.symbol1,
+    quoteInverted,
+  );
+  const insideLeftEndPct = pctOnScale(
+    params.tickLower + bufferTicks,
+    scalePriceLo,
+    scalePriceHi,
+    params.decimals0,
+    params.decimals1,
+    params.symbol0,
+    params.symbol1,
+    quoteInverted,
+  );
+  const insideRightStartPct = pctOnScale(
+    params.tickUpper - bufferTicks,
+    scalePriceLo,
+    scalePriceHi,
+    params.decimals0,
+    params.decimals1,
+    params.symbol0,
+    params.symbol1,
+    quoteInverted,
+  );
+  if (
+    rangeStartPct === null ||
+    rangeEndPct === null ||
+    insideLeftEndPct === null ||
+    insideRightStartPct === null
+  ) {
+    return null;
+  }
+
+  const coreLeft = Math.max(rangeStartPct, Math.min(insideLeftEndPct, insideRightStartPct));
+  const coreRight = Math.min(rangeEndPct, Math.max(insideLeftEndPct, insideRightStartPct));
+
+  return {
+    outsideLeft: segment(0, rangeStartPct),
+    insideLeft: segment(rangeStartPct, insideLeftEndPct),
+    insideRight: segment(insideRightStartPct, rangeEndPct),
+    outsideRight: segment(rangeEndPct, 100),
+    boundaryMarksPct: [rangeStartPct, insideLeftEndPct, insideRightStartPct, rangeEndPct],
+    rangeStartPct,
+    rangeEndPct,
+    coreLeft,
+    coreWidth: Math.max(0, coreRight - coreLeft),
+    scalePriceLo,
+    scalePriceHi,
   };
 }
