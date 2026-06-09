@@ -122,6 +122,27 @@
     "chainHistory": "История",
     "settings": "Настройки"
   },
+  "activity": {
+    "strip": {
+      "creating": "Создание позиции"
+    },
+    "step": {
+      "planning": "Подготовка",
+      "swapping": "Свап",
+      "minting": "Mint",
+      "importing": "Импорт",
+      "saving": "Сохранение",
+      "done": "Готово",
+      "error": "Ошибка"
+    },
+    "toast": {
+      "swapDone": "Свап выполнен",
+      "mintDone": "Позиция создана в сети",
+      "positionCreated": "Позиция создана",
+      "importFailed": "Mint выполнен, но импорт не удался — проверьте список позиций",
+      "openPosition": "Открыть позицию"
+    }
+  },
   "positions": {
     "list": {
       "title": "Позиции",
@@ -157,6 +178,7 @@
       "kindClosed": "Закрыта",
       "kindUnsynced": "Ожидает синхронизации",
       "recoveringBadge": "Восстановление…",
+      "creatingBadge": "Создание…",
       "stopRecovery": "Остановить восстановление",
       "startRecovery": "Запустить восстановление",
       "stopRecoveryConfirm": "Остановить auto-rebalance recovery для этой позиции? Она останется закрытой, mint больше не будет выполняться.",
@@ -293,7 +315,26 @@
       "submitConfirming": "Подтверждение транзакции...",
       "submitImporting": "Импорт позиции...",
       "submitSaving": "Сохранение настроек автоматизации...",
-      "importPositionFailed": "mint выполнен, но позицию пока не удалось импортировать — проверьте список позиций"
+      "importPositionFailed": "mint выполнен, но позицию пока не удалось импортировать — проверьте список позиций",
+      "createPosition": "Создать позицию",
+      "createStarted": "Создание запущено — можно переключать вкладки. Прогресс отображается сверху.",
+      "createInFlight": "Создание уже выполняется",
+      "depositSection": "Депозит с кошелька",
+      "depositUsd": "Депозит (USD)",
+      "depositPercent": "Депозит (% кошелька)",
+      "depositAvailable": "Доступно: ~{{amount}}",
+      "depositUsdUnavailable": "USD-оценка недоступна для этой пары — используйте слайдер в процентах.",
+      "walletBalanceLine": "{{amount}} {{symbol}} · ~{{usd}}",
+      "walletBalanceTokenOnly": "{{amount}} {{symbol}}",
+      "planSection": "План",
+      "planLoading": "Расчёт плана…",
+      "planError": "Не удалось построить план",
+      "planSwap": "Свап ~{{swapIn}} {{tokenIn}} → {{tokenOut}}",
+      "planMint": "Mint ~{{mintA}} {{labelA}} + ~{{mintB}} {{labelB}}",
+      "planTotalUsd": "Итого ~{{amount}}",
+      "planMintOnly": "Свап не нужен",
+      "depositZero": "Укажите депозит больше нуля.",
+      "depositExceeds": "Депозит превышает доступный баланс кошелька."
     },
     "detail": {
       "title": "Позиция",

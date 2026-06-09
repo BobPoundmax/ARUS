@@ -122,6 +122,27 @@
     "chainHistory": "History",
     "settings": "Settings"
   },
+  "activity": {
+    "strip": {
+      "creating": "Creating position"
+    },
+    "step": {
+      "planning": "Preparing",
+      "swapping": "Swapping",
+      "minting": "Minting",
+      "importing": "Importing",
+      "saving": "Saving settings",
+      "done": "Done",
+      "error": "Failed"
+    },
+    "toast": {
+      "swapDone": "Swap completed",
+      "mintDone": "Position minted on-chain",
+      "positionCreated": "Position created",
+      "importFailed": "Mint succeeded but import failed — check the positions list",
+      "openPosition": "Open position"
+    }
+  },
   "positions": {
     "list": {
       "title": "Positions",
@@ -157,6 +178,7 @@
       "kindClosed": "Closed",
       "kindUnsynced": "Pending sync",
       "recoveringBadge": "Recovering…",
+      "creatingBadge": "Creating…",
       "stopRecovery": "Stop recovery",
       "startRecovery": "Start recovery",
       "stopRecoveryConfirm": "Stop auto-rebalance recovery for this position? It will stay closed and no new mint will be attempted.",
@@ -293,7 +315,26 @@
       "submitConfirming": "Confirming transaction...",
       "submitImporting": "Importing position...",
       "submitSaving": "Saving automation settings...",
-      "importPositionFailed": "mint succeeded, but the position could not be imported yet — check the positions list"
+      "importPositionFailed": "mint succeeded, but the position could not be imported yet — check the positions list",
+      "createPosition": "Create position",
+      "createStarted": "Creation started — you can switch tabs. Progress is shown at the top.",
+      "createInFlight": "Creation already in progress",
+      "depositSection": "Wallet deposit",
+      "depositUsd": "Deposit (USD)",
+      "depositPercent": "Deposit (% of wallet)",
+      "depositAvailable": "Available: ~{{amount}}",
+      "depositUsdUnavailable": "USD estimate unavailable for this pair — use the percentage slider.",
+      "walletBalanceLine": "{{amount}} {{symbol}} · ~{{usd}}",
+      "walletBalanceTokenOnly": "{{amount}} {{symbol}}",
+      "planSection": "Plan",
+      "planLoading": "Calculating plan…",
+      "planError": "Could not build plan",
+      "planSwap": "Swap ~{{swapIn}} {{tokenIn}} → {{tokenOut}}",
+      "planMint": "Mint ~{{mintA}} {{labelA}} + ~{{mintB}} {{labelB}}",
+      "planTotalUsd": "Total ~{{amount}}",
+      "planMintOnly": "No swap needed",
+      "depositZero": "Enter a deposit greater than zero.",
+      "depositExceeds": "Deposit exceeds available wallet balance."
     },
     "detail": {
       "title": "Position",

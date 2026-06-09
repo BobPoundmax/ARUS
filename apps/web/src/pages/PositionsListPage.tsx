@@ -34,6 +34,7 @@ import {
   isAnyRebalanceInFlight,
   listInFlightRebalancePositionIds,
 } from "../lib/rebalanceSession";
+import { useActivity } from "../lib/activity/ActivityProvider";
 
 type LastSyncJob = {
   status: string;
@@ -606,6 +607,8 @@ export function PositionsListPage() {
   const [priceQuoteInvertedById, setPriceQuoteInvertedById] = useState<Record<string, boolean>>({});
   const { walletMode, wcAutoRebalanceChainIds, isWcAutoRebalanceAvailable } =
     useWcAutoRebalanceFeatures();
+  const { isMintInFlight, activeMint } = useActivity();
+  const mintCreatingOnChain = isMintInFlight(chainId);
   const autoSyncStateRef = useRef<{ chainId: number | null; at: number }>({
     chainId: null,
     at: 0,
@@ -1366,19 +1369,21 @@ export function PositionsListPage() {
               {refreshing ? t("positions.list.refreshing") : t("positions.list.refresh")}
             </button>
             <Link
-              to={hasRecoveringOrphanOnChain ? "#" : "/positions/new"}
+              to={hasRecoveringOrphanOnChain || mintCreatingOnChain ? "#" : "/positions/new"}
               onClick={(e) => {
-                if (hasRecoveringOrphanOnChain) e.preventDefault();
+                if (hasRecoveringOrphanOnChain || mintCreatingOnChain) e.preventDefault();
               }}
             >
               <button
                 type="button"
                 className="primary"
-                disabled={hasRecoveringOrphanOnChain}
+                disabled={hasRecoveringOrphanOnChain || mintCreatingOnChain}
                 title={
                   hasRecoveringOrphanOnChain
                     ? t("positions.list.newBlockedRecovering")
-                    : undefined
+                    : mintCreatingOnChain
+                      ? t("positions.new.createInFlight")
+                      : undefined
                 }
               >
                 {t("positions.list.new")}
@@ -1388,6 +1393,12 @@ export function PositionsListPage() {
         </div>
       </div>
       {listMessage ? <p className="muted">{listMessage}</p> : null}
+      {mintCreatingOnChain && activeMint ? (
+        <p className="position-new-creating-banner muted" role="status">
+          <span className="pill pill-kind-unsynced">{t("positions.list.creatingBadge")}</span>{" "}
+          {activeMint.labelA}/{activeMint.labelB}
+        </p>
+      ) : null}
       {wcChainBlockedForView ? (
         <p className="muted" style={{ marginBottom: "0.75rem" }}>
           {wcAutoRebalanceChainIds.length === 0

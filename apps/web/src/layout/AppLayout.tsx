@@ -15,6 +15,9 @@ import {
 } from "../lib/api";
 import { writeCachedPkWallet } from "../lib/walletCache";
 import { MiddleEllipsisCode } from "../components/MiddleEllipsisCode";
+import { ActivityStrip } from "../lib/activity/ActivityStrip";
+import { useActivity } from "../lib/activity/ActivityProvider";
+import { ToastHost } from "../lib/activity/ToastHost";
 import { formatUsdCreditHeader2dp } from "../lib/billingFormat";
 import {
   formatFeePercent,
@@ -66,6 +69,7 @@ function formatNativeWei(wei: string): string {
 
 export function AppLayout() {
   const { t, i18n } = useTranslation();
+  const { activeMint, toasts, dismissToast } = useActivity();
   const { user } = useTelegram();
   const { data: registryNetworks } = useRegistryNetworks();
   const supportedChainIds = useMemo(
@@ -329,6 +333,7 @@ export function AppLayout() {
             </NavLink>
           </div>
         </nav>
+        <ActivityStrip activity={activeMint} />
       </header>
       <div
         className="card stack"
@@ -405,6 +410,7 @@ export function AppLayout() {
           </select>
         </label>
       </div>
+      <ToastHost toasts={toasts} onDismiss={dismissToast} />
     </div>
   );
 }
