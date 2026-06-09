@@ -202,7 +202,6 @@ export async function findFundedOrphanNftForMislinkedRow(
   },
 ): Promise<string | null> {
   if (isPositionLifecycleTerminated(params.row.status, params.row.automation)) return null;
-  if (params.inFlightIds.has(params.row.id)) return null;
   if (!positionHasAutoRebalanceEnabled(params.row.automation)) return null;
 
   const sync = syncSnapshotFromAutomation(params.row.automation);

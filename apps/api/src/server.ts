@@ -93,7 +93,6 @@ import {
 import { AUTO_REBALANCE_FALLBACK_BUFFER_TICKS } from "@arus/domain";
 import {
   computePositionPerformance,
-  ensureSegmentRolloverAfterRecoveryMint,
   mergeAutomationOnPatch,
   stampSegmentCloseFromAutomation,
 } from "./services/positionPerformanceService.js";
@@ -115,9 +114,9 @@ import {
   collectKnownChainNftTokenIds,
   filterDiscoverCloseCandidates,
   findOrphanRebalanceRowForMint,
-  reassignNftToPosition,
 } from "./services/uniswap/discoverRebalance.js";
 import {
+  applyPositionNftRelink,
   handleNftTrackingDrift,
   loadExecutorOwnedNftTokenIds,
   reconcilePositionNftTracking,
@@ -1184,42 +1183,35 @@ app.post("/positions/discover", { preHandler: requireUser }, async (req, reply) 
       existingRows,
     });
     if (orphanMatch) {
-      await reassignNftToPosition(db, orphanMatch.positionId, nftTokenId);
-      const [pReassigned] = await db
-        .select()
-        .from(positions)
-        .where(eq(positions.id, orphanMatch.positionId))
-        .limit(1);
-      if (pReassigned) {
-        try {
-          await syncPositionFromChain(db, env, pReassigned, { skipExternalFeeCheck: true });
-          const [pSynced] = await db
-            .select()
-            .from(positions)
-            .where(eq(positions.id, orphanMatch.positionId))
-            .limit(1);
-          if (pSynced && pSynced.nftTokenId === nftTokenId) {
-            const autoRecord =
-              pSynced.automation && typeof pSynced.automation === "object"
-                ? (pSynced.automation as Record<string, unknown>)
-                : {};
-            const rolled = ensureSegmentRolloverAfterRecoveryMint({
-              automation: autoRecord,
-              chainId: pSynced.chainId,
-              oldNftTokenId: orphanMatch.oldNftTokenId,
-              newNftTokenId: nftTokenId,
-            });
-            if (rolled !== autoRecord) {
-              await db
-                .update(positions)
-                .set({ automation: rolled })
-                .where(eq(positions.id, orphanMatch.positionId));
-            }
-          }
-        } catch {
-          /* sync best-effort after NFT link */
-        }
+      try {
+        await applyPositionNftRelink(db, env, {
+          positionId: orphanMatch.positionId,
+          oldNftTokenId: orphanMatch.oldNftTokenId,
+          newNftTokenId: nftTokenId,
+        });
+      } catch {
+        /* best-effort relink after orphan match */
       }
+      // #region agent log
+      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "01b8b0" },
+        body: JSON.stringify({
+          sessionId: "01b8b0",
+          runId: "pre-fix",
+          hypothesisId: "C,E",
+          location: "server.ts:discover:orphanMatch",
+          message: "orphan nft reassigned",
+          data: {
+            newNftTokenId: nftTokenId,
+            positionId: orphanMatch.positionId,
+            oldNftTokenId: orphanMatch.oldNftTokenId,
+            onchainLiquidity: onchain.liquidity.toString(),
+          },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+      // #endregion
       reassigned += 1;
       discoverTrace.push({
         nftTokenId,

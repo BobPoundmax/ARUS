@@ -81,6 +81,13 @@ export function clearNftTrackingDriftFlags(
   return next;
 }
 
+/** Clear recovery/in-flight flags after a successful funded NFT relink. */
+export function finalizeAutomationAfterSuccessfulNftRelink(
+  automation: Record<string, unknown>,
+): Record<string, unknown> {
+  return clearNftTrackingDriftFlags(clearRecoveryPending(clearRebalanceInFlight(automation)));
+}
+
 export async function cancelPendingAutomationJobsForPosition(
   db: Db,
   positionId: string,
@@ -147,12 +154,14 @@ export async function applyPositionNftRelink(
     oldNftTokenId: params.oldNftTokenId,
     newNftTokenId: params.newNftTokenId,
   });
-  if (rolled !== autoRecord) {
-    await db
-      .update(positions)
-      .set({ automation: rolled })
-      .where(eq(positions.id, params.positionId));
-  }
+  const finalized = finalizeAutomationAfterSuccessfulNftRelink(
+    rolled !== autoRecord ? rolled : autoRecord,
+  );
+  await cancelPendingAutomationJobsForPosition(db, params.positionId);
+  await db
+    .update(positions)
+    .set({ automation: finalized, status: "active" })
+    .where(eq(positions.id, params.positionId));
 }
 
 /**
@@ -171,11 +180,15 @@ export async function reconcilePositionNftTracking(
 ): Promise<ReconcileNftTrackingResult> {
   const automation = asAutomationRecord(params.position.automation);
   if (!positionHasAutoRebalanceEnabled(automation)) return { outcome: "ok" };
-  if (params.inFlight || isRebalanceInFlightAutomation(automation)) return { outcome: "ok" };
-  if (automation.recoveryPending === true) return { outcome: "ok" };
 
   const sync = syncSnapshotFromAutomation(automation);
-  if (liquidityBigIntFromSyncSnapshot(sync) > 0n) return { outcome: "ok" };
+  const trackedEmpty = liquidityBigIntFromSyncSnapshot(sync) === 0n;
+  if (!trackedEmpty) return { outcome: "ok" };
+
+  const recoveryActive =
+    params.inFlight ||
+    isRebalanceInFlightAutomation(automation) ||
+    automation.recoveryPending === true;
 
   const row: DiscoverExistingRow = {
     id: params.position.id,
@@ -196,11 +209,11 @@ export async function reconcilePositionNftTracking(
   // #region agent log
   fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "322e94" },
+    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "01b8b0" },
     body: JSON.stringify({
-      sessionId: "322e94",
-      runId: "nft-tracking",
-      hypothesisId: "D",
+      sessionId: "01b8b0",
+      runId: "pre-fix",
+      hypothesisId: "A,B,D",
       location: "positionNftTracking.ts:reconcile",
       message: "nft tracking reconcile",
       data: {
@@ -208,6 +221,10 @@ export async function reconcilePositionNftTracking(
         trackedNft: params.position.nftTokenId,
         fundedCandidate: fundedNft,
         ownedCount: params.ownedTokenIds.length,
+        recoveryActive,
+        trackedEmpty,
+        inFlight: params.inFlight,
+        recoveryPending: automation.recoveryPending === true,
       },
       timestamp: Date.now(),
     }),
@@ -221,8 +238,30 @@ export async function reconcilePositionNftTracking(
       oldNftTokenId,
       newNftTokenId: fundedNft,
     });
+    // #region agent log
+    fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "01b8b0" },
+      body: JSON.stringify({
+        sessionId: "01b8b0",
+        runId: "pre-fix",
+        hypothesisId: "A,D,E",
+        location: "positionNftTracking.ts:reconcile:relinked",
+        message: "nft relink applied",
+        data: {
+          positionId: params.position.id,
+          oldNftTokenId,
+          newNftTokenId: fundedNft,
+          recoveryActive,
+        },
+        timestamp: Date.now(),
+      }),
+    }).catch(() => {});
+    // #endregion
     return { outcome: "relinked", oldNftTokenId, newNftTokenId: fundedNft };
   }
+
+  if (recoveryActive) return { outcome: "ok" };
 
   return { outcome: "drift", reason: "tracked_nft_empty_no_relink" };
 }

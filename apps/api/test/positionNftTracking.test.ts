@@ -1,6 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import {
+  finalizeAutomationAfterSuccessfulNftRelink,
   markAutomationAfterNftTrackingDrift,
   shouldNotifyNftTrackingDrift,
 } from "../src/services/rebalance/positionNftTracking.ts";
@@ -36,4 +37,20 @@ test("shouldIncludePositionInList keeps active rows even with zero snapshot", ()
 test("shouldNotifyNftTrackingDrift is once per drift episode", () => {
   assert.equal(shouldNotifyNftTrackingDrift({}), true);
   assert.equal(shouldNotifyNftTrackingDrift({ nftTrackingDriftNotifiedAt: "t" }), false);
+});
+
+test("finalizeAutomationAfterSuccessfulNftRelink clears recovery and in-flight flags", () => {
+  const out = finalizeAutomationAfterSuccessfulNftRelink({
+    recoveryPending: true,
+    rebalanceInFlight: true,
+    recoveryTailAttempts: 2,
+    nftTrackingDriftAt: "2026-06-01T00:00:00.000Z",
+    autoRebalance: { enabled: true, bufferTicks: 10 },
+  });
+  assert.equal(out.recoveryPending, undefined);
+  assert.equal(out.rebalanceInFlight, undefined);
+  assert.equal(out.recoveryTailAttempts, undefined);
+  assert.equal(out.nftTrackingDriftAt, undefined);
+  const ar = out.autoRebalance as { enabled: boolean };
+  assert.equal(ar.enabled, true);
 });
