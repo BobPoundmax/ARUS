@@ -1,3 +1,5 @@
+import type { MintPlanRefreshContext } from "./refreshMintPlan";
+
 export type MintPipelineStep =
   | "planning"
   | "swapping"
@@ -67,6 +69,7 @@ export type MintCreateParams = {
   mintWeiB: bigint;
   swapPlan: PreMintSwapPlanPayload | null;
   automation: MintAutomationParams;
+  planRefresh?: MintPlanRefreshContext;
 };
 
 export const MINT_PIPELINE_STEPS_WITH_SWAP: MintPipelineStep[] = [

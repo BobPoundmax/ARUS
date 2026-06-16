@@ -17,6 +17,7 @@ import {
   writeMintActivitySession,
 } from "./activitySession";
 import { runMintCreatePipeline } from "./mintPipeline";
+import { formatMintPipelineError } from "./formatMintError";
 import { agentDebugLog } from "../agentDebugLog";
 import type { MintActivity, MintCreateParams, MintPipelineStep, Toast } from "./activityTypes";
 
@@ -155,12 +156,14 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
         finishActivity(activityId, "done");
         return true;
       } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
+        const raw = e instanceof Error ? e.message : String(e);
+        const msg = formatMintPipelineError(raw, t);
         agentDebugLog({
           hypothesisId: "H1,H2,H3",
           location: "ActivityProvider.tsx:runPipeline",
           message: "pipeline caught error",
-          data: { activityId, error: msg },
+          data: { activityId, error: raw },
+          runId: "post-fix",
         });
         finishActivity(activityId, "error", msg);
         pushToast({ kind: "error", message: msg });

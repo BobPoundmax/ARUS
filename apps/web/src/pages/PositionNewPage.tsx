@@ -541,6 +541,17 @@ export function PositionNewPage() {
     const [token0, token1] = sortTokensLowercase(tokenAInfo.address, tokenBInfo.address);
     const aIsToken0 = token0.toLowerCase() === tokenAInfo.address.toLowerCase();
 
+    let depositScaleBps = 10000;
+    if (walletBreakdown?.usd.hasUsd && walletBreakdown.usd.totalUsd > 0) {
+      const depositUsd = parseDecimalToUsd(depositUsdInput) ?? walletBreakdown.usd.totalUsd;
+      depositScaleBps = Math.max(
+        1,
+        Math.min(10000, Math.round((depositUsd / walletBreakdown.usd.totalUsd) * 10000)),
+      );
+    } else if (depositPercent > 0) {
+      depositScaleBps = Math.max(1, Math.min(10000, Math.round(depositPercent * 100)));
+    }
+
     const params: MintCreateParams = {
       chainId: meChainId,
       executorAddress,
@@ -574,6 +585,16 @@ export function PositionNewPage() {
         reinvestEnabled,
         reinvestThresholdPct: parsedAutomationSettings.reinvestThresholdPct,
       },
+      planRefresh: poolState
+        ? {
+            tokenASymbol: tokenAInfo.symbol,
+            tokenBSymbol: tokenBInfo.symbol,
+            sqrtPriceX96: poolState.sqrtPriceX96,
+            ticksBelow: Math.max(0, Math.floor(offsetDown)),
+            ticksAbove: Math.max(0, Math.floor(offsetUp)),
+            depositScaleBps,
+          }
+        : undefined,
     };
 
     setCreateStarted(true);

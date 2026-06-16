@@ -6,6 +6,7 @@ import { apiFetch, readApiErrorBody } from "../api";
 import { buildNextAutomation } from "../positionAutomation";
 import { prepareMintCalls, type ExecutePlan } from "../mintPlan";
 import { agentDebugLog } from "../agentDebugLog";
+import { refreshMintPlanFromChain } from "./refreshMintPlan";
 import { sendWcTransactionBatchAndWait } from "../walletconnect";
 import type { MintAutomationParams, MintCreateParams, MintPipelineStep } from "./activityTypes";
 
@@ -268,18 +269,39 @@ export async function runMintCreatePipeline(
       mintWeiB: params.mintWeiB.toString(),
     },
   });
-  const nftTokenIdsBefore = await fetchPositionNftTokenIds(params.chainId);
 
   let mintWeiA = params.mintWeiA;
   let mintWeiB = params.mintWeiB;
+  let swapPlan = params.swapPlan;
 
-  if (params.swapPlan) {
+  if (params.planRefresh) {
+    const refreshed = await refreshMintPlanFromChain(params, params.planRefresh);
+    mintWeiA = refreshed.mintWeiA;
+    mintWeiB = refreshed.mintWeiB;
+    swapPlan = refreshed.swapPlan;
+    agentDebugLog({
+      hypothesisId: "H1,H5",
+      location: "mintPipeline.ts:runMintCreatePipeline",
+      message: "plan refreshed from chain",
+      data: {
+        mintWeiA: mintWeiA.toString(),
+        mintWeiB: mintWeiB.toString(),
+        hasSwap: Boolean(swapPlan),
+        swapInWei: swapPlan?.swapInWei.toString() ?? null,
+      },
+      runId: "post-fix",
+    });
+  }
+
+  const nftTokenIdsBefore = await fetchPositionNftTokenIds(params.chainId);
+
+  if (swapPlan) {
     callbacks.onStep("swapping");
-    const swapHashes = await executeSwap(params, params.swapPlan);
+    const swapHashes = await executeSwap(params, swapPlan);
     const swapTx = swapHashes[swapHashes.length - 1];
     if (swapTx) callbacks.onSwapComplete?.(swapTx);
-    mintWeiA = params.swapPlan.plannedWeiA;
-    mintWeiB = params.swapPlan.plannedWeiB;
+    mintWeiA = swapPlan.plannedWeiA;
+    mintWeiB = swapPlan.plannedWeiB;
     agentDebugLog({
       hypothesisId: "H1,H2",
       location: "mintPipeline.ts:runMintCreatePipeline",
@@ -290,6 +312,7 @@ export async function runMintCreatePipeline(
         plannedMintWeiA: mintWeiA.toString(),
         plannedMintWeiB: mintWeiB.toString(),
       },
+      runId: "post-fix",
     });
   }
 

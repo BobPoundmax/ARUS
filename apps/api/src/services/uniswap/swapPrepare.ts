@@ -145,6 +145,14 @@ export async function prepareExactInSwapForMint(
     };
   }
 
+  if (amountInRequested > balanceIn) {
+    return {
+      ok: false,
+      error: "swap_insufficient_balance",
+      detail: `tokenIn balance ${balanceIn} < swap amount ${amountInRequested}`,
+    };
+  }
+
   const quote = await quoteExactInputSingleAmountOut(publicClient, {
     quoterV2,
     tokenIn: tokenInAddr,
