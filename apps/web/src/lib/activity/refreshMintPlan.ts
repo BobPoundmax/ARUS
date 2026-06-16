@@ -32,8 +32,8 @@ function toSwapPlanPayload(
     tokenIn: preview.swapPlan.tokenIn,
     tokenOut: preview.swapPlan.tokenOut,
     swapInWei: preview.swapPlan.swapInWei,
-    plannedWeiA: preview.plannedWeiA,
-    plannedWeiB: preview.plannedWeiB,
+    plannedWeiA: preview.mintWeiA,
+    plannedWeiB: preview.mintWeiB,
   };
 }
 
