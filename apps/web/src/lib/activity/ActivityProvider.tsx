@@ -17,9 +17,11 @@ import {
   writeMintActivitySession,
 } from "./activitySession";
 import { runMintCreatePipeline } from "./mintPipeline";
+import { agentDebugLog } from "../agentDebugLog";
 import type { MintActivity, MintCreateParams, MintPipelineStep, Toast } from "./activityTypes";
 
 const TOAST_TTL_MS = 7_000;
+const ERROR_STRIP_TTL_MS = 12_000;
 
 type ActivityContextValue = {
   activeMint: MintActivity | null;
@@ -73,10 +75,26 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
 
   const finishActivity = useCallback(
     (id: string, step: "done" | "error", error?: string) => {
+      agentDebugLog({
+        hypothesisId: "H3",
+        location: "ActivityProvider.tsx:finishActivity",
+        message: "activity strip finished",
+        data: { activityId: id, step, error: error ?? null },
+      });
       setActiveMint((prev) => {
         if (!prev || prev.id !== id) return prev;
         const next = { ...prev, step, error };
         writeMintActivitySession(next);
+        if (step === "error") {
+          window.setTimeout(() => {
+            setActiveMint((current) => {
+              if (!current || current.id !== id) return current;
+              clearMintActivitySession(id);
+              return null;
+            });
+          }, ERROR_STRIP_TTL_MS);
+          return next;
+        }
         window.setTimeout(() => clearMintActivitySession(id), 500);
         return null;
       });
@@ -138,6 +156,12 @@ export function ActivityProvider({ children }: { children: ReactNode }) {
         return true;
       } catch (e) {
         const msg = e instanceof Error ? e.message : String(e);
+        agentDebugLog({
+          hypothesisId: "H1,H2,H3",
+          location: "ActivityProvider.tsx:runPipeline",
+          message: "pipeline caught error",
+          data: { activityId, error: msg },
+        });
         finishActivity(activityId, "error", msg);
         pushToast({ kind: "error", message: msg });
         return false;

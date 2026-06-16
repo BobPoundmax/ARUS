@@ -27,6 +27,7 @@ import { useTelegram } from "../hooks/useTelegram";
 import { settlePlatformFeeAfterTx } from "../lib/platformFeeSettle";
 import { syncPositionWithRetry } from "../lib/positionSync";
 import { waitForRebalanceJobToSettle } from "../lib/rebalanceStatus";
+import { formatRebalanceWorkerError } from "../lib/rebalanceError";
 import { grantDelegationForPosition, revokeDelegationForPosition } from "../lib/delegationGrant";
 import { sendWcTransaction } from "../lib/walletconnect";
 import {
@@ -1198,7 +1199,7 @@ export function PositionsListPage() {
         if (settled?.job?.status === "failed" || settled?.job?.status === "dead") {
           setRowMessages((prev) => ({
             ...prev,
-            [positionId]: settled.job?.lastError ?? t("positions.detail.actionError"),
+            [positionId]: formatRebalanceWorkerError(settled.job?.lastError, t),
           }));
         }
       }

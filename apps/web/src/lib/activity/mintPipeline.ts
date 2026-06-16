@@ -5,6 +5,7 @@ import {
 import { apiFetch, readApiErrorBody } from "../api";
 import { buildNextAutomation } from "../positionAutomation";
 import { prepareMintCalls, type ExecutePlan } from "../mintPlan";
+import { agentDebugLog } from "../agentDebugLog";
 import { sendWcTransactionBatchAndWait } from "../walletconnect";
 import type { MintAutomationParams, MintCreateParams, MintPipelineStep } from "./activityTypes";
 
@@ -231,8 +232,20 @@ async function executeMint(params: MintCreateParams, mintWeiA: bigint, mintWeiB:
   });
 
   if (!prepared.ok) {
+    agentDebugLog({
+      hypothesisId: "H1,H3",
+      location: "mintPipeline.ts:executeMint",
+      message: "mint prepare failed",
+      data: { error: prepared.error, amount0Desired, amount1Desired },
+    });
     throw new Error(prepared.error);
   }
+  agentDebugLog({
+    hypothesisId: "H1,H2",
+    location: "mintPipeline.ts:executeMint",
+    message: "mint prepare ok",
+    data: { mode: prepared.plan.mode, callCount: prepared.plan.calls.length },
+  });
   return runPlanCalls(prepared.plan, params.chainId);
 }
 
@@ -241,6 +254,20 @@ export async function runMintCreatePipeline(
   callbacks: MintPipelineCallbacks,
 ): Promise<{ position: MintedPositionRow | null; lastMintTxHash?: string; reinvestError?: string }> {
   callbacks.onStep("planning");
+  agentDebugLog({
+    hypothesisId: "H1,H2,H5",
+    location: "mintPipeline.ts:runMintCreatePipeline",
+    message: "pipeline started",
+    data: {
+      chainId: params.chainId,
+      hasSwap: Boolean(params.swapPlan),
+      fee: params.fee,
+      tickLower: params.tickLower,
+      tickUpper: params.tickUpper,
+      mintWeiA: params.mintWeiA.toString(),
+      mintWeiB: params.mintWeiB.toString(),
+    },
+  });
   const nftTokenIdsBefore = await fetchPositionNftTokenIds(params.chainId);
 
   let mintWeiA = params.mintWeiA;
@@ -253,15 +280,44 @@ export async function runMintCreatePipeline(
     if (swapTx) callbacks.onSwapComplete?.(swapTx);
     mintWeiA = params.swapPlan.plannedWeiA;
     mintWeiB = params.swapPlan.plannedWeiB;
+    agentDebugLog({
+      hypothesisId: "H1,H2",
+      location: "mintPipeline.ts:runMintCreatePipeline",
+      message: "swap completed",
+      data: {
+        swapTx,
+        swapHashCount: swapHashes.length,
+        plannedMintWeiA: mintWeiA.toString(),
+        plannedMintWeiB: mintWeiB.toString(),
+      },
+    });
   }
 
   callbacks.onStep("minting");
-  const mintHashes = await executeMint(params, mintWeiA, mintWeiB);
+  let mintHashes: string[];
+  try {
+    mintHashes = await executeMint(params, mintWeiA, mintWeiB);
+  } catch (mintErr) {
+    const mintMsg = mintErr instanceof Error ? mintErr.message : String(mintErr);
+    agentDebugLog({
+      hypothesisId: "H1,H2,H3",
+      location: "mintPipeline.ts:runMintCreatePipeline",
+      message: "mint step failed",
+      data: { error: mintMsg, mintWeiA: mintWeiA.toString(), mintWeiB: mintWeiB.toString() },
+    });
+    throw mintErr;
+  }
   const lastMintTxHash = mintHashes.length > 0 ? mintHashes[mintHashes.length - 1] : undefined;
   if (!lastMintTxHash) {
     throw new Error("mint_tx_missing");
   }
   callbacks.onMintComplete?.(lastMintTxHash);
+  agentDebugLog({
+    hypothesisId: "H1,H4",
+    location: "mintPipeline.ts:runMintCreatePipeline",
+    message: "mint tx confirmed",
+    data: { lastMintTxHash, mintHashCount: mintHashes.length },
+  });
 
   callbacks.onStep("importing");
   const newPosition = await importMintedPositionWithRetry({
@@ -273,6 +329,12 @@ export async function runMintCreatePipeline(
   });
 
   if (!newPosition) {
+    agentDebugLog({
+      hypothesisId: "H4,H5",
+      location: "mintPipeline.ts:runMintCreatePipeline",
+      message: "import failed after mint",
+      data: { lastMintTxHash, nftCountBefore: nftTokenIdsBefore.size },
+    });
     return { position: null, lastMintTxHash };
   }
   callbacks.onPositionImported?.(newPosition);

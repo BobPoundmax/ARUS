@@ -396,6 +396,9 @@
       "confirmBusy": "Working…",
       "workerStarted": "Rebalance queued — running in background. You can leave this page.",
       "workerDone": "Background rebalance completed.",
+      "workerFailed": "Background rebalance did not complete.",
+      "belowDepositThreshold": "After exit, deployable value is below 10% of the original deposit — remint blocked by dust protection. Top up the wallet or collect fees manually.",
+      "nftTrackingDrift": "NFT on wallet and ARUS are out of sync — use Refresh in the positions list or recovery.",
       "inProgressBanner": "Rebalance in progress — safe to navigate away; avoid Refresh on the list until done."
     }
   },

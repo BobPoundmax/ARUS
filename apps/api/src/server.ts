@@ -173,6 +173,7 @@ import {
 } from "./services/delegation/delegationService.js";
 import { prepareDelegationGrants } from "./services/delegation/prepareDelegation.js";
 import { runWorkerTick } from "./worker/runTick.js";
+import { insertClientDebugLog } from "./services/clientDebugLog.js";
 import { runMigrations } from "./migrate.js";
 import { runRegistrySeed } from "./db/seed/registry.js";
 import { networks } from "./db/schema.js";
@@ -2681,6 +2682,15 @@ app.post("/positions/mint/execute", { preHandler: requireUser }, async (req, rep
     return { txHashes, chainId: firstCall.chainId };
   } catch (e) {
     const msg = e instanceof Error ? e.message : String(e);
+    void insertClientDebugLog(db, {
+      userId: req.userId!,
+      sessionId: "529370",
+      runId: "pre-fix",
+      hypothesisId: "H1",
+      location: "server.ts:POST /positions/mint/execute",
+      message: "mint execute failed",
+      data: { error: msg, chainId: firstCall.chainId },
+    }).catch(() => {});
     return reply.status(502).send({ error: "tx_send_failed", detail: msg });
   }
 });
@@ -2758,6 +2768,35 @@ app.post("/tx/notify", { preHandler: requireUser }, async (req, reply) => {
   const body = z.object({ txHash: z.string(), chainId: z.number() }).safeParse(req.body);
   if (!body.success) return reply.status(400).send({ error: "invalid_body" });
   return { ok: true, received: body.data };
+});
+
+app.post("/debug/client-log", { preHandler: requireUser }, async (req, reply) => {
+  const body = z
+    .object({
+      sessionId: z.string().min(1).max(64),
+      runId: z.string().max(64).optional(),
+      hypothesisId: z.string().max(64).optional(),
+      location: z.string().min(1).max(200),
+      message: z.string().min(1).max(500),
+      data: z.record(z.unknown()).optional(),
+      timestamp: z.number().optional(),
+    })
+    .safeParse(req.body);
+  if (!body.success) return reply.status(400).send({ error: "invalid_body" });
+  try {
+    await insertClientDebugLog(db, {
+      userId: req.userId!,
+      sessionId: body.data.sessionId,
+      runId: body.data.runId,
+      hypothesisId: body.data.hypothesisId,
+      location: body.data.location,
+      message: body.data.message,
+      data: body.data.data,
+    });
+  } catch (e) {
+    app.log.warn({ err: e }, "client_debug_log_insert_failed");
+  }
+  return { ok: true };
 });
 
 app.post("/internal/worker/tick", async (req, reply) => {

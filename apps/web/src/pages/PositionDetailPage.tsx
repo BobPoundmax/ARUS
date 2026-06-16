@@ -26,6 +26,8 @@ import {
 } from "../lib/platformFeeSettle";
 import { syncPositionWithRetry } from "../lib/positionSync";
 import { fetchRebalanceJobStatus } from "../lib/rebalanceStatus";
+import { formatRebalanceWorkerError, type RebalancePollState } from "../lib/rebalanceError";
+import { agentDebugLog } from "../lib/agentDebugLog";
 import { sendWcTransaction } from "../lib/walletconnect";
 
 type ApiPosition = {
@@ -245,25 +247,46 @@ export function PositionDetailPage() {
     return () => window.removeEventListener(ME_SYNCED_EVENT, handler);
   }, [load, loadBilling, id]);
 
-  const pollRebalanceJobStatus = useCallback(async (): Promise<boolean> => {
-    if (!id) return false;
+  const pollRebalanceJobStatus = useCallback(async (): Promise<RebalancePollState> => {
+    if (!id) return "done";
     const data = await fetchRebalanceJobStatus(id);
-    if (!data) return false;
-    if (data.inFlight) return true;
+    if (!data) return "done";
+    if (data.inFlight) return "in_flight";
     if (data.job?.status === "failed" || data.job?.status === "dead") {
-      setActionMsg(data.job.lastError ?? t("positions.detail.actionError"));
+      setActionMsg(formatRebalanceWorkerError(data.job.lastError, t));
+      agentDebugLog({
+        hypothesisId: "H6,H9,H10",
+        location: "PositionDetailPage.tsx:pollRebalanceJobStatus",
+        message: "rebalance job failed",
+        data: {
+          positionId: id,
+          jobStatus: data.job?.status ?? null,
+          lastError: data.job?.lastError ?? null,
+          sagaStage: data.job?.sagaStage ?? null,
+        },
+      });
+      return "failed";
     }
-    return false;
+    agentDebugLog({
+      hypothesisId: "H6,H9,H10",
+      location: "PositionDetailPage.tsx:pollRebalanceJobStatus",
+      message: "rebalance job settled",
+      data: {
+        positionId: id,
+        jobStatus: data.job?.status ?? null,
+        sagaStage: data.job?.sagaStage ?? null,
+      },
+    });
+    return "done";
   }, [id, t]);
 
   useEffect(() => {
     if (!id) return;
     let cancelled = false;
     void (async () => {
-      const inFlight =
-        isRebalanceInFlightForPosition(id) ||
-        (await pollRebalanceJobStatus());
-      if (!cancelled && inFlight) {
+      const state =
+        isRebalanceInFlightForPosition(id) ? "in_flight" : await pollRebalanceJobStatus();
+      if (!cancelled && state === "in_flight") {
         setWorkerRebalanceActive(true);
         setRebalanceInFlight(id);
       }
@@ -277,13 +300,17 @@ export function PositionDetailPage() {
     if (!id || !workerRebalanceActive) return;
     let cancelled = false;
     const tick = async () => {
-      const still = await pollRebalanceJobStatus();
+      const state = await pollRebalanceJobStatus();
       if (cancelled) return;
-      if (!still) {
+      if (state !== "in_flight") {
         setWorkerRebalanceActive(false);
         clearRebalanceInFlight(id);
         await load();
-        setActionMsg(t("positions.rebalanceConfirm.workerDone"));
+        if (state === "done") {
+          setActionMsg(t("positions.rebalanceConfirm.workerDone"));
+        } else if (state === "failed") {
+          setActionMsg((prev) => prev ?? t("positions.rebalanceConfirm.workerFailed"));
+        }
         return;
       }
       setTimeout(tick, 2500);
@@ -469,16 +496,41 @@ export function PositionDetailPage() {
     setBusy(true);
     setActionMsg(null);
     setRebalanceInFlight(id);
+    agentDebugLog({
+      hypothesisId: "H6,H7,H8",
+      location: "PositionDetailPage.tsx:executeConfirmedRebalance",
+      message: "rebalance confirmed",
+      data: {
+        positionId: id,
+        useWorkerQueue: rebalancePreview.useWorkerQueue,
+        mode: rebalancePreview.mode,
+        txCount: rebalancePreview.txCount,
+      },
+    });
     try {
       if (rebalancePreview.useWorkerQueue) {
         const enq = await apiFetch(`/positions/${encodeURIComponent(id)}/rebalance/enqueue`, {
           method: "POST",
         });
         if (!enq.ok) {
+          const enqErr = await readApiErrorBody(enq);
+          agentDebugLog({
+            hypothesisId: "H6,H7",
+            location: "PositionDetailPage.tsx:executeConfirmedRebalance",
+            message: "rebalance enqueue failed",
+            data: { positionId: id, status: enq.status, error: enqErr },
+          });
           clearRebalanceInFlight(id);
-          setActionMsg(await readApiErrorBody(enq));
+          setActionMsg(enqErr);
           return;
         }
+        const enqBody = (await enq.json()) as { jobId?: string; status?: string };
+        agentDebugLog({
+          hypothesisId: "H6,H10",
+          location: "PositionDetailPage.tsx:executeConfirmedRebalance",
+          message: "rebalance enqueued",
+          data: { positionId: id, jobId: enqBody.jobId, status: enqBody.status },
+        });
         setRebalanceModalOpen(false);
         setWorkerRebalanceActive(true);
         setActionMsg(t("positions.rebalanceConfirm.workerStarted"));
@@ -489,8 +541,15 @@ export function PositionDetailPage() {
         method: "POST",
       });
       if (!start.ok) {
+        const startErr = await readApiErrorBody(start);
+        agentDebugLog({
+          hypothesisId: "H7,H8",
+          location: "PositionDetailPage.tsx:executeConfirmedRebalance",
+          message: "rebalance start failed",
+          data: { positionId: id, status: start.status, error: startErr },
+        });
         clearRebalanceInFlight(id);
-        setActionMsg(await readApiErrorBody(start));
+        setActionMsg(startErr);
         return;
       }
       const plan = (await start.json()) as PrepareRes;
@@ -541,6 +600,12 @@ export function PositionDetailPage() {
     } catch (error) {
       clearRebalanceInFlight(id);
       const message = error instanceof Error && error.message ? error.message : t("errors.generic");
+      agentDebugLog({
+        hypothesisId: "H8,H9",
+        location: "PositionDetailPage.tsx:executeConfirmedRebalance",
+        message: "rebalance threw",
+        data: { positionId: id, error: message },
+      });
       setActionMsg(message);
     } finally {
       setBusy(false);
