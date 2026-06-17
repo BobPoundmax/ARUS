@@ -35,9 +35,12 @@ function activeSegmentCloseSyncSnapshot(
   automation: Record<string, unknown>,
 ): Record<string, unknown> | null {
   const chain = parseChain(automation.positionChain);
-  if (!chain) return null;
-  const active = chain.segments.find((s) => s.endedAt === null);
-  return active?.closeSyncSnapshot ?? null;
+  if (chain) {
+    const active = chain.segments.find((s) => s.endedAt === null);
+    if (active?.closeSyncSnapshot) return active.closeSyncSnapshot;
+  }
+  const pre = automation.preRebalanceCloseSnapshot;
+  return pre && typeof pre === "object" ? (pre as Record<string, unknown>) : null;
 }
 
 export function computeExitProceedsFromAutomation(automation: unknown): ExitProceeds | null {

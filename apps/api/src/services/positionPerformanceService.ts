@@ -258,6 +258,28 @@ export function capturePerformanceOnAutoEnable(params: {
   };
 }
 
+/** Backfill positionChain when auto-rebalance is on but chain was never captured (e.g. meta missing at enable time). */
+export function bootstrapPositionChainIfMissing(params: {
+  automation: Record<string, unknown>;
+  chainId: number;
+  nftTokenId: string;
+  syncedAt?: string;
+}): Record<string, unknown> {
+  if (!parseAutoRebalanceSettings(params.automation).enabled) return params.automation;
+  if (parseChain(params.automation.positionChain)) return params.automation;
+  const syncRecord = asRecord(params.automation.syncSnapshot);
+  if (!syncRecord) return params.automation;
+  if (!syncSnapshotRepresentsFundedPosition(syncRecord, undefined, params.chainId)) {
+    return params.automation;
+  }
+  return capturePerformanceOnAutoEnable({
+    automation: params.automation,
+    chainId: params.chainId,
+    nftTokenId: params.nftTokenId,
+    nowIso: params.syncedAt,
+  });
+}
+
 function hasPositiveSegmentStartUsd(startUsd: UsdRational | null): boolean {
   const n = usdRationalToNumber(startUsd);
   return n !== null && n > 0;
@@ -349,7 +371,13 @@ export function stampSegmentCloseSnapshot(params: {
   chainId?: number;
 }): Record<string, unknown> {
   const chain = parseChain(params.automation.positionChain);
-  if (!chain) return params.automation;
+  if (!chain) {
+    if (params.automation.preRebalanceCloseSnapshot) return params.automation;
+    return {
+      ...params.automation,
+      preRebalanceCloseSnapshot: params.closeSyncSnapshot,
+    };
+  }
 
   const activeIdx = chain.segments.findIndex((s) => s.endedAt === null);
   if (activeIdx < 0) return params.automation;
@@ -497,7 +525,43 @@ export function ensureSegmentRolloverAfterRecoveryMint(params: {
     return params.automation;
   }
   const chain = parseChain(params.automation.positionChain);
-  if (!chain) return params.automation;
+  if (!chain) {
+    const closeSyncRecord =
+      asRecord(params.automation.preRebalanceCloseSnapshot) ??
+      asRecord(params.automation.syncSnapshot);
+    if (!closeSyncRecord) return params.automation;
+    let automation = bootstrapPositionChainIfMissing({
+      automation: params.automation,
+      chainId: params.chainId,
+      nftTokenId: params.oldNftTokenId,
+      syncedAt: params.nowIso,
+    });
+    const bootChain = parseChain(automation.positionChain);
+    if (!bootChain) {
+      automation = capturePerformanceOnAutoEnable({
+        automation,
+        chainId: params.chainId,
+        nftTokenId: params.oldNftTokenId,
+        nowIso: params.nowIso,
+      });
+    }
+    if (!parseChain(automation.positionChain)) return params.automation;
+    const next = closeAndOpenSegment({
+      automation,
+      chainId: params.chainId,
+      oldNftTokenId: params.oldNftTokenId,
+      newNftTokenId: params.newNftTokenId,
+      closeReason: "rebalance",
+      closeSyncRecord,
+      nowIso: params.nowIso ?? new Date().toISOString(),
+    });
+    if (next !== automation) {
+      const cleaned = { ...next };
+      delete cleaned.preRebalanceCloseSnapshot;
+      return cleaned;
+    }
+    return params.automation;
+  }
   const active = chain.segments.find((s) => s.endedAt === null);
   if (!active || active.nftTokenId !== params.oldNftTokenId) return params.automation;
   return closeAndOpenSegment({
@@ -599,7 +663,7 @@ export function closeAndOpenSegment(params: {
     closeReason: null,
   });
 
-  return {
+  const result: Record<string, unknown> = {
     ...params.automation,
     performanceBaseline: serializeBaseline(newBaseline),
     performanceLedger: serializeLedger(newLedger),
@@ -609,6 +673,8 @@ export function closeAndOpenSegment(params: {
       segments,
     }),
   };
+  delete result.preRebalanceCloseSnapshot;
+  return result;
 }
 
 export function applyPerformanceAfterSync(params: {

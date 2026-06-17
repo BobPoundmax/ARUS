@@ -270,6 +270,54 @@ export function resolveRecoveryWalletMintBudget(
   return best;
 }
 
+/**
+ * After exit txs, derive saga tail proceeds. When the sync-based estimate is far below wallet
+ * (missing positionChain / stale snapshot), mint from wallet budget instead of dust amounts.
+ */
+export function resolveExitProceedsForTailStage(params: {
+  snapshotEstimate: ExitProceedsTotals | null;
+  wallet: { balance0: bigint; balance1: bigint };
+  syncSnapshot: Record<string, unknown>;
+  automation: unknown;
+}): ExitProceedsTotals | null {
+  const { snapshotEstimate, wallet, syncSnapshot, automation } = params;
+  if (!snapshotEstimate) {
+    if (wallet.balance0 > 0n || wallet.balance1 > 0n) {
+      return { amount0: wallet.balance0, amount1: wallet.balance1 };
+    }
+    return null;
+  }
+
+  const tickRange = rebalanceTickRangeFromAutomation(automation, syncSnapshot);
+  if ("error" in tickRange) {
+    const capped = resolveRebalanceTailTotals(snapshotEstimate, wallet);
+    return { amount0: capped.total0, amount1: capped.total1 };
+  }
+  const sqrtP = sqrtPriceX96FromSnapshot(syncSnapshot);
+  if (sqrtP === null) {
+    const capped = resolveRebalanceTailTotals(snapshotEstimate, wallet);
+    return { amount0: capped.total0, amount1: capped.total1 };
+  }
+
+  const { tickLower, tickUpper } = tickRange;
+  const targetL = liquidityForAmountPair(
+    sqrtP,
+    tickLower,
+    tickUpper,
+    snapshotEstimate.amount0,
+    snapshotEstimate.amount1,
+  );
+  const walletL = liquidityForAmountPair(sqrtP, tickLower, tickUpper, wallet.balance0, wallet.balance1);
+
+  if (targetL <= 0n || targetL * 10_000n < walletL * RECOVERY_WALLET_LAG_MIN_BPS) {
+    const budget = resolveRecoveryWalletMintBudget(snapshotEstimate, wallet, sqrtP, tickLower, tickUpper);
+    return { amount0: budget.total0, amount1: budget.total1 };
+  }
+
+  const capped = resolveRebalanceTailTotals(snapshotEstimate, wallet);
+  return { amount0: capped.total0, amount1: capped.total1 };
+}
+
 const RECOVERY_MINT_MIN_DEPLOY_BPS = 9_000n;
 
 /** Recovery mint must deploy at least ~90% of close-sync liquidity (guards partial ETH-only mint). */

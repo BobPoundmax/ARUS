@@ -13,6 +13,7 @@ import {
   liquidityBigIntFromSyncSnapshot,
   needsCollectOnly,
   readWalletTokenBalances,
+  resolveExitProceedsForTailStage,
   type RebalancePipelineStage,
   type TailTotalsSource,
 } from "../services/uniswap/rebalanceCalls.js";
@@ -754,8 +755,16 @@ async function processOnePendingBatch(
           walletBalance1 = wb.balance1;
         }
 
+        const recoveryPendingAutomation =
+          positionAutomation && typeof positionAutomation === "object"
+            ? (positionAutomation as Record<string, unknown>).recoveryPending === true
+            : false;
+
         const tailTotalsSource: TailTotalsSource | undefined =
-          isRecoveryJob && stage === "tail" && walletBalance0 !== undefined && walletBalance1 !== undefined
+          stage === "tail" &&
+          walletBalance0 !== undefined &&
+          walletBalance1 !== undefined &&
+          (isRecoveryJob || recoveryPendingAutomation)
             ? "wallet"
             : undefined;
 
@@ -1051,20 +1060,13 @@ async function processOnePendingBatch(
                 token1,
                 recipient,
               );
-              if (snapshotEstimate) {
-                proceedsForSaga = {
-                  amount0:
-                    wb.balance0 <= snapshotEstimate.amount0
-                      ? wb.balance0
-                      : snapshotEstimate.amount0,
-                  amount1:
-                    wb.balance1 <= snapshotEstimate.amount1
-                      ? wb.balance1
-                      : snapshotEstimate.amount1,
-                };
-              } else if (wb.balance0 > 0n || wb.balance1 > 0n) {
-                proceedsForSaga = { amount0: wb.balance0, amount1: wb.balance1 };
-              }
+              proceedsForSaga =
+                resolveExitProceedsForTailStage({
+                  snapshotEstimate,
+                  wallet: { balance0: wb.balance0, balance1: wb.balance1 },
+                  syncSnapshot: exitSyncSnapshot,
+                  automation: positionAutomation,
+                }) ?? snapshotEstimate;
             } catch {
               /* keep snapshot estimate */
             }

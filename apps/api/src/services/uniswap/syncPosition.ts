@@ -7,7 +7,7 @@ import {
   applyExternalCollectFeeIfNeeded,
   applyFeeBillingWatermarkOnly,
 } from "../../billing/platformFee.js";
-import { applyPerformanceAfterSync, stampActiveSegmentExitInterimMetrics, pruneFailedRebalanceZeroSegments } from "../positionPerformanceService.js";
+import { applyPerformanceAfterSync, stampActiveSegmentExitInterimMetrics, pruneFailedRebalanceZeroSegments, bootstrapPositionChainIfMissing, parseChain } from "../positionPerformanceService.js";
 import { isAutoRebalanceConfigValid, parseAutoRebalanceSettings } from "./autoRebalance.js";
 import { isBurnedPositionReadError } from "./positionStatus.js";
 import { readPositionSnapshot } from "./readPosition.js";
@@ -126,6 +126,33 @@ export async function syncPositionFromChain(
 
   automation = { ...automation, syncSnapshot };
   if (parseAutoRebalanceSettings(automation).enabled) {
+    automation = bootstrapPositionChainIfMissing({
+      automation,
+      chainId: row.chainId,
+      nftTokenId: row.nftTokenId,
+      syncedAt,
+    });
+    // #region agent log
+    if (!parseChain(prev.positionChain) && parseChain(automation.positionChain)) {
+      fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "080184" },
+        body: JSON.stringify({
+          sessionId: "080184",
+          runId: "pre-fix",
+          hypothesisId: "B,C",
+          location: "syncPosition.ts:bootstrapChain",
+          message: "positionChain bootstrapped on sync",
+          data: {
+            positionId: row.id,
+            nftTokenId: row.nftTokenId,
+            segmentCount: parseChain(automation.positionChain)?.segments.length ?? 0,
+          },
+          timestamp: Date.now(),
+        }),
+      }).catch(() => {});
+    }
+    // #endregion
     automation = applyPerformanceAfterSync({
       automation,
       chainId: row.chainId,

@@ -209,9 +209,9 @@ export async function reconcilePositionNftTracking(
   // #region agent log
   fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
     method: "POST",
-    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "01b8b0" },
+    headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "080184" },
     body: JSON.stringify({
-      sessionId: "01b8b0",
+      sessionId: "080184",
       runId: "pre-fix",
       hypothesisId: "A,B,D",
       location: "positionNftTracking.ts:reconcile",
@@ -225,6 +225,7 @@ export async function reconcilePositionNftTracking(
         trackedEmpty,
         inFlight: params.inFlight,
         recoveryPending: automation.recoveryPending === true,
+        hasChain: Boolean(automation.positionChain),
       },
       timestamp: Date.now(),
     }),
@@ -241,9 +242,9 @@ export async function reconcilePositionNftTracking(
     // #region agent log
     fetch("http://127.0.0.1:7347/ingest/6003b3d1-2670-4e86-8ab4-8466c6c2166a", {
       method: "POST",
-      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "01b8b0" },
+      headers: { "Content-Type": "application/json", "X-Debug-Session-Id": "080184" },
       body: JSON.stringify({
-        sessionId: "01b8b0",
+        sessionId: "080184",
         runId: "pre-fix",
         hypothesisId: "A,D,E",
         location: "positionNftTracking.ts:reconcile:relinked",
