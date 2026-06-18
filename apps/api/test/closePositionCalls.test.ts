@@ -1,11 +1,28 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { seedRegistryCacheForTests } from "../src/services/registry.ts";
 import {
   buildNextCloseExitCall,
   buildPositionCloseCalls,
   isPositionClearedForBurn,
 } from "../src/services/uniswap/closePositionCalls.ts";
 import type { PositionOnchainSnapshot } from "../src/services/uniswap/readPosition.ts";
+
+seedRegistryCacheForTests({
+  chainId: 8453,
+  tokens: [
+    {
+      symbol: "USDC",
+      address: "0x833589fcd6edb6e08f4c7c32d4f71b54bda02913",
+      decimals: 6,
+    },
+    {
+      symbol: "WETH",
+      address: "0x4200000000000000000000000000000000000006",
+      decimals: 18,
+    },
+  ],
+});
 
 const baseSnap = (): PositionOnchainSnapshot => ({
   token0: "0x0000000000000000000000000000000000000001",

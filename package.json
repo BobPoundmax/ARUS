@@ -10,6 +10,9 @@
   "scripts": {
     "build": "npm run -ws --if-present build",
     "lint": "npm run -ws --if-present lint",
+    "test": "npm run test:api",
+    "test:api": "tsx --test apps/api/test/*.test.ts",
+    "prepare": "husky",
     "dev:web": "npm run dev -w @arus/web",
     "dev:api": "npm run dev -w @arus/api",
     "dev:admin": "npm run dev -w @arus/admin"
@@ -22,5 +25,9 @@
   },
   "optionalDependencies": {
     "@rollup/rollup-linux-x64-gnu": "4.60.1"
+  },
+  "devDependencies": {
+    "husky": "^9.1.7",
+    "tsx": "^4.19.2"
   }
 }

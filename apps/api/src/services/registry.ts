@@ -2,6 +2,7 @@ import { asc, eq } from "drizzle-orm";
 import {
   ALL_TOKEN_SYMBOLS,
   isTokenSymbol,
+  UNISWAP_V3_ADDRESSES,
   type TokenInfo,
   type TokenSymbol,
   type UniswapV3ChainAddresses,
@@ -184,6 +185,8 @@ export function seedRegistryCacheForTests(rows: {
     poolsByPairId: new Map(),
     tokenById: new Map(tokenRows.map((t) => [t.id, t])),
   };
+  const contracts = UNISWAP_V3_ADDRESSES[rows.chainId];
+  if (contracts) contractCache.set(rows.chainId, contracts);
 }
 
 export function getNetworks(): RegistryNetwork[] {
