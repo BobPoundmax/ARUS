@@ -12,7 +12,7 @@
     "lint": "npm run -ws --if-present lint",
     "test": "npm run test:api",
     "test:api": "tsx --test apps/api/test/*.test.ts",
-    "prepare": "husky",
+    "prepare": "node scripts/husky-prepare.mjs",
     "dev:web": "npm run dev -w @arus/web",
     "dev:api": "npm run dev -w @arus/api",
     "dev:admin": "npm run dev -w @arus/admin"
